@@ -440,6 +440,8 @@ mod tests {
         OwnPath,
         Early,
         Missing,
+        /// Responds with this code and URI (`None`: no URI at all).
+        Respond(u32, Option<&'static str>),
     }
 
     fn reply_to(call: &Message, kind: u8) -> Message {
@@ -535,12 +537,18 @@ mod tests {
                             }
                             _ => format!("/org/freedesktop/portal/desktop/request/1_42/{token}"),
                         };
-                        let response_with = |uri: &str, sender: &str| {
+                        let response_with = |uri: Option<&str>, sender: &str| {
                             let mut body = Writer::new();
-                            body.u32(if let Portal::Cancel = portal { 1 } else { 0 });
+                            body.u32(match portal {
+                                Portal::Cancel => 1,
+                                Portal::Respond(code, _) => code,
+                                _ => 0,
+                            });
                             body.array(8, |w| {
                                 w.entry("choices", "a(ss)", |w| w.array(8, |_| {}));
-                                w.entry("uris", "as", |w| w.array(4, |w| w.string(uri)));
+                                w.entry("uris", "as", |w| {
+                                    w.array(4, |w| uri.into_iter().for_each(|uri| w.string(uri)))
+                                });
                                 w.entry("writable", "b", |w| w.boolean(false));
                             });
                             Message {
@@ -553,11 +561,14 @@ mod tests {
                             }
                             .with_body("ua{sv}", body.buf)
                         };
-                        let response =
-                            response_with("file:///home/me/Pictures/Fjord%20lys.png", ":1.7");
+                        let uri = match portal {
+                            Portal::Respond(_, uri) => uri,
+                            _ => Some("file:///home/me/Pictures/Fjord%20lys.png"),
+                        };
+                        let response = response_with(uri, ":1.7");
                         // Another client's Response on the same path, sent
                         // first: not the portal's, so ignored.
-                        let forged = response_with("file:///tmp/forged.png", ":1.66");
+                        let forged = response_with(Some("file:///tmp/forged.png"), ":1.66");
                         let mut body = Writer::new();
                         body.string(&path);
                         // The portal (":1.7") answers the call.
@@ -647,6 +658,32 @@ mod tests {
     fn a_closed_dialog_is_cancelled() {
         let (result, _) = fake_bus("cancel", Portal::Cancel, DEFAULT_TITLE);
         assert_eq!(result.unwrap(), json!({"ok": true, "cancelled": true}));
+    }
+
+    #[test]
+    fn odd_answers_cancel_or_fail_never_give_a_path() {
+        // Studio takes any `ok` with a `path` as the picked file.
+        let (result, _) = fake_bus(
+            "odd",
+            Portal::Respond(2, Some("file:///home/me/a.png")),
+            DEFAULT_TITLE,
+        );
+        assert_eq!(
+            result.unwrap(),
+            json!({"ok": true, "cancelled": true}),
+            "code 2 (ended another way) is a cancel"
+        );
+        for (code, uri) in [
+            (3, Some("file:///home/me/a.png")),
+            (0, None),
+            (0, Some("sftp://host/a.png")),
+        ] {
+            let (result, _) = fake_bus("odd", Portal::Respond(code, uri), DEFAULT_TITLE);
+            match result {
+                Err(failure) => assert_eq!(failure.code, "PORTAL_FAILED", "code {code}, {uri:?}"),
+                Ok(reply) => panic!("code {code}, {uri:?} gave {reply}"),
+            }
+        }
     }
 
     #[test]

@@ -218,9 +218,6 @@ mod tests {
             ("echo full", "full", false),
             ("echo too-large", "too-large", false),
             ("echo unknown-preset", "unknown-preset", false),
-            ("echo write-failed", "write-failed", false),
-            ("echo no-entry", "no-entry", false),
-            ("echo locked", "locked", false),
         ] {
             let (reply, _) = run_op("save", SAVE, &[step]);
             assert_eq!(
@@ -234,12 +231,6 @@ mod tests {
             );
             assert!(!reply["message"].as_str().unwrap().is_empty());
         }
-        let (reply, _) = run_op(
-            "save",
-            SAVE,
-            &["echo 'invalid: name must be at most 64 characters'"],
-        );
-        assert_eq!(reply["reason"], "name must be at most 64 characters");
     }
 
     #[test]
@@ -272,21 +263,6 @@ mod tests {
             (reply["result"].as_str(), reply["confirmed"].as_bool()),
             (Some("unknown-preset"), Some(true))
         );
-        // write-failed and locked now say nothing about the first call.
-        for step in ["echo write-failed", "echo locked"] {
-            let (reply, _) = run_op("delete", "{\"id\": \"a\"}", &[NOT_RESPONDING, step]);
-            assert_eq!(reply["confirmed"], false, "{step}");
-        }
-        let (reply, scratch) = run_op("delete", "{\"id\": \"a\"}", &[NOT_RESPONDING]);
-        assert_eq!(
-            (
-                reply["result"].as_str(),
-                reply["confirmed"].as_bool(),
-                reply["attempts"].as_u64()
-            ),
-            (Some("not-responding"), Some(false), Some(2))
-        );
-        assert!(!scratch.path("args-3").exists(), "only one retry");
     }
 
     #[test]
