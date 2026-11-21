@@ -323,7 +323,20 @@ Item {
       text: "",
       kind: "ok",
       saved: true,
-      calls: 1
+      calls: 1,
+      // Lists come back from the helper as sequence wrappers: the saved
+      // look keeps them only through the app's plain copy.
+      look: {
+        preset: "foamy",
+        layout: {
+          status: {
+            items: ["keyboard", "network"]
+          }
+        },
+        background: {
+          dim: 0.31
+        }
+      }
     },
     {
       mode: "invalid",
@@ -376,7 +389,10 @@ Item {
     setMode(c.mode === "not-responding-once" ? c.mode + ":" + Date.now() : c.mode)
     var before = fakeCalls()
     var saved = studio.savedDraft
-    unappliedEdit(0.31 + index / 100)
+    if (c.look)
+      studio.commit(c.look)
+    else
+      unappliedEdit(0.31 + index / 100)
     var sent = studio.draft
     waitFor(settled, "the checker", function () {
       expect(studio.canApply, "Apply is enabled with a change: " + json(studio.draft))
@@ -3893,14 +3909,33 @@ Item {
         expect(studio.session === "ready" && !studio.unapplied && !studio.canApply, "no changes: nothing to apply")
         var status = find(studio, "studioStatus")
         expect(status && status.text === "", "nothing to say while the lock screen has the look: " + (status ? status.text : "none"))
-        // The canvas moves only while the window can be seen and has the keyboard.
-        expect(view.displayAwake === (studio.awake && studio.Window.active), "displayAwake follows the window")
-        studio.commit({
-          preset: "zen"
+        // The canvas moves only while the window can be seen (shell.qml's
+        // binding) and has the keyboard.
+        expect(view.displayAwake, "the shown, active window's canvas moves")
+        studio.awake = false
+        expect(!view.displayAwake, "a hidden window's canvas stands still")
+        studio.awake = Qt.binding(function () {
+          return window.visible && !window.minimized
         })
+        expect(view.displayAwake, "and moves again when shown")
+        // A look with lists (status items, a shape): Qt hands lists that come
+        // through a signal back as sequence wrappers, which the look parser
+        // rejects unless the app copies them.
+        test.saved.listLook = {
+          preset: "zen",
+          layout: {
+            status: {
+              items: ["keyboard", "battery"]
+            }
+          },
+          background: {
+            shapes: [Draft.aroundShape("clock")]
+          }
+        }
+        studio.commit(test.saved.listLook)
         expect(studio.unapplied && status.text === FoamyI18n.t("studio.unsaved") && status.kind === "warning", "an edit warns: " + status.text + " " + status.kind)
         waitFor(function () {
-          return studio.sources.draftIdle && readFile(test.draftPath).indexOf('"zen"') !== -1
+          return studio.sources.draftIdle && readFile(test.draftPath).indexOf('"keyboard"') !== -1
         }, "the draft written after an edit", next, 5000)
       }
     },
@@ -3909,9 +3944,7 @@ Item {
       wait: 0,
       run: function (next) {
         var stored = JSON.parse(readFile(test.draftPath))
-        expect(stored.version === 1 && Draft.same(stored.look, {
-          preset: "zen"
-        }), "look " + json(stored.look))
+        expect(stored.version === 1 && Draft.same(stored.look, test.saved.listLook), "look " + json(stored.look))
         expect(stored.history.length >= 1 && Draft.same(stored.history[stored.history.length - 1], {
           preset: "foamy"
         }), "history " + json(stored.history))
@@ -3934,14 +3967,11 @@ Item {
         }, "the question", function () {
           var dialog = find(studio, "studioRestoreDialog")
           expect(dialog && dialog.visible && studio.questionOpen, "the restore question shows")
-          expect(Draft.same(studio.draft, {
-            preset: "zen"
-          }), "the draft shows behind it: " + json(studio.draft))
+          // The look with its lists, not the default it falls back to.
+          expect(Draft.same(studio.draft, test.saved.listLook), "the draft shows behind it: " + json(studio.draft))
           expect(Draft.canUndo(studio.history), "with its undo steps")
           expect(find(studio, "studioRestoreContinue").activeFocus, "Continue editing has the keyboard")
-          expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, "") && Draft.same(studio.draft, {
-            preset: "zen"
-          }), "keys behind it do nothing")
+          expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, "") && Draft.same(studio.draft, test.saved.listLook), "keys behind it do nothing")
           capture("studio-restore", next)
         })
       }
