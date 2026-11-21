@@ -100,6 +100,15 @@ test('every string the lock\'s QML asks for is in both catalogs', () => {
   }
   // A pattern that stops matching would leave nothing to check.
   assert.ok(keys.size >= 20, `only ${keys.size} literal keys found in the lock's QML`);
+  // Any other call is one of the data paths checked below (the network
+  // label, the paste error) or the failure message, which always shows as
+  // "Authentication failed (%1)" (failedAttempts > 0 wherever it is set).
+  const dataCalls = new Set(['view.networkLabel', 'status.view.networkLabel', 'field.pasteError', 'field.view.failureMessage']);
+  for (const file of files) {
+    for (const match of read(file).matchAll(/FoamyI18n\.tn?\(\s*([^"\s][^,)]*)/g)) {
+      assert.ok(dataCalls.has(match[1].trim()), `${file}: FoamyI18n.t(${match[1]}) is not a literal this test reads`);
+    }
+  }
   // Texts that reach FoamyI18n.t() as data: the clipboard's failures
   // (PasswordElement.pasteError) and the network label (StatusElement).
   const data = [
