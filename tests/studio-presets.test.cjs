@@ -79,15 +79,19 @@ test('ids and names', () => {
   assert.equal(id, 'u' + (1793442240000).toString(36) + '-k3x9q')
   assert.equal(Layout.userPresetIdError(id), '')
   assert.equal(Layout.userPresetIdError(Draft.presetId(0, '')), '')
-  assert.ok(Draft.presetId(Date.now(), 'abcdefghijklmnop').length <= 40)
+  // The longest id: the last time a Date can hold and a salt longer than an id.
+  const longest = Draft.presetId(8640000000000000, 'abcdefghijklmnop'.repeat(3))
+  assert.ok(longest.length <= 40, longest)
+  assert.equal(Layout.userPresetIdError(longest), '')
+  // Studio shows its own text for any refused name; each refused name has a
+  // close neighbour the lock takes.
   assert.equal(Draft.nameProblem('  Foamy (mine) '), '')
-  assert.match(Draft.nameProblem('   '), /^name must be/)
-  assert.match(Draft.nameProblem('a\nb'), /control/)
-  assert.match(Draft.nameProblem('x'.repeat(65)), /at most 64/)
-  // A new name can't start with "-" (it would be an argument to omarchy-shell).
-  assert.match(Draft.nameProblem('--help'), /must not start with -/)
-  assert.match(Draft.nameProblem(' -mine'), /must not start with -/)
-  assert.equal(Draft.nameProblem('mine -1'), '')
+  for (const [refused, taken] of [['   ', 'a'], ['a\nb', 'ab'], ['x'.repeat(65), 'x'.repeat(64)],
+    // A new name can't start with "-" (it would be an argument to omarchy-shell).
+    ['--help', 'help'], [' -mine', 'mine'], ['-', 'mine -1']]) {
+    assert.notEqual(Draft.nameProblem(refused), '', JSON.stringify(refused))
+    assert.equal(Draft.nameProblem(taken), '', JSON.stringify(taken))
+  }
   assert.equal(Draft.uniqueName('Calm', presets), 'Calm 2')
   assert.equal(Draft.uniqueName('Quiet', presets), 'Quiet')
   const many = [{name: 'A'}, {name: 'A 2'}, {name: 'A 3'}]
