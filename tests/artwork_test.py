@@ -1579,13 +1579,17 @@ class RealDecoder(Workspace):
             + struct.pack(">I", zlib.crc32(b"IHDR" + header))
             + png(b"\0\0\0", 1, 1)[33:]
         )
-        for name, data in [("broken.jpg", b"\xff\xd8\xffbroken"), ("huge.png", huge), ("truncated.png", self.png[:60])]:
+        # A truncated PNG is refused before the decoder runs (its chunk chain
+        # is checked first); the decoder refuses the other two and writes
+        # no thumbnail.
+        for name, data, code in [
+            ("truncated.png", self.png[:60], "invalid-png"),
+            ("broken.jpg", b"\xff\xd8\xffbroken", "decode-failed"),
+            ("huge.png", huge, "decode-failed"),
+        ]:
             with self.subTest(name=name):
-                # A truncated PNG is refused before the decoder (strip_png_text).
-                self.assertIn(
-                    self.error(self.local(self.write(name, data))),
-                    {"decode-failed", "invalid-pixels", "decode-timeout", "invalid-png"},
-                )
+                self.assertEqual(self.error(self.local(self.write(name, data))), code)
+                self.assertEqual(list(self.artwork.glob("*.png")), [])
         self.assertEqual(self.leftovers(), [])
 
     def test_avatar_is_sandboxed_resized_and_private(self):
@@ -1633,6 +1637,21 @@ class Sandbox(FakeDecoderBase):
         self.assertNotEqual(probe["rc"], 0)  # the x32 syscall killed the decoder
 
 
+def wait_for_handler(test, pid, signum, timeout=5):
+    """Wait until process `pid` catches `signum` (its bit in the SigCgt mask
+    of /proc/<pid>/status), so a signal sent next reaches the handler and
+    not the default action."""
+    bit = 1 << (signum - 1)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = Path(f"/proc/{pid}/status").read_text()
+        caught = next(line for line in status.splitlines() if line.startswith("SigCgt:"))
+        if int(caught.split()[1], 16) & bit:
+            return
+        time.sleep(0.02)
+    test.fail(f"process {pid} installed no handler for signal {signum} within {timeout} s")
+
+
 class Lifecycle(Workspace):
     def start(self):
         """The helper with a request pipe that stays open (no end of input)."""
@@ -1644,16 +1663,16 @@ class Lifecycle(Workspace):
         os.close(stdin)
         return process
 
-    def test_cancel_and_job_timeout_signals_reply(self):
-        for sent, code in [(signal.SIGTERM, "cancelled"), (signal.SIGALRM, "job-timeout")]:
-            with self.subTest(signal=sent):
-                process = self.start()
-                time.sleep(0.4)
-                process.send_signal(sent)
-                output, errors = process.communicate(timeout=2)
-                self.assertEqual(json.loads(output), {"ok": False, "error": code})
-                self.assertEqual(errors, b"")
-                self.assertEqual(process.returncode, 0)
+    def test_sigterm_replies_cancelled(self):
+        # The timeout wrappers around the helper send SIGTERM: the helper
+        # still answers with one reply line.
+        process = self.start()
+        wait_for_handler(self, process.pid, signal.SIGTERM)
+        process.send_signal(signal.SIGTERM)
+        output, errors = process.communicate(timeout=2)
+        self.assertEqual(json.loads(output), {"ok": False, "error": "cancelled"})
+        self.assertEqual(errors, b"")
+        self.assertEqual(process.returncode, 0)
         self.assertEqual(self.leftovers(), [])
 
     def test_parent_death_cancels_the_job(self):
