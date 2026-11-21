@@ -635,6 +635,20 @@ test('apply replies become reports, without the helper\'s words', () => {
   assert.equal(Draft.applyReport(101, '').confirmed, false)
   assert.equal(Draft.applyReport(0, '{"ok":true,"result":"saved"}').result, 'error', 'an unknown result')
   assert.equal(Draft.applyReport(127, '').result, 'helper-unavailable')
+  // The lock's reason goes into the header: at most 300 characters, and only text.
+  const reasonOf = reason => Draft.applyReport(0, JSON.stringify({ ok: false, result: 'invalid', reason, confirmed: true })).reason
+  assert.equal(reasonOf('x'.repeat(5000)), 'x'.repeat(300))
+  assert.equal(reasonOf(7), '')
+})
+
+test('the apply result names are the helper\'s', () => {
+  // native/src/studio/apply.rs names each result in Answer::result; a name
+  // only one side knows is shown as an error.
+  const apply = fs.readFileSync(path.join(__dirname, '../native/src/studio/apply.rs'), 'utf8')
+  const body = /pub fn result\(&self\) -> &'static str \{([\s\S]*?)\n {4}\}\n/.exec(apply)
+  assert.ok(body, 'Answer::result in apply.rs')
+  const names = [...body[1].matchAll(/=> "([a-z-]+)",/g)].map(m => m[1])
+  assert.deepEqual(names.sort(), [...Draft.APPLY_RESULTS].sort())
 })
 
 test('preview answers from omarchy-shell become reports', () => {
@@ -652,6 +666,20 @@ test('preview answers from omarchy-shell become reports', () => {
   assert.equal(report(124, '', ''), 'not-responding')
   assert.equal(report(127, '', 'bash: no such file'), 'no-omarchy-shell')
   assert.equal(report(2, '', 'boom'), 'failed')
+  assert.equal(Draft.previewReport(0, 'invalid: ' + 'x'.repeat(5000), '').reason, 'x'.repeat(300))
+})
+
+test('setting answers from omarchy-shell become reports', () => {
+  // The cover-art switch writes through setCoverArt; each answer is its own report.
+  const report = (code, out, err) => plain(Draft.settingReport(code, out, err))
+  for (const result of ['unchanged', 'unsupported', 'no-entry', 'write-failed', 'ok', 'locked'])
+    assert.deepEqual(report(0, result + '\n', ''), { result, reason: '' }, result)
+  assert.deepEqual(report(0, 'invalid: coverArt must be a boolean', ''), { result: 'invalid', reason: 'coverArt must be a boolean' })
+  assert.equal(report(0, 'saved', '').result, 'unexpected')
+  // An older lock without setCoverArt.
+  assert.equal(report(1, '', 'Function not found.').result, 'function-not-found')
+  assert.equal(report(1, 'unchanged', 'omarchy-shell is not running').result, 'not-running')
+  assert.equal(report(124, '', '').result, 'not-responding')
 })
 
 test('each element\'s own keys survive the sparse entry and drop out at their defaults', () => {
