@@ -1,4 +1,5 @@
 import QtQuick
+import QtTest
 import Quickshell
 import Quickshell.Io
 
@@ -27,6 +28,46 @@ ShellRoot {
   Service {
     id: service
     shell: fakeShell
+  }
+  // The preview overlay is its own layer-shell window with exclusive
+  // keyboard focus; the patched one (a Rectangle) is put into a plain
+  // window, so real key events reach its focused item.
+  FloatingWindow {
+    id: previewHost
+    visible: true
+    implicitWidth: 800
+    implicitHeight: 600
+    color: "transparent"
+  }
+  TestEvent {
+    id: keys
+  }
+  function find(item, name) {
+    if (!item)
+      return null
+    if (item.objectName === name)
+      return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = find(children[i], name)
+      if (found)
+        return found
+    }
+    return null
+  }
+  // The overlay's surface (the patched PanelWindow) and its key item, the
+  // one child that asks for focus.
+  property var previewSurface: null
+  function previewKeyItem() {
+    var children = previewSurface.children
+    for (var i = 0; i < children.length; i++)
+      if (children[i].focus)
+        return children[i]
+    return null
+  }
+  Component.onCompleted: {
+    previewSurface = find(service, "previewView").parent
+    previewSurface.parent = previewHost.contentItem
   }
   function weatherAnswer() {
     weatherCalls++
@@ -119,6 +160,22 @@ ShellRoot {
         accounts: service.testAccounts.running
       })
     }
+    // No real screen (Quickshell.screens empty) while `value`.
+    function noScreens(value: bool): string {
+      service.testNoScreens = value
+      return "ok"
+    }
+    // The fingerprint reach bound in ms (a running bound restarts with it);
+    // the previous one back.
+    function fingerprintReach(value: int): string {
+      var previous = service.testFingerprintReach.interval
+      service.testFingerprintReach.interval = value
+      return String(previous)
+    }
+    // renamePreset with a new name `quickshell ipc` would read as an option.
+    function dashedRename(): string {
+      return service.testFoamyIpc.renamePreset("a", "--help")
+    }
     function posterUnstartable(value: bool): string {
       service.testPosterUnstartable = value
       return "ok"
@@ -190,10 +247,6 @@ ShellRoot {
       service.restartFingerprintAfterSleep()
       return "ok"
     }
-    function missingPam(): string {
-      service.passwordPamConfigured = false
-      return "ok"
-    }
     function doubleReport(value: bool): string {
       service.testPasswordPam.doubleReport = value
       return "ok"
@@ -201,23 +254,23 @@ ShellRoot {
     function previewState(): string {
       return String(service.previewVisible)
     }
-    // A key, the overlay's parts and a second key in one call: the hold
-    // after a close lasts previewHoldMs, less than an IPC round trip can
-    // take on a loaded machine.
+    // A real key, the overlay's parts and a second real key in one call:
+    // the hold after a close lasts previewHoldMs, less than an IPC round
+    // trip can take on a loaded machine. `first`: the key reached the
+    // focused key item and closed the overlay; `second`: during the hold the
+    // surface is still up with its key item focused, so the next key is
+    // still taken by the overlay, not the window under it.
     function previewKeyTwice(): string {
-      var first = {
-        accepted: false
-      }
-      service.previewKeyPressed(first)
+      var item = shell.previewKeyItem()
+      var focused = !!item && item.activeFocus
+      var sent = keys.keyClick(Qt.Key_Space, Qt.NoModifier, -1)
       var closed = !service.previewVisible
       var parts = JSON.parse(previewParts())
-      var second = {
-        accepted: false
-      }
-      service.previewKeyPressed(second)
+      var held = !!item && item.activeFocus && shell.previewSurface.visible
+      var again = keys.keyClick(Qt.Key_Space, Qt.NoModifier, -1)
       return JSON.stringify({
-        first: first.accepted,
-        second: second.accepted,
+        first: focused && sent && closed,
+        second: held && again,
         closed: closed && !service.previewVisible,
         parts: parts
       })
@@ -251,21 +304,9 @@ ShellRoot {
       })
     }
     function previewParts(): string {
-      function find(item, name) {
-        if (!item)
-          return null
-        if (item.objectName === name)
-          return item
-        var children = item.children || []
-        for (var i = 0; i < children.length; i++) {
-          var found = find(children[i], name)
-          if (found)
-            return found
-        }
-        return null
-      }
-      var banner = find(service, "previewBanner")
-      var view = find(service, "previewView")
+      var find = shell.find
+      var banner = find(shell.previewSurface, "previewBanner")
+      var view = find(shell.previewSurface, "previewView")
       var title = banner ? find(banner, "previewBannerTitle") : null
       var hint = banner ? find(banner, "previewBannerHint") : null
       // Drawn, not only set (the banner once laid out at zero width and drew
@@ -298,7 +339,9 @@ ShellRoot {
       var found = registry()
       return JSON.stringify({
         direct: found.call("lock", "status", []),
-        refused: found.call("lock", "destroy", [])
+        refused: found.call("lock", "destroy", []),
+        lockFunctions: found.declaredFunctions(found.handlerFor("lock")).sort(),
+        foamyFunctions: found.declaredFunctions(found.handlerFor("foamy.lock")).sort()
       })
     }
     // Put the stand-in ahead of foamy without telling foamy, as if another

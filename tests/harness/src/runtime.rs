@@ -144,6 +144,8 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testPoster: posterProc
   property alias testWallpaperProbe: wallpaperProbeProc
   property bool testPosterUnstartable: false
+  property bool testNoScreens: false
+  property alias testFingerprintReach: fingerprintReachTimer
   property bool testStaleLocked: false";
     let replacements = [
         ("import Quickshell.Wayland", "import \"mocks\" as Mock"),
@@ -177,7 +179,7 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
         ),
         (
             "var screens = Quickshell.screens || []",
-            "var screens = [{ name: \"fixture\", width: 1920, height: 1080 }]",
+            "var screens = root.testNoScreens ? [] : [{ name: \"fixture\", width: 1920, height: 1080 }]",
         ),
         // The weather polls every 2.5 s and retries a pending reply after 0.2 s.
         (
@@ -508,6 +510,43 @@ impl Test {
         Ok(output)
     }
 
+    /// `quickshell ipc show`: each target and the names of what it offers
+    /// (`function name`, or the line as printed for anything else).
+    fn ipc_show(&self) -> R<BTreeMap<String, Vec<String>>> {
+        let output = Command::new("quickshell")
+            .args(["ipc", "-p"])
+            .arg(&self.app)
+            .arg("show")
+            .env_clear()
+            .envs(&self.env)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(app::io("quickshell ipc show"))?;
+        let shown = String::from_utf8_lossy(&output.stdout).to_string();
+        ensure!(
+            output.status.success(),
+            "ipc show: {}: {shown}",
+            output.status
+        );
+        let mut targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut current = None;
+        for line in shown.lines().filter(|line| !line.trim().is_empty()) {
+            if let Some(target) = line.strip_prefix("target ") {
+                current = Some(target.trim().to_string());
+                targets.entry(target.trim().to_string()).or_default();
+                continue;
+            }
+            let target = current.clone().ok_or(format!("ipc show: {shown}"))?;
+            let member = line.trim();
+            let member = match member.strip_prefix("function ") {
+                Some(rest) => format!("function {}", rest.split('(').next().unwrap_or(rest)),
+                None => member.to_string(),
+            };
+            targets.entry(target).or_default().push(member);
+        }
+        Ok(targets)
+    }
+
     fn test(&self, method: &str) -> R<String> {
         self.ipc("test", method, &[])
     }
@@ -637,13 +676,18 @@ fn scenarios(test: &Test) -> R {
     weather(test)?;
     wallpaper(test)?;
     settings_and_password(test)?;
+    no_screen(test)?;
     fingerprint(test)?;
     stranded(test)?;
     display_commands(test)?;
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
     probe_deadlines(test)?;
-    test.test("missingPam")?;
+    launcher(test)?;
+    // The password PAM file removed while the shell runs: no lock is
+    // taken ("missing-pam" is foamy-idle-suspend's contract).
+    unlink(&test.path("pam-password"))?;
+    test.wait_for(|s| Ok(!on(s, "passwordPam")?))?;
     ensure!(test.lock("lock")? == "missing-pam");
     ensure!(!on(&test.status()?, "locked")?);
     println!(
@@ -702,6 +746,46 @@ fn registry(test: &Test) -> R {
         "undeclared functions stay unreachable"
     );
     ensure!(*at(&test.status()?, "ipcRouteFirst")? == json!(true));
+    // What a caller can reach, decided on purpose: only these functions,
+    // over the shell socket's IpcRegistry and over qs ipc, and none of
+    // them unlocks. No other target (a raw IpcHandler never enters
+    // IpcRegistry, so only qs ipc shows one).
+    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status"];
+    let foamy_functions = [
+        "catalog",
+        "deletePreset",
+        "previewLook",
+        "previewPreset",
+        "renamePreset",
+        "saveLook",
+        "savePreset",
+        "setCoverArt",
+        "status",
+    ];
+    ensure!(
+        *at(&direct, "lockFunctions")? == json!(lock_functions)
+            && *at(&direct, "foamyFunctions")? == json!(foamy_functions),
+        "IpcRegistry's functions: {direct}"
+    );
+    let shown = test.ipc_show()?;
+    let listed = |target: &str| -> Vec<String> {
+        let mut names = shown.get(target).cloned().unwrap_or_default();
+        names.sort();
+        names
+    };
+    let functions = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|name| format!("function {name}"))
+            .collect()
+    };
+    let targets: Vec<&String> = shown.keys().filter(|target| *target != "test").collect();
+    ensure!(
+        targets == ["foamy.lock", "lock"]
+            && listed("lock") == functions(&lock_functions)
+            && listed("foamy.lock") == functions(&foamy_functions),
+        "qs ipc show: {shown:?}"
+    );
     ensure!(
         test.test("registryShadow")? == "true",
         "fixture put the stand-in handler first"
@@ -1327,6 +1411,13 @@ fn user_presets(test: &Test) -> R {
     );
     ensure!(test.ipc("foamy.lock", "renamePreset", &["b", "Bee"])? == "unchanged");
     ensure!(test.ipc("foamy.lock", "renamePreset", &["zz", "Bee"])? == "unknown-preset");
+    // A new name never starts with "-" (a caller's command line would read
+    // it as an option); called in the process, as `quickshell ipc` would.
+    let dashed = test.test("dashedRename")?;
+    ensure!(
+        dashed == "invalid: name must not start with -",
+        "renamePreset a --help: {dashed}"
+    );
     // saveLook links the look to it (a fifth key), and a look saved
     // without the key drops the link; the presets stay either way.
     let linked =
@@ -1523,6 +1614,23 @@ fn cover_art(test: &Test) -> R {
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| on(s, "locked"))?;
     ensure!(test.ipc("foamy.lock", "setCoverArt", &["spotify"])? == "locked");
+    // Every other write and preview refuses too, each with its own check.
+    let item = json!({"id": "w", "name": "W", "look": {"preset": "zen"}}).to_string();
+    for (function, args) in [
+        ("saveLook", vec![r#"{"preset":"zen"}"#]),
+        ("savePreset", vec![item.as_str()]),
+        ("renamePreset", vec!["a", "W"]),
+        ("deletePreset", vec!["a"]),
+        ("previewLook", vec![r#"{"preset":"zen"}"#]),
+        ("previewPreset", vec!["zen"]),
+    ] {
+        let answer = test.ipc("foamy.lock", function, &args)?;
+        ensure!(answer == "locked", "{function} while locked: {answer}");
+    }
+    ensure!(
+        test.test("previewState")? == "false",
+        "no preview over the lock"
+    );
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     ensure!(saved(test)? == before, "written while locked");
@@ -2092,6 +2200,35 @@ fn settings_and_password(test: &Test) -> R {
     Ok(())
 }
 
+/// No real screen: the lock waits (pending) and never locks a 0x0 output;
+/// once a screen is there it locks.
+fn no_screen(test: &Test) -> R {
+    test.test_args("noScreens", &["true"])?;
+    ensure!(test.lock("lock")? == "ok");
+    let state = test.wait_for(|s| {
+        Ok(on(s, "requested")?
+            && on(s, "pending")?
+            && text(s, "lastEvent")? == "lock-pending: no-real-screen")
+    });
+    let state = match state {
+        Ok(state) => state,
+        Err(error) => {
+            test.test_args("noScreens", &["false"])?;
+            return Err(error);
+        }
+    };
+    ensure!(
+        !on(&state, "secure")? && num(&state, "activeSurfaces")? == 0.0,
+        "no lock without a screen: {state}"
+    );
+    test.test_args("noScreens", &["false"])?;
+    test.wait_for(|s| Ok(on(s, "secure")? && !on(s, "pending")?))?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    println!("PASS: without a real screen the lock waits, and locks once one is there");
+    Ok(())
+}
+
 fn fingerprint(test: &Test) -> R {
     let output = test.path("fingerprint-output");
     let field = |path: &str| -> R<f64> { num(&test.fingerprint()?, path) };
@@ -2102,16 +2239,49 @@ fn fingerprint(test: &Test) -> R {
     write(&output, ENROLLED)?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| Ok(on(s, "secure")? && on(s, "fingerprint")? && on(s, "authenticating")?))?;
-    for (streak, delay) in [(1.0, 1000.0), (2.0, 2000.0), (3.0, 4000.0)] {
+    // A claim that never prompts is aborted at the reach bound (1 s here,
+    // 20 s in the shell) and counts as unreached: no silent hang.
+    test.wait_for(active)?;
+    let generation = field("generation")?;
+    let bound = test.test_args("fingerprintReach", &["1000"])?;
+    let reached = test.wait_for(|_| {
+        let state = test.fingerprint()?;
+        Ok(num(&state, "generation")? == generation + 1.0
+            && num(&state, "streak")? == 1.0
+            && on(&state, "retrying")?)
+    });
+    test.test_args("fingerprintReach", &[bound.as_str()])?;
+    reached.map_err(|error| format!("the stuck claim was not aborted: {error}"))?;
+    ensure!(field("delay")? == 1000.0, "{}", test.fingerprint()?);
+    let fail = |streak: f64, delay: f64| -> R {
         test.wait_for(active)?;
         test.test("fingerprintFail")?;
         let state = test.fingerprint()?;
         ensure!(
             num(&state, "streak")? == streak,
-            "error plus completed must settle once"
+            "error plus completed must settle once: {state}"
         );
         ensure!(num(&state, "delay")? == delay, "{state}");
-    }
+        Ok(())
+    };
+    fail(2.0, 2000.0)?;
+    // Input says the reader is worth trying now: a backed-off wait becomes
+    // a prompt retry, once per cooldown.
+    let due = field("due")?;
+    test.test("wake")?;
+    let state = test.fingerprint()?;
+    ensure!(
+        num(&state, "delay")? == 250.0 && on(&state, "retrying")? && num(&state, "due")? < due,
+        "input nudges the backed-off retry: {state}"
+    );
+    fail(3.0, 4000.0)?;
+    let due = field("due")?;
+    test.test("wake")?;
+    let state = test.fingerprint()?;
+    ensure!(
+        num(&state, "delay")? == 4000.0 && num(&state, "due")? == due,
+        "a second input within the cooldown leaves the wait: {state}"
+    );
     let state = test.status()?;
     ensure!(on(&state, "fingerprintUnavailable")? && on(&state, "secure")?);
     test.submit("incorrect")?;
@@ -2443,6 +2613,30 @@ fn blank_after_resume(test: &Test) -> R {
             .unwrap_or(0)
     };
     let display = || test.test_json("displayCommands");
+    // A fingerprint attempt is open for the whole lock; only a password
+    // check holds the display up, so the countdown still blanks it.
+    let output = test.path("fingerprint-output");
+    let previous = fs::read(&output).ok();
+    write(&output, ENROLLED)?;
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 1}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 1.0))?;
+    let blanks = displays();
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| {
+        Ok(on(s, "secure")? && on(s, "fingerprint")? && on(&test.fingerprint()?, "active")?)
+    })?;
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(
+        on(&test.fingerprint()?, "active")?,
+        "the blank keeps the fingerprint attempt"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    match previous {
+        Some(previous) => write(&output, previous)?,
+        None => unlink(&output)?,
+    }
+
     test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
     ensure!(test.lock("lock")? == "ok");
@@ -2566,6 +2760,28 @@ fn blank_after_outside_wake(test: &Test) -> R {
     Ok(())
 }
 
+/// Lock Studio's launcher entry: the Service runs the helper's
+/// `studio ensure` once, 20 s after the shell starts, in the shell's data
+/// home, and reports its action.
+fn launcher(test: &Test) -> R {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut state = test.status()?;
+    while text(&state, "launcher")?.is_empty() && Instant::now() < deadline {
+        ms(250);
+        state = test.status()?;
+    }
+    let entry = test.path(".local/share/applications/foamy-lock-studio.desktop");
+    ensure!(
+        text(&state, "launcher")? == "installed" && entry.is_file(),
+        "the launcher entry: {}, {} is a file: {}",
+        state["launcher"],
+        entry.display(),
+        entry.is_file()
+    );
+    println!("PASS: the Lock Studio launcher entry is installed in the shell's data home");
+    Ok(())
+}
+
 /// The account and fingerprint probes end at their deadlines (2 s here)
 /// with their children; later probes still run.
 fn probe_deadlines(test: &Test) -> R {
@@ -2651,81 +2867,37 @@ fn probe_deadlines(test: &Test) -> R {
 mod tests {
     use super::*;
 
-    const SERVICE: &str = "import Quickshell.Wayland
-Item {
-  id: root
-  readonly property bool locked: lockRequested
-  WlSessionLock {
-    WlSessionLockSurface {
-      LockView {
-      }
-    }
-  }
-  IdleMonitor {
-  }
-  PamContext { config: \"/etc/pam.d/omarchy-lock-password\" }
-  PamContext { config: \"/etc/pam.d/omarchy-lock-fingerprint\" }
-  PanelWindow {
-    anchors {
-      top: true
-      bottom: true
-      left: true
-      right: true
-    }
-    WlrLayershell.layer: WlrLayer.Overlay
-    exclusionMode: ExclusionMode.Ignore
-      WlrLayershell.deeper: kept
-    LockView { }
-  }
-  function screens() { var screens = Quickshell.screens || [] }
-  readonly property int weatherPollMs: 900000
-  readonly property int weatherRetryMs: 10000
-  readonly property var wakeDeadline: [\"timeout\", \"--kill-after=1s\", \"15s\"]
-  readonly property var blankDeadline: [\"timeout\", \"--kill-after=1s\", \"10s\"]
-  readonly property var identityDeadline: [\"timeout\", \"--kill-after=1s\", \"5s\"]
-  readonly property var fingerprintProbeDeadline: [\"timeout\", \"--kill-after=1s\", \"10s\"]
-  readonly property var posterProbeCommand: FoamyNative.command(FoamyNative.localPath(Qt.resolvedUrl(\".\")), \"foamy-lock-helper\", [\"video-probe\"])
-  Process {
-    command: [\"timeout\", \"--kill-after=1s\", \"65s\"].concat(root.posterProbeCommand)
-  }
-}
-";
-
+    /// The real Service.qml still has every pattern the runtime patches (so
+    /// `--fast` sees the drift the full suite would), and the patched copy
+    /// reaches nothing of the session: no session lock, PAM, idle monitor,
+    /// layer shell or host PAM file.
     #[test]
     fn service_patch() {
-        let patched = patch_service(SERVICE, Path::new("/tmp/pam")).unwrap();
-        assert!(patched.starts_with("import \"mocks\" as Mock\n"));
-        assert!(patched.contains("property alias testResume: fingerprintResumeTimer\n"));
-        assert!(patched.contains("locked: testStaleLocked || lockRequested"));
-        assert!(patched.contains("weatherPollMs: 2500") && patched.contains("weatherRetryMs: 200"));
-        assert!(
-            patched.contains(r#"wakeDeadline: ["timeout", "--kill-after=1s", "3s"]"#)
-                && patched.contains(r#"blankDeadline: ["timeout", "--kill-after=1s", "3s"]"#)
-                && patched.contains(r#"identityDeadline: ["timeout", "--kill-after=1s", "2s"]"#)
-                && patched
-                    .contains(r#"fingerprintProbeDeadline: ["timeout", "--kill-after=1s", "2s"]"#)
-        );
-        assert!(patched.contains("command: root.testPosterUnstartable ? ["));
-        assert!(patched.contains("root.home + \"/fake-video-probe\"]"));
-        assert_eq!(
-            patched
-                .matches("Mock.PamContext { config: \"/tmp/pam\" }")
-                .count(),
-            2
-        );
-        assert_eq!(patched.matches("Mock.LockView {").count(), 2);
-        assert_eq!(patched.matches("  Mock.IdleMonitor {").count(), 1);
-        assert!(patched.contains("property alias testInputIdle: lockInputMonitor\n"));
-        assert!(
-            patched
-                .contains("  Rectangle {\n    width: 800; height: 600\n      WlrLayershell.deeper")
-        );
-        assert!(!patched.contains("exclusionMode") && !patched.contains("WlrLayer.Overlay"));
-        assert!(patched.contains("[{ name: \"fixture\", width: 1920, height: 1080 }]"));
-        let error = patch_service(
-            &SERVICE.replace("PanelWindow", "Window"),
+        let real = read(&app::plugin_root().join("Service.qml")).unwrap();
+        let patched = patch_service(&real, Path::new("/tmp/pam")).unwrap();
+        for real_only in [
+            "import Quickshell.Wayland",
+            "WlSessionLock",
+            "PanelWindow",
+            "WlrLayer",
+            "ExclusionMode",
+            "/etc/pam.d/",
+        ] {
+            assert!(!patched.contains(real_only), "{real_only} is left");
+        }
+        for mocked in ["PamContext {", "IdleMonitor {", "LockView {"] {
+            assert_eq!(
+                patched.matches(mocked).count(),
+                patched.matches(&format!("Mock.{mocked}")).count(),
+                "a {mocked} outside the mocks"
+            );
+        }
+        assert_eq!(patched.matches("Mock.PamContext {").count(), 2);
+        assert_eq!(patched.matches("Mock.SessionLock {").count(), 1);
+        let drifted = patch_service(
+            &real.replace("  PanelWindow {", "  Window {"),
             Path::new("/tmp/pam"),
         );
-        assert!(error.unwrap_err().contains("PanelWindow"));
+        assert!(drifted.unwrap_err().contains("PanelWindow"));
     }
 }
