@@ -78,6 +78,13 @@ ShellRoot {
   function loaded() {
     return player() !== null
   }
+  // The player's state for a message: its name, or "unloaded" without one.
+  function stateOf(item) {
+    if (!item)
+      return "unloaded"
+    var state = item.playbackState
+    return state === MediaPlayer.PlayingState ? "playing" : state === MediaPlayer.PausedState ? "paused" : state === MediaPlayer.StoppedState ? "stopped" : String(state)
+  }
   function wallpaper() {
     return findNamed(view, "lockWallpaper")
   }
@@ -200,12 +207,12 @@ ShellRoot {
           return false
         }
         if (p === 1) {
-          expect(loaded() && !item.playing && !view.videoPlaying, "blanked: paused, still loaded")
+          expect(loaded() && item && !item.playing && !view.videoPlaying, "blanked: paused, still loaded")
           saved = item.frames
           return false
         }
         if (p === 2) {
-          expect(item.frames - saved <= 1, "no new frames while paused: " + (item.frames - saved))
+          expect(item && item.frames - saved <= 1, "no new frames while paused: " + (item ? item.frames - saved : "unloaded"))
           expect(view.videoShown, "the last frame stays")
           view.displayAwake = true
           return false
@@ -213,36 +220,36 @@ ShellRoot {
         // From here each step reads the player itself one step after the
         // change: the input alone would pass with a player that ignores it.
         if (p === 3) {
-          expect(item.playing && item.playbackState === MediaPlayer.PlayingState, "awake: the player plays again (state " + item.playbackState + ")")
+          expect(item && item.playing && item.playbackState === MediaPlayer.PlayingState, "awake: the player plays again (" + stateOf(item) + ")")
           Commons.Style.reduceMotion = true
           return false
         }
         if (p === 4) {
-          expect(!item.playing && item.playbackState === MediaPlayer.PausedState, "reduced motion: the player is paused (state " + item.playbackState + ")")
-          expect(view.videoShown, "reduced motion: the last frame stays")
+          expect(loaded() && view.videoShown, "reduced motion: the clip stays loaded with its last frame")
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "reduced motion: the player is paused (" + stateOf(item) + ")")
           Commons.Style.reduceMotion = false
           return false
         }
         if (p === 5) {
-          expect(item.playing && item.playbackState === MediaPlayer.PlayingState, "reduced motion off: the player plays again (state " + item.playbackState + ")")
+          expect(item && item.playing && item.playbackState === MediaPlayer.PlayingState, "reduced motion off: the player plays again (" + stateOf(item) + ")")
           view.visible = false
           return false
         }
         if (p === 6) {
-          expect(!item.playing && item.playbackState === MediaPlayer.PausedState, "hidden: the player is paused (state " + item.playbackState + ")")
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "hidden: the player is paused (" + stateOf(item) + ")")
           view.visible = true
           view.onBattery = true
           return false
         }
         if (p === 7) {
-          expect(!item.playing && item.playbackState === MediaPlayer.PausedState, "on battery: the player is paused, pauseOnBattery by default (state " + item.playbackState + ")")
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "on battery: the player is paused, pauseOnBattery by default (" + stateOf(item) + ")")
           view.look = playLook({
             pauseOnBattery: false
           })
           return false
         }
         if (p === 8) {
-          expect(player() && player().playing && player().playbackState === MediaPlayer.PlayingState, "on battery with pauseOnBattery false: the player plays (state " + player().playbackState + ")")
+          expect(player() && player().playing && player().playbackState === MediaPlayer.PlayingState, "on battery with pauseOnBattery false: the player plays (" + stateOf(player()) + ")")
           view.onBattery = false
           view.look = playLook({
             motion: "still"
