@@ -16,12 +16,13 @@
 //!
 //! `render` drives the real LockView through wide, narrow, failure, busy,
 //! artwork-fallback and right-to-left states with synthetic data, checks
-//! focus, the password binding, media transport, the unlock hint's fit and
+//! a media click, the failure and busy text, the unlock hint's fit and
 //! mirroring, and captures each state (`FOAMY_RENDER_OUT` keeps a copy).
-//! The language is an Omarchy language code (default `en`), whatever the
-//! desktop uses. Then the `video` cases: a video background's switching on
-//! the real view (what loads, poster first, what pauses it, giving up after
-//! an error or a stall), with generated clips.
+//! It runs English and Norwegian, or the one Omarchy language code
+//! `--language` names, whatever the desktop uses; plugin QML warnings fail
+//! it. Then the `video` cases: a video background's switching on the real
+//! view (what loads, poster first, what pauses it, giving up after an error
+//! or a stall), with generated clips.
 //!
 //! `parity` renders the current `LockView.qml` next to a baseline revision's
 //! (1.2.0 by default) in one offscreen Quickshell with the same synthetic
@@ -41,10 +42,10 @@
 //! `--preset` it also runs `styles`.
 //!
 //! `styles` puts every style of every element in each column of its row
-//! (1920×1080 and 800×1000, 12- and 24-hour time, typing and idle, primary
-//! and secondary) and checks that the field stays on screen, uncovered, live,
-//! focused and one size, that every element and its parts stay in place, the
-//! avatar square, and that nothing falls back; then it switches one view
+//! (1920×1080 and 800×1000, in the clock formats, typing and
+//! primary/secondary states that can change its row) and checks that the
+//! field stays on screen, uncovered, live, focused and one size, that every
+//! element and its parts stay in place, the avatar square, and that nothing falls back; then it switches one view
 //! through every style, left-to-right and mirrored (each part must mirror),
 //! and back to the default, whose geometry must return exactly. Plugin QML
 //! warnings fail it. With `FOAMY_RENDER_OUT` it keeps two captures per case.
