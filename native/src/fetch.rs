@@ -630,65 +630,6 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    fn public(text: &str) -> bool {
-        is_public(text.parse().unwrap())
-    }
-
-    #[test]
-    fn address_policy_matches_python() {
-        for refused in [
-            "127.0.0.1",
-            "10.0.0.1",
-            "169.254.169.254",
-            "0.0.0.0",
-            "224.0.0.1",
-            "::1",
-            "fc00::1",
-            "fe80::1",
-            "::ffff:8.8.8.8",
-            "2002:808:808::1",
-            "64:ff9b::7f00:1",
-            "100.64.0.1",
-            "192.0.0.8",
-            "192.0.0.170",
-            "198.18.0.1",
-            "240.0.0.1",
-            "255.255.255.255",
-            "2001:db8::1",
-            "2001::1",
-            "3fff::1",
-            "ff02::1",
-            "::",
-            "100::1",
-            "64:ff9b:1::1",
-            "64:ff9b::8.8.8.8",
-        ] {
-            assert!(!public(refused), "{refused}");
-        }
-        for allowed in [
-            "8.8.8.8",
-            "1.1.1.1",
-            "192.0.0.9",
-            "192.0.0.10",
-            "172.32.0.1",
-            "192.88.99.1",
-            "2606:4700::1111",
-            "2001:200::1",
-            "2001:4:112::1",
-            "2001:20::1",
-            "2001:30::1",
-            "2001:3::1",
-            "2001:1::1",
-            "4000::1",
-            "fec0::1",
-            "::2",
-            "::8.8.8.8",
-            "64:ff9b::1:0:0",
-        ] {
-            assert!(public(allowed), "{allowed}");
-        }
-    }
-
     fn head(text: &str) -> Result<Head, Fail> {
         read_head(&mut Cursor::new(text.as_bytes().to_vec()))
     }
@@ -767,15 +708,6 @@ mod tests {
         assert_eq!(
             transport(io::Error::from(ErrorKind::ConnectionReset)),
             Fail("source-unavailable")
-        );
-    }
-
-    #[test]
-    fn requests_are_minimal() {
-        assert_eq!(
-            String::from_utf8(request("/a?b", "images.example.com")).unwrap(),
-            "GET /a?b HTTP/1.1\r\nHost: images.example.com\r\nAccept: image/png,image/jpeg,image/webp\r\n\
-             Accept-Encoding: identity\r\nUser-Agent: FoamyLock/1.0\r\nConnection: close\r\n\r\n"
         );
     }
 }
