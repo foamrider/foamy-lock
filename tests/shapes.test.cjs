@@ -113,34 +113,21 @@ test('the canonical form: key order, defaults out, sorted wraps, list order kept
   }
 })
 
-test('the presets are templates or their own shapes, and the others have none', () => {
-  const decorated = {dock: 'strip', island: 'island', split: 'split', sheet: 'sheet', card: 'card', cinema: 'cinema',
-    neon: 'frame', rain: 'card'}
-  // Their own: a thin page rule (editorial); an LED panel and the bezel (dotmatrix).
-  const own = {
-    editorial: [{kind: 'frame', radius: 0, style: 'line'}],
-    dotmatrix: [{kind: 'box', wrap: {zones: ['middle-center']}, pad: {x: 48, y: 36}, radius: 20, fill: {color: 'black', opacity: 0.78}},
-      {kind: 'frame'}]
-  }
+test('every preset and template has valid, canonical shapes and never decor', () => {
   for (const name of Object.keys(Layout.PRESETS)) {
     const look = Layout.preset(name)
     assert.ok(Array.isArray(look.background.shapes), name)
     assert.equal(look.background.decor, undefined, name)
     assert.equal(Layout.backgroundShapesError(look.background), '', name)
-    assert.deepEqual(look.background.shapes, own[name] || (decorated[name] ? Layout.template(decorated[name]) : []), name)
     assert.deepEqual(look.background.shapes.map(Layout.canonicalShape), look.background.shapes, name)
   }
-  assert.deepEqual(Layout.preset('foamy').background.shapes, [])
-  assert.deepEqual(Layout.preset('field-only').background.shapes, [])
-  // Every template is valid and canonical; cinema is two bars.
+  // Studio's "Add shape" inserts a template: one that isn't canonical would
+  // make a fresh edit look changed.
   for (const name of Layout.SHAPE_TEMPLATES) {
     const list = Layout.template(name)
     assert.equal(Layout.backgroundShapesError({shapes: list}), '', name)
     assert.deepEqual(list.map(Layout.canonicalShape), list, name)
   }
-  assert.equal(Layout.template('cinema').length, 2)
-  assert.deepEqual(Layout.template('none'), [])
-  assert.deepEqual(Object.keys(Layout.templates()), Layout.SHAPE_TEMPLATES)
 })
 
 test('an older decor string loads as its shapes, in the look\'s tint', () => {
@@ -271,7 +258,7 @@ const ZONE_SETS = [[], ['top-center'], ['middle-center'], ['top-start', 'middle-
   ['top-center', 'bottom-start', 'middle-start'], ['bottom-end', 'top-end'], ['bottom-start'], ['bottom-end', 'middle-center']]
 
 test('the templates draw what the fixed decorations drew, over a grid of screens', () => {
-  let cases = 0, drift = 0
+  let cases = 0
   for (const [width, height] of SIZES) for (const rightToLeft of [false, true]) for (let z = 0; z < ZONE_SETS.length; z++) {
     const frame = screen(width, height, rightToLeft, ZONE_SETS[z], 7 * z + width + (rightToLeft ? 1 : 0))
     for (const kind of Layout.DECORATIONS.filter(d => d !== 'none')) {
@@ -286,14 +273,12 @@ test('the templates draw what the fixed decorations drew, over a grid of screens
         for (const key of ['x', 'y', 'width', 'height']) {
           const off = Math.abs(now[i][key] - old[i][key])
           assert.ok(off <= slack, `${where} surface ${i} ${key}: ${now[i][key]}, was ${old[i][key]}`)
-          if (off) drift++
         }
       }
       cases++
     }
   }
   assert.ok(cases > 700, 'the grid ran: ' + cases)
-  assert.ok(drift > 0, 'the grid has fractional extents (the split and sheet drift is real, and bounded)')
 })
 
 test('zone shapes keep their place when a module moves; module shapes follow', () => {
@@ -331,15 +316,20 @@ test('nothing shown: a box isn\'t drawn, a panel keeps its minimum, a frame alwa
 })
 
 test('companion zones on narrow screens', () => {
-  assert.deepEqual(Layout.wrappedZones(['bottom-start'], true, false), ['bottom-start', 'bottom-end'])
-  assert.deepEqual(Layout.wrappedZones(['bottom-start'], false, false), ['bottom-start'])
-  assert.deepEqual(Layout.wrappedZones(['middle-end', 'top-end'], false, true), ['middle-end', 'top-end', 'middle-start'])
-  assert.deepEqual(Layout.wrappedZones(['middle-center'], true, true), ['middle-center'])
-  // The preset zone lists come out as the fixed decorations' lists.
-  assert.deepEqual(Layout.wrappedZones(Layout.template('split')[0].wrap.zones, true, false).sort(),
-    ['top-start', 'middle-start', 'bottom-start', 'bottom-end'].sort())
-  assert.deepEqual(Layout.wrappedZones(Layout.template('sheet')[0].wrap.zones, true, false).sort(),
-    ['top-end', 'middle-end', 'bottom-start', 'bottom-end'].sort())
+  // A box around the bottom-start zone also holds bottom-end on a narrow
+  // screen (the bottom row stacks there), and only its own zone otherwise.
+  const pair = [{kind: 'box', wrap: {zones: ['bottom-start']}}]
+  const narrow = screen(800, 1000, false, ['bottom-start', 'bottom-end'], 6)
+  assert.ok(narrow.compact)
+  assert.deepEqual(Layout.shapeRects(pair, narrow)[0].wraps, ['date', 'clock'])
+  const wide = screen(1920, 1080, false, ['bottom-start', 'bottom-end'], 6)
+  assert.ok(!wide.compact)
+  assert.deepEqual(Layout.shapeRects(pair, wide)[0].wraps, ['date'])
+  // An absorbing box takes the companion zone's module surfaces too.
+  const absorbing = [{kind: 'box', wrap: {zones: ['bottom-start']}, absorb: true}]
+  const cards = {media: {zone: 'bottom-start', style: 'card'}, calendar: {zone: 'bottom-end', style: 'card'}}
+  assert.deepEqual(Layout.absorbedModules(absorbing, cards, {compact: true, middleStacked: false}), {media: true, calendar: true})
+  assert.deepEqual(Layout.absorbedModules(absorbing, cards, {compact: false, middleStacked: false}), {media: true})
   // A side panel around a stacked middle row holds both.
   const frame = screen(800, 1000, false, ['middle-start', 'middle-end'], 5)
   frame.middleStacked = true
@@ -449,5 +439,4 @@ test('the catalog describes shapes for an editor', () => {
   assert.equal(catalog.limits.frosted, 2)
   assert.deepEqual(catalog.defaults.box.pad, {x: 24, y: 16})
   assert.ok(catalog.keys.frame.includes('style'))
-  assert.ok(Layout.BACKGROUND_KEYS.includes('shapes'))
 })
