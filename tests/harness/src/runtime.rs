@@ -333,9 +333,10 @@ impl Test {
         let mkdir = |path: &Path| fs::create_dir_all(path).map_err(app::io(path.display()));
         mkdir(&app.join("mocks"))?;
         link(&commons, &app.join("Commons"))?;
-        // The plugin's stamped kit (FoamyIpc, FoamyI18n), catalogs and elements
-        // (the preview banner), unmodified.
-        for name in ["kit", "i18n", "bin", "elements"] {
+        // The plugin's stamped kit (FoamyIpc, FoamyI18n), catalogs, elements
+        // (the preview banner) and preset thumbnails (the catalog names
+        // them), unmodified.
+        for name in ["kit", "i18n", "bin", "elements", "previews"] {
             link(source.join(name), &app.join(name))?;
         }
         // Model.js, FingerprintModel.js and any other script Service.qml may import.
@@ -815,167 +816,115 @@ fn look(test: &Test) -> R {
     );
     ensure!(test.lock("hidePreview")? == "ok");
     ensure!(text(&test.status()?, "previewPreset")?.is_empty());
-    // catalog lists what an editor may offer; previewLook previews an unsaved look.
+    // catalog: what an editor reads (Lock Studio, README "Editors use three
+    // more calls"). The values come from Layout.js and are tested in
+    // tests/layout.test.cjs and tests/shapes.test.cjs; here only the keys
+    // and what Service itself puts together.
     let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-    let preset_count = app::selectable_presets()?.len();
+    ensure!(num(&catalog, "version")? == 6.0, "{}", catalog["version"]);
+    let mut keys: Vec<&str> = catalog
+        .as_object()
+        .ok_or("the catalog is not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
     ensure!(
-        at(&catalog, "presets")?
-            .as_array()
-            .is_some_and(|p| p.iter().any(|p| p["name"] == "foamy"))
-            && at(&catalog, "styles.password")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "pill") && s.iter().any(|s| s == "terminal"))
-            && at(&catalog, "styles.clock")?
-                .as_array()
-                .is_some_and(|s| s.len() == 12
-                    && s.iter().any(|s| s == "ring")
-                    && s.iter().any(|s| s == "serif"))
-            && at(&catalog, "styles.calendar")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "card"))
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| {
-                p.len() == preset_count
-                    && p.iter().all(|p| {
-                        p["thumbnail"].as_str().is_some_and(|t| {
-                            t.ends_with(&format!(
-                                "/previews/presets/{}.png",
-                                p["name"].as_str().unwrap_or("?")
-                            ))
-                        })
-                    })
-            })
-            && at(&catalog, "backgroundDecor")?
-                .as_array()
-                .is_some_and(|d| d.iter().any(|d| d == "cinema"))
-            && at(&catalog, "glassTints")?
-                .as_array()
-                .is_some_and(|t| t.iter().any(|t| t == "accent"))
-            && at(&catalog, "backgroundSources")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "aurora"))
-            && text(&catalog, "defaultPreset")? == "foamy",
-        "{catalog}"
+        keys == [
+            "backgroundAnimations",
+            "backgroundColors",
+            "backgroundDecor",
+            "backgroundDefaults",
+            "backgroundMotions",
+            "backgroundSources",
+            "coverArt",
+            "coverArtModes",
+            "defaultPreset",
+            "elementKeys",
+            "elementKeysFor",
+            "elementLimits",
+            "elements",
+            "glassTints",
+            "look",
+            "lookError",
+            "passwordZones",
+            "presets",
+            "screens",
+            "shapeKinds",
+            "shapeLimits",
+            "statusItems",
+            "styles",
+            "templates",
+            "userPreset",
+            "userPresetLimits",
+            "userPresets",
+            "userPresetsError",
+            "userPresetsInvalid",
+            "version",
+            "weather",
+            "zones",
+        ],
+        "the catalog's keys: {keys:?}"
     );
-    // Version 3: the weather, the new styles and each element's own keys.
+    // Every selectable preset, in order, with a thumbnail file that exists.
+    let presets = at(&catalog, "presets")?
+        .as_array()
+        .ok_or("presets is not a list")?;
+    let names: Vec<&str> = presets
+        .iter()
+        .map(|p| p["name"].as_str().unwrap_or("?"))
+        .collect();
     ensure!(
-        at(&catalog, "elements")?
-            .as_array()
-            .is_some_and(|e| e.last() == Some(&json!("weather")))
-            && at(&catalog, "styles.date")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "week"))
-            && at(&catalog, "styles.calendar")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "mini"))
-            && at(&catalog, "styles.weather")?
-                .as_array()
-                .is_some_and(|s| s.len() == 6)
-            && at(&catalog, "styles.media")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "disc"))
-            && text(
-                &catalog,
-                "elementLimits.password.options.reveal.defaults.pill"
-            )? == "typing"
-            && at(&catalog, "elementLimits.media.options.artwork.default")? == &json!(true)
-            && at(&catalog, "statusItems")?
-                .as_array()
-                .is_some_and(|s| s.len() == 8)
-            && at(&catalog, "elementKeysFor.password")?
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == "reveal"))
-            && at(&catalog, "elementKeysFor.weather")?
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == "location"))
-            && at(&catalog, "elementKeysFor.clock")?
-                .as_array()
-                .is_some_and(|k| !k.iter().any(|k| k == "reveal"))
-            && text(&catalog, "elementLimits.password.options.reveal.default")? == "always"
-            && at(&catalog, "elementLimits.weather.options.location.default")? == &json!(false)
-            && at(
-                &catalog,
-                "elementLimits.status.options.items.defaults.system"
-            )?
-            .as_array()
-            .is_some_and(|d| d.len() == 4)
-            && at(&catalog, "weather.target")?.is_boolean()
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| p
-                .iter()
-                .all(|p| p["look"]["elements"]["weather"]["hidden"] == true)),
-        "{catalog}"
+        names == app::selectable_presets()?,
+        "the catalog's presets: {names:?}"
     );
-    // Version 4: shapes, their limits and the templates; every preset's
-    // look has a list of shapes and never the older decor.
+    for preset in presets {
+        let name = preset["name"].as_str().unwrap_or("?");
+        let thumbnail = preset["thumbnail"].as_str().unwrap_or("");
+        ensure!(
+            thumbnail.ends_with(&format!("/previews/presets/{name}.png"))
+                && Path::new(thumbnail).is_file(),
+            "{name}'s thumbnail is not a file: {thumbnail:?}"
+        );
+    }
+    // Each element's own keys, for every element and only for it.
+    let elements = at(&catalog, "elements")?
+        .as_array()
+        .ok_or("elements is not a list")?;
+    let keys_for = at(&catalog, "elementKeysFor")?
+        .as_object()
+        .ok_or("elementKeysFor is not an object")?;
+    let mut listed: Vec<&str> = keys_for.keys().map(String::as_str).collect();
+    let mut named: Vec<&str> = elements.iter().filter_map(Value::as_str).collect();
+    listed.sort_unstable();
+    named.sort_unstable();
     ensure!(
-        at(&catalog, "shapeKinds")?
+        listed == named && named.len() == elements.len(),
+        "elementKeysFor {listed:?}, elements {named:?}"
+    );
+    let has = |element: &str, key: &str| {
+        keys_for[element]
             .as_array()
-            .is_some_and(|k| k.len() == 3 && k.iter().any(|k| k == "panel"))
-            && num(&catalog, "shapeLimits.limits.count")? == 4.0
-            && num(&catalog, "shapeLimits.limits.frosted")? == 2.0
-            && num(&catalog, "shapeLimits.defaults.box.radius")? == 24.0
-            && at(&catalog, "templates.cinema")?
-                .as_array()
-                .is_some_and(|t| t.len() == 2)
-            && at(&catalog, "templates.island")?
-                .as_array()
-                .is_some_and(|t| t.len() == 1 && t[0]["wrap"]["zones"] == json!(["top-center"]))
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| {
-                p.iter().all(|p| {
-                    p["look"]["background"]["shapes"].is_array()
-                        && p["look"]["background"].get("decor").is_none()
-                })
-            }),
-        "{catalog}"
-    );
-    // Version 5: the field's shape and text keys, a range as min, max and step.
+            .is_some_and(|keys| keys.iter().any(|k| k == key))
+    };
     ensure!(
-        num(&catalog, "elementLimits.password.options.width.min")? == 0.75
-            && num(&catalog, "elementLimits.password.options.textSize.step")? == 0.05
-            && at(&catalog, "elementLimits.password.options.mask.values")?
-                .as_array()
-                .is_some_and(|v| v.len() == 4 && v[0] == "circle")
-            && at(&catalog, "elementKeysFor.password")?
-                .as_array()
-                .is_some_and(
-                    |k| ["width", "height", "textSize", "submit", "mask", "hint"]
-                        .iter()
-                        .all(|key| k.iter().any(|k| k == key))
-                ),
-        "{catalog}"
+        has("password", "reveal")
+            && has("password", "textAlign")
+            && !has("clock", "reveal")
+            && !has("clock", "textAlign"),
+        "elementKeysFor: {}",
+        catalog["elementKeysFor"]
     );
-    // Version 6: every element's align, and the field's textAlign.
+    // No foamy.weather target yet (the weather scenario registers one).
     ensure!(
-        at(&catalog, "elementKeys")?
-            .as_array()
-            .is_some_and(|k| k.iter().any(|k| k == "align"))
-            && at(&catalog, "elementLimits.media.align")? == &json!(["start", "center", "end"])
-            && at(&catalog, "elementLimits.password.options.textAlign.values")?
-                == &json!(["auto", "start", "center", "end"])
-            && text(&catalog, "elementLimits.password.options.textAlign.default")? == "auto",
-        "{catalog}"
+        *at(&catalog, "weather.target")? == json!(false),
+        "{}",
+        catalog["weather"]
     );
-    // Version 2: the placement keys and their limits, per element.
     ensure!(
-        num(&catalog, "version")? == 6.0
-            && at(&catalog, "elementKeys")?.as_array().is_some_and(|k| {
-                ["scale", "opacity", "offset", "glass", "screens"]
-                    .iter()
-                    .all(|key| k.iter().any(|k| k == key))
-                    && !k.iter().any(|k| k == "options")
-            })
-            && num(&catalog, "elementLimits.clock.scale.min")? == 0.5
-            && num(&catalog, "elementLimits.clock.scale.max")? == 2.0
-            && num(&catalog, "elementLimits.clock.scale.step")? == 0.05
-            && num(&catalog, "elementLimits.password.scale.min")? == 0.85
-            && num(&catalog, "elementLimits.password.opacity.min")? == 0.7
-            && num(&catalog, "elementLimits.password.glass.min")? == 0.08
-            && num(&catalog, "elementLimits.media.offset.max")? == 0.5
-            && at(&catalog, "elementLimits.date.glass")?.is_null()
-            && at(&catalog, "elementLimits.account.screens")?.is_null()
-            && at(&catalog, "elementLimits.calendar.screens")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "primary")),
-        "{catalog}"
+        at(&catalog, "look")? == at(&test.status()?, "look")?,
+        "the catalog passes the saved look on: {}",
+        catalog["look"]
     );
     let custom =
         json!({"preset": "corner", "layout": {"media": {"zone": "bottom-center"}}}).to_string();
@@ -1096,11 +1045,6 @@ fn look(test: &Test) -> R {
     Ok(())
 }
 
-/// User presets (`userPresets`): read item by item apart from the settings
-/// and the look, listed in status and catalog, previewed as `user:<id>`,
-/// and saved, renamed and deleted one at a time through Omarchy's
-/// updateEntryInline (the fake records each write; it never writes the
-/// file, so a second write in a row shows the first was taken as the entry).
 /// A video background: the real helper's video-probe (in its sandbox)
 /// gives the poster while unlocked; the clip is found only once it was
 /// converted (as Lock Studio does, with the size the lock asked for), and a
@@ -1187,9 +1131,19 @@ fn video(test: &Test) -> R {
             && text(&state, "video.poster")? == poster,
         "{state}"
     );
-    // Still: the same probe (the poster), no other job.
+    // Still: the same probe (its poster, and the clip the look won't
+    // play), never a picture job for the video.
     test.write_config(STOCK_OFF, entry("still", &clip))?;
-    test.wait_for(|s| Ok(text(s, "look.background.motion").is_err()))?;
+    let state = test.wait_for(|s| Ok(text(s, "look.background.motion").is_err()))?;
+    ensure!(
+        text(&state, "video.poster")? == poster
+            && text(&state, "video.clip")? == text(&reply, "clip")?
+            && *at(&state, "video.request")? == request
+            && text(&state, "video.error")?.is_empty()
+            && text(&state, "picturePath")?.is_empty()
+            && text(&state, "pictureError")?.is_empty(),
+        "a still video: {state}"
+    );
     // A video Omarchy wallpaper: its still is the real helper's sandboxed
     // video-probe poster (the stand-in hands over to it), in the same cache.
     write(
@@ -1231,6 +1185,11 @@ fn video(test: &Test) -> R {
     Ok(())
 }
 
+/// User presets (`userPresets`): read item by item apart from the settings
+/// and the look, listed in status and catalog, previewed as `user:<id>`,
+/// and saved, renamed and deleted one at a time through Omarchy's
+/// updateEntryInline (the fake records each write; it never writes the
+/// file, so a second write in a row shows the first was taken as the entry).
 fn user_presets(test: &Test) -> R {
     let mine = |id: &str, name: &str, preset: &str| json!({"id": id, "name": name, "look": {"preset": preset, "layout": {"media": {"hidden": true}}}});
     // A bad item is skipped and counted; the good one, the look and the
@@ -1636,6 +1595,13 @@ fn weather(test: &Test) -> R {
             && !status.to_string().contains("Bergen"),
         "status never names the place: {status}"
     );
+    // Lock Studio reads from the catalog whether Foamy Weather answers.
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        *at(&catalog, "weather")? == json!({"target": true, "state": "ok"}),
+        "the catalog's weather with a foamy.weather target: {}",
+        catalog["weather"]
+    );
     // And again every poll interval while it shows.
     let polls = num(&state, "polls")?;
     wait_weather(test, |w| Ok(num(w, "polls")? > polls))?;
@@ -1726,6 +1692,12 @@ fn weather(test: &Test) -> R {
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     peer("none", 0, true)?;
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        *at(&catalog, "weather.target")? == json!(false),
+        "the catalog's weather once the target is gone: {}",
+        catalog["weather"]
+    );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| on(s, "look.elements.weather.hidden"))?;
     println!(
