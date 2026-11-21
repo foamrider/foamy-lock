@@ -2,8 +2,10 @@
 // and mouse events (QtTest's TestEvent), against a wl-paste stand-in on
 // PATH (password.rs). The editor is a read-only TextInput, so Qt never
 // reads the clipboard, not even on a clipboard change; the field types and
-// deletes, and pastes through kit/clipboard.sh. Written into a temporary app
-// by the harness.
+// deletes, and pastes through kit/clipboard.sh. A paste in flight is the
+// field's reader (its FoamyClipboard) being busy: the checks wait for it to
+// end instead of for a fixed time. Written into a temporary app by the
+// harness.
 import QtQuick
 import QtTest
 import Quickshell
@@ -16,7 +18,6 @@ ShellRoot {
   property var submitted: []
   property int stage: 0
   property double since: 0
-  property string cancelledPid: ""
   readonly property string state: Quickshell.env("TEST_CLIPBOARD_STATE")
 
   function check(ok, label) {
@@ -68,7 +69,7 @@ ShellRoot {
     fixture.command = ["clipboard-fixture", mode]
     fixture.running = true
   }
-  // The stand-in's argv and pid of the last paste (QML_XHR_ALLOW_FILE_READ=1).
+  // The stand-in's argv of the last paste (QML_XHR_ALLOW_FILE_READ=1).
   function readFile(path) {
     var request = new XMLHttpRequest()
     request.open("GET", "file://" + path, false)
@@ -89,6 +90,16 @@ ShellRoot {
   readonly property var input: findNamed(view, "passwordInput")
   readonly property var field: findNamed(view, "inputField")
   readonly property var notice: findNamed(view, "fingerprintNotice")
+  // The field's FoamyClipboard (it has no objectName): busy while a read runs.
+  function findReader(item) {
+    for (var i = 0; item && i < item.children.length; i++) {
+      var child = item.children[i]
+      if (typeof child.busy === "boolean" && typeof child.start === "function" && typeof child.cancel === "function")
+        return child
+    }
+    return null
+  }
+  readonly property var reader: findReader(field)
 
   function key(code, modifiers) {
     ev.keyClick(code, modifiers || Qt.NoModifier, -1)
@@ -98,7 +109,6 @@ ShellRoot {
       ev.keyClickChar(text.charAt(i), Qt.NoModifier, -1)
   }
   function paste() {
-    shell.since = Date.now()
     key(Qt.Key_V, Qt.ControlModifier)
   }
   function elapsed() {
@@ -143,6 +153,7 @@ ShellRoot {
       return
     case 1:
       check(input.activeFocus, "the editor has the keyboard")
+      check(reader !== null, "the field has a clipboard reader")
       // The editor is never writable: an editable TextInput reads the
       // clipboard's text on every clipboard change, before any paste.
       check(input.readOnly === true, "the editor is read-only, so Qt never reads the clipboard itself")
@@ -234,11 +245,6 @@ ShellRoot {
       setMode("normal")
       next()
       return
-      key(Qt.Key_Escape)
-      check(view.passwordText === "", "Escape clears: " + view.passwordText)
-      setMode("normal")
-      next()
-      return
     case 6:
       if (!fixture.done)
         return
@@ -255,7 +261,6 @@ ShellRoot {
       check(view.passwordText === "xs3cret" && input.cursorPosition === 7, "Ctrl+V pastes through the bounded read at the cursor, never through Qt: " + view.passwordText)
       check(readFile(state + ".args").indexOf("--primary") < 0, "Ctrl+V reads the clipboard, not the primary selection")
       key(Qt.Key_Escape)
-      shell.since = Date.now()
       key(Qt.Key_Insert, Qt.ShiftModifier)
       next()
       return
@@ -289,76 +294,57 @@ ShellRoot {
       type("q")
       check(!notice.visible && view.passwordText === "q", "the next edit clears the notice")
       key(Qt.Key_Escape)
-      setMode("stall")
+      // The stand-in answers "late" after 0.4 s from now on.
+      setMode("delayed")
       next()
       return
     case 12:
       if (!fixture.done)
         return
-      paste()
-      next()
-      return
-    case 13:
-      if (!notice.visible)
-        return
-      check(noticeSays("Clipboard paste timed out. Copy the text again.") && elapsed() < 5000, "a stalled clipboard ends at the 2 s deadline, after " + elapsed() + " ms")
-      type("w")
-      key(Qt.Key_Escape)
-      setMode("delayed")
-      next()
-      return
-    case 14:
-      if (!fixture.done)
-        return
       // Type and delete a character before the delayed read answers.
       paste()
+      check(reader.busy, "the paste starts a bounded read")
       type("y")
       key(Qt.Key_Backspace)
       next()
       return
-    case 15:
-      if (elapsed() < 1200)
+    case 13:
+      if (reader.busy)
         return
       check(view.passwordText === "" && !notice.visible, "a paste that answers after an edit (even an undone one) is dropped: " + JSON.stringify(view.passwordText))
       // Esc in an empty field changes no text: it must still stop the paste.
       paste()
+      check(reader.busy, "the second paste starts a bounded read")
       key(Qt.Key_Escape)
       next()
       return
-    case 16:
-      if (elapsed() < 1200)
+    case 14:
+      if (reader.busy)
         return
       check(view.passwordText === "" && !notice.visible, "Esc stops a paste in flight, even in an empty field: " + JSON.stringify(view.passwordText))
-      setMode("ignore")
       next()
       return
-    case 17:
-      if (!fixture.done)
-        return
-      shell.cancelledPid = readFile(state + ".pid")
+    case 15:
+      // Authentication starts mid-read: the editor is disabled.
       paste()
-      next()
-      return
-    case 18:
-      // Authentication starts mid-read: the editor is disabled, the read stops.
-      var pid = readFile(state + ".pid")
-      if (pid === shell.cancelledPid)
-        return
-      shell.cancelledPid = pid
+      check(reader.busy, "the paste before authentication starts a bounded read")
       view.authenticatingPassword = true
-      check(!input.enabled && field.pasteRevision === -1, "disabling the editor cancels its paste")
-      console.log("FOAMY PASTE PID " + pid)
+      check(!input.enabled, "authentication disables the editor")
       next()
       return
-    case 19:
-      if (elapsed() < 2500)
-        return
+    case 16:
+      // A fast failed check: the field is live again before the read answers.
       view.authenticatingPassword = false
-      check(view.passwordText === "" && !notice.visible, "a cancelled paste never arrives: " + JSON.stringify(view.passwordText))
       view.forcePasswordFocus()
       next()
       return
-    case 20:
+    case 17:
+      if (reader.busy || !input.activeFocus)
+        return
+      check(view.passwordText === "" && !notice.visible, "a paste started before authentication never lands after it: " + JSON.stringify(view.passwordText))
+      next()
+      return
+    case 18:
       if (!input.activeFocus)
         return
       type("open")
