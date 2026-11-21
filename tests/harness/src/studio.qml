@@ -4111,13 +4111,15 @@ Item {
         // The connected screen and a reference size a quarter lower: the
         // larger media fits the screen, not the reference.
         var screen = studio.monitors[0]
-        studio.checker.sizes = [screen, {
+        studio.checker.sizes = [screen,
+          {
             key: "reference:test",
             label: "test",
             reference: true,
             width: screen.width,
             height: Math.round(screen.height * 0.75)
-          }]
+          }
+        ]
         studio.commit({
           preset: "foamy",
           layout: {
