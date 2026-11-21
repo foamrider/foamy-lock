@@ -695,10 +695,14 @@ fn raise(root: &Path, env: &[(String, String)]) -> Result<String, String> {
         .spawn()
         .map_err(app::io("quickshell ipc"))?;
     let output = wait_bounded(child, Duration::from_secs(10), "quickshell ipc")?;
+    // quickshell ipc prints its own errors (no instance, no such target) on
+    // stdout, so both streams go into the message.
     if !output.status.success() {
         return Err(format!(
-            "quickshell ipc failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            "quickshell ipc failed ({}): {} {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
