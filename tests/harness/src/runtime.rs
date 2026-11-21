@@ -475,11 +475,18 @@ impl Test {
     /// trimmed; a non-zero exit or 3 s without an answer is an error.
     fn ipc(&self, target: &str, method: &str, args: &[&str]) -> R<String> {
         let call = format!("ipc call {target} {method} {args:?}");
+        let mut command = vec!["call", target, method];
+        command.extend_from_slice(args);
+        self.quickshell_ipc(&call, &command)
+    }
+
+    /// `quickshell ipc -p <app> <command…>`, trimmed. A stuck instance must
+    /// fail the run, not hang it: after 3 s its process group is killed.
+    fn quickshell_ipc(&self, call: &str, command: &[&str]) -> R<String> {
         let mut child = Command::new("quickshell")
             .args(["ipc", "-p"])
             .arg(&self.app)
-            .args(["call", target, method])
-            .args(args)
+            .args(command)
             .env_clear()
             .envs(&self.env)
             .stdin(Stdio::null())
@@ -487,7 +494,7 @@ impl Test {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-            .map_err(app::io(&call))?;
+            .map_err(app::io(call))?;
         let mut stdout = child.stdout.take().ok_or("no stdout")?;
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
@@ -495,14 +502,14 @@ impl Test {
             let _ = sender.send(stdout.read_to_end(&mut output).map(|_| output));
         });
         let output = match receiver.recv_timeout(Duration::from_secs(3)) {
-            Ok(output) => output.map_err(app::io(&call))?,
+            Ok(output) => output.map_err(app::io(call))?,
             Err(_) => {
                 kill_group(&child, "KILL");
                 let _ = child.wait();
                 return Err(format!("{call}: timed out after 3 s"));
             }
         };
-        let status = child.wait().map_err(app::io(&call))?;
+        let status = child.wait().map_err(app::io(call))?;
         let output = String::from_utf8_lossy(&output).trim().to_string();
         if !status.success() {
             return Err(format!("{call}: {status}: {output}"));
@@ -513,21 +520,7 @@ impl Test {
     /// `quickshell ipc show`: each target and the names of what it offers
     /// (`function name`, or the line as printed for anything else).
     fn ipc_show(&self) -> R<BTreeMap<String, Vec<String>>> {
-        let output = Command::new("quickshell")
-            .args(["ipc", "-p"])
-            .arg(&self.app)
-            .arg("show")
-            .env_clear()
-            .envs(&self.env)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(app::io("quickshell ipc show"))?;
-        let shown = String::from_utf8_lossy(&output.stdout).to_string();
-        ensure!(
-            output.status.success(),
-            "ipc show: {}: {shown}",
-            output.status
-        );
+        let shown = self.quickshell_ipc("ipc show", &["show"])?;
         let mut targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut current = None;
         for line in shown.lines().filter(|line| !line.trim().is_empty()) {
@@ -844,8 +837,9 @@ fn preview(test: &Test) -> R {
             && *at(&parts, "unlockHint")? == json!(false),
         "the preview's banner and view: {parts}"
     );
-    // Any key closes it; for previewHoldMs after, keys are still swallowed
-    // (accepted, the overlay stays closed) and the view and banner are gone.
+    // Any key closes it; for previewHoldMs after, the overlay's surface stays
+    // up with its key item focused, so the next key is still the overlay's,
+    // and the view and banner are gone.
     let closed = Instant::now();
     let keys = test.test_json("previewKeyTwice")?;
     let parts = at(&keys, "parts")?;
@@ -1972,18 +1966,22 @@ fn wallpaper(test: &Test) -> R {
     test.refresh_wallpaper()?;
     test.wait_for(source_is(&second_video))?;
     test.wait_for(path_is(&second_poster))?;
-    // Change the selection while extraction is still running; reject its stale output.
+    // Change the selection to a picture while extraction is still running;
+    // the stale job then fails. A picture shows no poster, so only the
+    // error can show a stale result that was not rejected.
     unlink(&marker)?;
+    probe(": > \"$HOME/poster-started\"\nsleep 0.3\nexit 1")?;
     test.refresh_wallpaper()?;
     test.wait_for(|_| Ok(marker.exists()))?;
     test.background(Some(&image))?;
     test.refresh_wallpaper()?;
     test.wait_for(source_is(&image))?;
     test.wait_for(|_| Ok(!on(&test.test_json("posterState")?, "running")?))?;
+    let state = test.wallpaper()?;
     ensure!(
-        path()? == image.display().to_string(),
-        "the stale poster replaced the picture: {}",
-        test.wallpaper()?
+        text(&state, "error")?.is_empty()
+            && text(&state, "path")? == image.display().to_string(),
+        "the stale job's failure reached the picture: {state}"
     );
     test.background(None)?;
     test.refresh_wallpaper()?;
@@ -2239,45 +2237,45 @@ fn fingerprint(test: &Test) -> R {
     write(&output, ENROLLED)?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| Ok(on(s, "secure")? && on(s, "fingerprint")? && on(s, "authenticating")?))?;
-    // A claim that never prompts is aborted at the reach bound (1 s here,
-    // 20 s in the shell) and counts as unreached: no silent hang.
+    // A claim that never prompts is aborted at the reach bound (1 s here
+    // for one firing, 20 s in the shell) and counts as unreached: no silent
+    // hang. The retry it schedules, or the claim that retry started, keeps
+    // this state until the next 20 s bound.
     test.wait_for(active)?;
     let generation = field("generation")?;
-    let bound = test.test_args("fingerprintReach", &["1000"])?;
-    let reached = test.wait_for(|_| {
+    test.test_args("fingerprintReach", &["1000"])?;
+    test.wait_for(|_| {
         let state = test.fingerprint()?;
         Ok(num(&state, "generation")? == generation + 1.0
             && num(&state, "streak")? == 1.0
-            && on(&state, "retrying")?)
-    });
-    test.test_args("fingerprintReach", &[bound.as_str()])?;
-    reached.map_err(|error| format!("the stuck claim was not aborted: {error}"))?;
+            && (on(&state, "retrying")? || on(&state, "active")?))
+    })
+    .map_err(|error| format!("the stuck claim was not aborted: {error}"))?;
     ensure!(field("delay")? == 1000.0, "{}", test.fingerprint()?);
-    let fail = |streak: f64, delay: f64| -> R {
+    // The state the failure left, from the same call: the wake that follows
+    // must land inside the retry wait.
+    let fail = |streak: f64, delay: f64| -> R<Value> {
         test.wait_for(active)?;
-        test.test("fingerprintFail")?;
-        let state = test.fingerprint()?;
+        let state = parse(&test.test("fingerprintFail")?)?;
         ensure!(
             num(&state, "streak")? == streak,
             "error plus completed must settle once: {state}"
         );
         ensure!(num(&state, "delay")? == delay, "{state}");
-        Ok(())
+        Ok(state)
     };
-    fail(2.0, 2000.0)?;
+    let failed = fail(2.0, 2000.0)?;
     // Input says the reader is worth trying now: a backed-off wait becomes
     // a prompt retry, once per cooldown.
-    let due = field("due")?;
-    test.test("wake")?;
-    let state = test.fingerprint()?;
+    let due = num(&failed, "due")?;
+    let state = parse(&test.test("wake")?)?;
     ensure!(
         num(&state, "delay")? == 250.0 && on(&state, "retrying")? && num(&state, "due")? < due,
         "input nudges the backed-off retry: {state}"
     );
-    fail(3.0, 4000.0)?;
-    let due = field("due")?;
-    test.test("wake")?;
-    let state = test.fingerprint()?;
+    let failed = fail(3.0, 4000.0)?;
+    let due = num(&failed, "due")?;
+    let state = parse(&test.test("wake")?)?;
     ensure!(
         num(&state, "delay")? == 4000.0 && num(&state, "due")? == due,
         "a second input within the cooldown leaves the wait: {state}"

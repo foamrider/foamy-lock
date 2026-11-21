@@ -104,19 +104,22 @@ ShellRoot {
         probeRunning: service.testFingerprintCheck.running
       })
     }
+    // A failed claim, and the fingerprint state it left (one call, so the
+    // retry wait that follows has not run down yet).
     function fingerprintFail(): string {
       service.testFingerprintPam.active = false
       service.testFingerprintPam.error(1)
       service.testFingerprintPam.completed(1)
-      return "ok"
+      return fingerprintState()
     }
     function blank(): string {
       service.runBlank()
       return "ok"
     }
+    // runWake, and the fingerprint state right after (a nudge it gave).
     function wake(): string {
       service.runWake()
-      return "ok"
+      return fingerprintState()
     }
     function displayCommands(): string {
       return JSON.stringify({
@@ -165,11 +168,18 @@ ShellRoot {
       service.testNoScreens = value
       return "ok"
     }
-    // The fingerprint reach bound in ms (a running bound restarts with it);
-    // the previous one back.
+    // The fingerprint reach bound in ms for the next firing only (a running
+    // bound restarts with it); the shell's own bound is back for the claim
+    // after it, so the state the firing leaves lasts.
     function fingerprintReach(value: int): string {
-      var previous = service.testFingerprintReach.interval
-      service.testFingerprintReach.interval = value
+      var timer = service.testFingerprintReach
+      var previous = timer.interval
+      var restore = function () {
+        timer.triggered.disconnect(restore)
+        timer.interval = previous
+      }
+      timer.triggered.connect(restore)
+      timer.interval = value
       return String(previous)
     }
     // renamePreset with a new name `quickshell ipc` would read as an option.
