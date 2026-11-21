@@ -376,9 +376,7 @@ mod tests {
         check_view(&view).unwrap();
         // Only the binding is renamed; the comment above it keeps the old name.
         let renamed = view.replace("now: lockClock.date", "now: lockClock.time");
-        assert_eq!(
-            check_view(&renamed).unwrap_err(),
-            "LockView.qml no longer contains \"lockClock.date\": update tests/harness/src/app.rs"
-        );
+        let error = check_view(&renamed).unwrap_err();
+        assert!(error.contains("\"lockClock.date\""), "{error}");
     }
 }

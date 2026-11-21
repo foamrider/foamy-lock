@@ -1637,19 +1637,26 @@ class Sandbox(FakeDecoderBase):
         self.assertNotEqual(probe["rc"], 0)  # the x32 syscall killed the decoder
 
 
-def wait_for_handler(test, pid, signum, timeout=5):
-    """Wait until process `pid` catches `signum` (its bit in the SigCgt mask
+def wait_for_handler(test, process, signum, timeout=5):
+    """Wait until `process` catches `signum` (its bit in the SigCgt mask
     of /proc/<pid>/status), so a signal sent next reaches the handler and
     not the default action."""
     bit = 1 << (signum - 1)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        status = Path(f"/proc/{pid}/status").read_text()
+        # An exited helper stays a zombie with an empty mask until it is
+        # reaped: report its exit instead of a missing handler.
+        if process.poll() is not None:
+            errors = process.stderr.read()
+            test.fail(f"the helper exited with {process.returncode} before it caught signal {signum}: {errors!r}")
+        status = Path(f"/proc/{process.pid}/status").read_text()
         caught = next(line for line in status.splitlines() if line.startswith("SigCgt:"))
         if int(caught.split()[1], 16) & bit:
             return
         time.sleep(0.02)
-    test.fail(f"process {pid} installed no handler for signal {signum} within {timeout} s")
+    process.kill()
+    process.wait()
+    test.fail(f"process {process.pid} installed no handler for signal {signum} within {timeout} s")
 
 
 class Lifecycle(Workspace):
@@ -1667,7 +1674,7 @@ class Lifecycle(Workspace):
         # The timeout wrappers around the helper send SIGTERM: the helper
         # still answers with one reply line.
         process = self.start()
-        wait_for_handler(self, process.pid, signal.SIGTERM)
+        wait_for_handler(self, process, signal.SIGTERM)
         process.send_signal(signal.SIGTERM)
         output, errors = process.communicate(timeout=2)
         self.assertEqual(json.loads(output), {"ok": False, "error": "cancelled"})

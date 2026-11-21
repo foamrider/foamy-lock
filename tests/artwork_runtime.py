@@ -81,6 +81,9 @@ if request["url"].endswith("slow.png"):
     print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artwork/" + "a" * 64 + ".png"}))
 elif request["url"].endswith("hostile.png"):
     print(json.dumps({"ok": True, "path": "/tmp/" + "a" * 64 + ".png"}))
+elif request["url"].endswith("sibling.png"):
+    # As long as a real cache path, so only the directory check can refuse it.
+    print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artworx/" + "a" * 64 + ".png"}))
 elif request["url"].endswith("dotdot.png"):
     print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artwork/../" + "a" * 64 + ".png"}))
 elif request["url"].endswith("garbage.png"):
@@ -132,7 +135,8 @@ ShellRoot {
     function status(): string {
       return JSON.stringify({state: artwork.state, error: artwork.error, path: artwork.path,
         busy: artwork.busy, pending: artwork.testPending, entries: artwork.entries.length,
-        starts: artwork.testStarts})
+        starts: artwork.testStarts,
+        hold: (artwork.cached(artwork.requestKey) || {}).retryAt - Date.now()})
     }
   }
 }
@@ -228,6 +232,7 @@ with log_path.open("w") as log:
         ipc("track", broken, "Broken")
         failed = wait_for(lambda s: s["state"] == "fallback" and not s["busy"] and len(jobs()) == count + 1)
         assert failed["error"] == "unsupported-format", failed
+        assert 55000 < failed["hold"] <= 60000, "a failed thumbnail is not held for 60 s: " + repr(failed)
         held = failed["starts"]
         ipc("track", first, "First")
         assert status()["state"] == "ready"
@@ -282,7 +287,7 @@ with log_path.open("w") as log:
         # A reply the view must not trust leaves the fallback in place and
         # reports a fixed code: an image path outside <cache>/artwork/<hash>.png
         # never reaches the view, and an error text never reaches the log.
-        for name in ["hostile.png", "dotdot.png", "garbage.png", "leaky.png"]:
+        for name in ["hostile.png", "sibling.png", "dotdot.png", "garbage.png", "leaky.png"]:
             ran = len(jobs()) + 1
             ipc("track", (cache / name).as_uri(), "Hostile " + name)
             rejected = wait_for(lambda s, ran=ran: s["state"] == "fallback" and not s["busy"] and len(jobs()) == ran)
