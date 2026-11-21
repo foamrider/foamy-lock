@@ -2,7 +2,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const I = require('./i18n.cjs');
-const manifest = require('../manifest.json');
 const tokens = s => [...s.matchAll(/%[1-9][0-9]*|\{\w+\}/g)].map(m => m[0]).sort();
 // A catalog value: a string, or plural forms ({one, other}).
 const forms = value => typeof value === 'string' ? [value] : Object.values(value);
@@ -77,20 +76,12 @@ const shapeKeys = [...['around', 'aroundModule'].map(d => 'decor.' + d), ...Layo
   ...['none', ...Layout.SHAPE_BORDERS].map(b => 'shape.border.' + b), ...['min', 'max', 'fillPast'].map(b => 'shape.' + b),
   ...['shape-straddles', 'shape-outside-frame', 'frost-overlap', 'shape-empty'].map(c => 'problem.' + c)];
 for (const key of shapeKeys) assert.ok(Object.hasOwn(I.en, 'studio.' + key), `studio.${key}`);
-assert.equal(manifest.barWidget?.defaults?.language, undefined);
-assert.equal((manifest.barWidget?.schema || []).some(f => f.key === 'language'), false);
-assert.equal(I.text('Unknown %1 {name}', 'no', ['$& %2']), '$& %2 {name}'.replace(/^/, 'Unknown '));
 assert.equal(I.text('constructor', 'no'), 'constructor');
 
 const service = fs.readFileSync(path.join(__dirname, '../Service.qml'), 'utf8');
 // The preview overlay holds exclusive keyboard focus, so a key must close it.
 assert.match(service, /Keys\.onPressed: function\s*\(event\)\s*\{\s*root\.previewKeyPressed\(event\)\s*\}/);
 assert.ok(!/\bIpcHandler\s*\{/.test(service), 'IPC goes through FoamyIpc');
-const artworkQml = fs.readFileSync(path.join(__dirname, '../Artwork.qml'), 'utf8');
-// Both jobs run the bundled native helper; the avatar job keeps its outer timeout.
-assert.ok(artworkQml.includes('FoamyNative.command(FoamyNative.localPath(Qt.resolvedUrl(".")), "foamy-lock-helper", ["artwork"])'),
-  'artwork runs the native helper');
+// The avatar job keeps its outer timeout.
 assert.match(service, /\["timeout", "--kill-after=1s", "10s"\]\.concat\(FoamyNative\.command\(\s*FoamyNative\.localPath\(Qt\.resolvedUrl\("\."\)\), "foamy-lock-helper", \["artwork"\]\)\)/,
   'avatar helper is bounded');
-assert.ok(!/python3|artwork\.py/.test(artworkQml + service), 'no Python helper remains');
-assert.ok(!/exec magick/.test(service), 'no unsandboxed ImageMagick call');

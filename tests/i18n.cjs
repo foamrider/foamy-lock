@@ -10,4 +10,4 @@ const translators = {
 function text(key, language, values) {
   return translators[language === 'no' || language === 'nb' ? 'no' : 'en'].t(key, values);
 }
-module.exports = {text, no, en, norwegian: no, nb: no};
+module.exports = {text, no, en};
