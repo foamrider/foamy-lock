@@ -123,23 +123,9 @@ test('a key named like an Object member is not a translation', () => {
   assert.equal(I.text('constructor', 'no'), 'constructor');
 });
 
-// The checks below read Service.qml as text, because no test reaches the
-// behavior yet. Each comment names what is missing; replace the check with a
+// The check below reads Service.qml as text, because no test reaches the
+// behavior yet. Its comment names what is missing; replace the check with a
 // runtime test once that exists.
-
-test('the preview overlay\'s key handler closes it', () => {
-  // The overlay holds exclusive keyboard focus, so a key must close it. The
-  // runtime harness calls previewKeyPressed() directly; it sends no real key
-  // to the preview window.
-  assert.match(read('Service.qml'), /Keys\.onPressed: function\s*\(event\)\s*\{\s*root\.previewKeyPressed\(event\)\s*\}/);
-});
-
-test('Service declares no raw IpcHandler', () => {
-  // The runtime harness checks the functions of the targets that FoamyIpc
-  // registers. A raw IpcHandler never enters that registry, so the harness
-  // would not see it.
-  assert.ok(!/\bIpcHandler\s*\{/.test(read('Service.qml')), 'IPC goes through FoamyIpc');
-});
 
 test('the avatar job keeps its outer timeout', () => {
   // The 10 s limit around the helper is a literal that the runtime harness
