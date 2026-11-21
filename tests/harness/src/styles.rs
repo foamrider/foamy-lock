@@ -1,6 +1,7 @@
 //! The style sweep: every style of every element in each column of its row,
-//! through sizes, clock formats, typing and primary/secondary states, then
-//! a cycle through every style on one view back to the default look.
+//! at two sizes in the clock formats, typing and primary/secondary states
+//! that can change its row, then a cycle through every style on one view
+//! back to the default look.
 
 use std::fs;
 use std::path::Path;
