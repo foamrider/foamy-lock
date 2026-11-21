@@ -45,9 +45,10 @@
 //! (1920×1080 and 800×1000, in the clock formats, typing and
 //! primary/secondary states that can change its row) and checks that the
 //! field stays on screen, uncovered, live, focused and one size, that every
-//! element and its parts stay in place, the avatar square, and that nothing falls back; then it switches one view
-//! through every style, left-to-right and mirrored (each part must mirror),
-//! and back to the default, whose geometry must return exactly. Plugin QML
+//! element and its parts stay in place, the avatar square, and that nothing
+//! falls back; then it switches one view through every style, left-to-right
+//! and mirrored (each part must mirror), and back to the default, whose
+//! geometry must return exactly. Plugin QML
 //! warnings fail it. With `FOAMY_RENDER_OUT` it keeps two captures per case.
 //!
 //! `placement` puts the free-placement keys (scale, opacity, offset, glass,

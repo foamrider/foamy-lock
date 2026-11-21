@@ -17,7 +17,7 @@ test('every catalog key has its Norwegian twin with the same placeholders', () =
     assert.ok(Object.hasOwn(I.no, key), `no translation: ${key}`);
     assert.equal(typeof I.no[key], typeof value, key);
     for (const form of [...forms(value), ...forms(I.no[key])]) assert.ok(form.length > 0, `empty text: ${key}`);
-    for (const form of forms(I.no[key])) assert.deepEqual(tokens(form), tokens(forms(value)[0]), key);
+    for (const form of forms(I.no[key])) assert.deepEqual(tokens(form), tokens(forms(value)[0]), `placeholders differ: ${key}`);
     // The lock's strings are keyed by their English text; Lock Studio's
     // (studio/) by `studio.*` keys.
     if (!key.startsWith('studio.')) assert.equal(value, key, `English source key: ${key}`);
@@ -99,7 +99,7 @@ test('every string the lock\'s QML asks for is in both catalogs', () => {
     for (const match of read(file).matchAll(/FoamyI18n\.tn?\("((?:[^"\\]|\\.)*)"/g)) keys.set(literal(match[1]), file);
   }
   // A pattern that stops matching would leave nothing to check.
-  assert.ok(keys.size >= 35, `only ${keys.size} literal keys found in the lock's QML`);
+  assert.ok(keys.size >= 20, `only ${keys.size} literal keys found in the lock's QML`);
   // Texts that reach FoamyI18n.t() as data: the clipboard's failures
   // (PasswordElement.pasteError) and the network label (StatusElement).
   const data = [

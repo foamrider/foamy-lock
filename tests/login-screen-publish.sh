@@ -235,7 +235,7 @@ case_missing_config_folder() {
   [[ $(cat "$dropin") == "$expected_dropin" ]] || fail "drop-in: $(cat "$dropin")"
 }
 
-# The largest picture stage accepts: the helper's background for a
+# The helper's largest background, the largest picture stage gets: for a
 # 3840 x 2160 screen, a stored (uncompressed) RGB PNG of 24,887,323 bytes.
 # The publisher's own size caps must let it through.
 case_largest_background() {

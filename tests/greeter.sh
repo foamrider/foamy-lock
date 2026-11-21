@@ -13,7 +13,8 @@
 # Offscreen (QT_QPA_PLATFORM=offscreen, software rendering) by default;
 # --window draws it as Wayland windows on the desktop (GPU) for a few
 # seconds, then stops it; it needs FOAMY_TEST_DESKTOP=1. No session or
-# system bus either way. Nonzero when the greeter fails, logs a QML warning
+# system bus either way, for the greeter and for the tools that make the
+# fixture pictures and snapshot. Nonzero when the greeter fails, logs a QML warning
 # from the theme, or saves no picture. The folder is removed afterwards
 # unless the run failed (then its path is printed).
 set -euo pipefail
@@ -78,13 +79,22 @@ while IFS= read -r line || [[ -n $line ]]; do
   cp -- "$root/$line" "$theme/$target"
 done <"$root/sddm/bundle.txt"
 
+# Every process of the run gets the temporary home, no display and dead
+# session and system bus addresses; --window adds the display below, for
+# the greeter only.
+env=(HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_CACHE_HOME="$tmp/home/.cache"
+  XDG_DATA_HOME="$tmp/home/.local/share" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-session-bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus")
+hermetic() { env -i PATH="$PATH" "${env[@]}" XDG_RUNTIME_DIR="$tmp/runtime" "$@"; }
+
 # The pictures stage copies: the fixture wallpaper at the screen's size
-# (as the helper prepares it) and a plain avatar.
-magick -size "${width}x${height}" -background none "$root/tests/harness/fixtures/wallpaper.svg" -resize "${width}x${height}!" "PNG24:$theme/background.png"
-magick -size 256x256 "gradient:#f6c177-#eb6f92" "PNG24:$theme/avatar.png"
+# (as the helper prepares it) and a plain avatar. RSVG: draws the SVG with
+# ImageMagick's librsvg coder; a plain .svg may start Inkscape (a GTK app).
+hermetic magick -size "${width}x${height}" -background none "RSVG:$root/tests/harness/fixtures/wallpaper.svg" -resize "${width}x${height}!" "PNG24:$theme/background.png"
+hermetic magick -size 256x256 "gradient:#f6c177-#eb6f92" "PNG24:$theme/avatar.png"
 
 case $snapshot in
-  good) json=$(node "$root/tests/greeter/snapshot.cjs" "$preset" "$colors" "$language" true) ;;
+  good) json=$(hermetic node "$root/tests/greeter/snapshot.cjs" "$preset" "$colors" "$language" true) ;;
   broken) json='{"version": 1, "look": ' ;;
   none) json="" ;;
 esac
@@ -111,9 +121,6 @@ $long && name="Augusta Ada King-Noel, Countess of Lovelace and Baroness Wentwort
 cp -- "$root/tests/greeter/Shot.qml" "$theme/Shot.qml"
 sed -i 's/^MainScript=.*/MainScript=Shot.qml/' "$theme/metadata.desktop"
 
-env=(HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_CACHE_HOME="$tmp/home/.cache"
-  XDG_DATA_HOME="$tmp/home/.local/share" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-  DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-session-bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus")
 if $window; then
   env+=(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:?}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:?--window needs a Wayland session}" QT_QPA_PLATFORM=wayland)
 else
