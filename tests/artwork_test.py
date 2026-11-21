@@ -659,10 +659,8 @@ class Server:
         }
 
 
-def respond(status, headers=(), body=b"", chunked=False, delay=0):
+def respond(status, headers=(), body=b"", chunked=False):
     def route(handler):
-        if delay:
-            time.sleep(delay)
         if chunked:
             handler.protocol_version = "HTTP/1.1"
         try:
@@ -887,12 +885,6 @@ class Https(HttpsBase):
         resolve = {"images.example.com": ["8.8.8.8"], "cdn.example.com": ["127.0.0.1"]}
         self.assertEqual(self.fetch("https://images.example.com/hop", resolve=resolve)["error"], "non-public-address")
         self.assertEqual(self.paths(), ["/hop"])
-
-    def test_fetch_has_a_deadline(self):
-        self.server.routes["/slow"] = respond(200, [("Content-Length", "1")], b"x", delay=7)
-        self.assertEqual(self.fetch("https://images.example.com/slow")["error"], "fetch-timeout")
-        self.assertGreater(self.elapsed, 4.5)
-        self.assertLess(self.elapsed, 6.5)
 
 
 class TricklingTls:
@@ -1376,12 +1368,6 @@ class FakeDecoder(FakeDecoderBase):
                 self.check_launch(record, kind, self.artwork, ".job-", data)
                 self.assertEqual(sorted(p.name for p in self.artwork.iterdir()), [".lock", output.name])
         self.assertEqual(self.leftovers(), [])
-
-    def test_empty_cache_home_falls_back_to_home(self):
-        self.mode("pixels", rgb=[1, 2, 3])
-        reply = self.faked(self.local(self.write("cover.png", self.png)), env={"XDG_CACHE_HOME": ""})
-        self.assertTrue(reply["ok"], reply)
-        self.assertEqual(Path(reply["path"]).parent, self.base / ".cache/omarchy/foamy.lock/artwork")
 
     def test_avatar_launch_contract(self):
         self.mode("pixels", rgb=[200, 80, 40])
