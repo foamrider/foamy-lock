@@ -69,8 +69,8 @@
 //! `password` drives the real LockView's password field with real key and
 //! mouse events: typing and editing keys on the read-only editor, and paste
 //! (Ctrl+V, Shift+Insert, middle-click) through kit/clipboard.sh against a
-//! wl-paste stand-in, with an endless, a stalled and a late clipboard and a
-//! read cancelled mid-way.
+//! wl-paste stand-in, with an endless and a late clipboard, and a read
+//! that an edit, Escape or authentication makes stale mid-way.
 //!
 //! `thumbnails` renders every selectable preset (or each `--preset`) at
 //! 1920×1080 with the synthetic data and a fixed dark theme, scaled to
