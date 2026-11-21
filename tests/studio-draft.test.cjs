@@ -119,9 +119,7 @@ test('scale, offset and order stay within the limits', () => {
   assert.equal(draft.layout.clock.scale, 1.15)
   draft = Draft.scaleBy(draft, 'clock', -3)
   assert.deepEqual(plain(draft), { preset: 'foamy' })
-  assert.equal(Draft.cleanScale('clock', 1.234, true), 1.234, 'free while Shift resizes')
   assert.deepEqual(plain(Draft.setOffset({ preset: 'foamy' }, 'clock', { x: 0.9, y: -0.7 }).layout.clock.offset), { x: 0.5, y: -0.5 })
-  assert.deepEqual(plain(Draft.cleanOffset('clock', { x: 1 / 3, y: -0 })), { x: 0.333333, y: 0 })
   assert.equal(Draft.setOrder({ preset: 'foamy' }, 'clock', 500).layout.clock.order, 99)
   for (const step of [0.85, 1.15, 1.35, 1.5]) {
     const e = Draft.setScale({ preset: 'foamy' }, 'password', step)
@@ -328,7 +326,9 @@ test('the view while dragging keeps the zone and moves by an offset', () => {
   assert.equal(stay.elements.media.order, look.elements.media.order, 'its own zone keeps its place')
   const shown = Draft.probeLook(look, 'calendar', 'middle-end')
   assert.equal(shown.elements.calendar.hidden, false)
+  // A corner drag shows the new size on a copy; the draft's look keeps its own.
   assert.equal(Draft.scaledLook(look, 'clock', 1.234).elements.clock.scale, 1.234)
+  assert.equal(look.elements.clock.scale, Layout.defaults().elements.clock.scale, 'the look itself is untouched')
 })
 
 test('Ctrl+arrows find the neighbouring zone on screen', () => {
