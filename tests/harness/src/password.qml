@@ -208,6 +208,9 @@ ShellRoot {
       check(view.passwordText === "ø@", "Ctrl and Ctrl+Shift combinations never type: " + JSON.stringify(view.passwordText))
       key(Qt.Key_Escape)
       check(view.passwordText === "", "Escape clears: " + view.passwordText)
+      type("abc")
+      key(Qt.Key_U, Qt.ControlModifier)
+      check(view.passwordText === "", "Ctrl+U clears: " + view.passwordText)
       setMode("emoji")
       next()
       return
