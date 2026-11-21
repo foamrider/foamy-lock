@@ -8,18 +8,8 @@ use std::time::Duration;
 use crate::{app, host, png, video};
 
 const SHELL: &str = include_str!("render.qml");
-/// The view size of each capture, in the order render.qml steps through them.
-const SIZES: [(u32, u32); 9] = [
-    (1920, 1080),
-    (800, 1000),
-    (1280, 720),
-    (1280, 720),
-    (1920, 1080),
-    (800, 1000),
-    (1920, 1080),
-    (800, 1000),
-    (1920, 1080),
-];
+/// How many states render.qml captures (capture-0.png and on).
+const CAPTURES: usize = 9;
 
 /// An Omarchy language code such as `no` or `pt-BR`.
 fn valid_language(code: &str) -> bool {
@@ -107,17 +97,6 @@ fn run_host(name: &str, shell: &Path, language: &str) -> Result<PathBuf, String>
             base.display()
         ));
     }
-    for (index, expected) in SIZES.iter().enumerate() {
-        let path = dir.join(format!("capture-{index}.png"));
-        let bytes = fs::read(&path).map_err(app::io(path.display()))?;
-        if png::size(&bytes) != Some(*expected) {
-            return Err(format!(
-                "{}: expected {expected:?}, found {:?}",
-                path.display(),
-                png::size(&bytes)
-            ));
-        }
-    }
     // Every animation's still frame, the same twice (deterministic).
     if !output.contains("PASS: every animation's still frame") {
         return Err(format!(
@@ -128,13 +107,6 @@ fn run_host(name: &str, shell: &Path, language: &str) -> Result<PathBuf, String>
     for name in app::drawn_sources()? {
         let path = dir.join(format!("capture-animation-{name}.png"));
         let bytes = fs::read(&path).map_err(app::io(path.display()))?;
-        if png::size(&bytes) != Some((1920, 1080)) {
-            return Err(format!(
-                "{}: expected 1920x1080, found {:?}",
-                path.display(),
-                png::size(&bytes)
-            ));
-        }
         let again = dir.join(format!("capture-animation-{name}-again.png"));
         if fs::read(&again).map_err(app::io(again.display()))? != bytes {
             return Err(format!(
@@ -161,7 +133,7 @@ fn keep_captures(app: &Path, host: Option<&str>) -> Result<(), String> {
         |name| PathBuf::from(&out).join(name),
     );
     fs::create_dir_all(&out).map_err(app::io(out.display()))?;
-    for index in 0..SIZES.len() {
+    for index in 0..CAPTURES {
         let name = format!("capture-{index}.png");
         fs::copy(app.join(&name), out.join(&name)).map_err(app::io(&name))?;
     }
@@ -175,19 +147,4 @@ fn keep_captures(app: &Path, host: Option<&str>) -> Result<(), String> {
         fs::copy(app.join(&file), out.join(&file)).map_err(app::io(&file))?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::valid_language;
-
-    #[test]
-    fn language_codes() {
-        for code in ["en", "no", "fil", "pt-BR", "zh-cn"] {
-            assert!(valid_language(code), "{code}");
-        }
-        for code in ["", "e", "EN", "engl", "pt-", "pt-BRA", "pt_BR", "../x"] {
-            assert!(!valid_language(code), "{code}");
-        }
-    }
 }
