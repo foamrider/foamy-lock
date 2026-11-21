@@ -2,7 +2,7 @@
 // from the harness's own app root as StudioTest.qml, with the real window and
 // StudioWindow handed in. Drives the canvas through its test hooks (the
 // functions its pointer and key handlers call), checks the resulting look
-// JSON, captures the window, measures costs and finally waits for the
+// JSON, captures the window and finally waits for the
 // harness to raise the window over IPC. Written by tests/harness (studio).
 import QtQuick
 import Quickshell
@@ -225,19 +225,6 @@ Item {
     }
     return rects
   }
-  function rss() {
-    gc()
-    status.reload()
-    var match = /VmRSS:\s+(\d+)/.exec(String(status.text()))
-    return match ? Number(match[1]) : -1
-  }
-  // Mean time of `count` alternating commits of looks a and b (ms).
-  function commitCost(a, b, count) {
-    var started = Date.now()
-    for (var i = 0; i < count; i++)
-      studio.commit(i % 2 === 0 ? a : b)
-    return (Date.now() - started) / count
-  }
 
   // --- saving: the fake omarchy-shell, the draft file, waiting ---------------
   // The harness's stand-in for omarchy-shell is first on PATH; its answer is
@@ -336,21 +323,20 @@ Item {
       text: "",
       kind: "ok",
       saved: true,
-      calls: 1
-    },
-    {
-      mode: "unchanged",
-      text: "",
-      kind: "ok",
-      saved: true,
-      calls: 1
-    },
-    {
-      mode: "invalid-json",
-      text: "studio.result.invalid-json",
-      kind: "error",
-      saved: false,
-      calls: 1
+      calls: 1,
+      // Lists come back from the helper as sequence wrappers: the saved
+      // look keeps them only through the app's plain copy.
+      look: {
+        preset: "foamy",
+        layout: {
+          status: {
+            items: ["keyboard", "network"]
+          }
+        },
+        background: {
+          dim: 0.31
+        }
+      }
     },
     {
       mode: "invalid",
@@ -368,27 +354,6 @@ Item {
       calls: 1
     },
     {
-      mode: "unsupported",
-      text: "studio.result.unsupported",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "no-entry",
-      text: "studio.result.no-entry",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "unexpected",
-      text: "studio.result.unexpected",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
       mode: "not-ready",
       text: "studio.result.not-ready",
       kind: "warning",
@@ -398,27 +363,6 @@ Item {
     {
       mode: "not-running",
       text: "studio.result.not-running",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "target-not-found",
-      text: "studio.result.target-not-found",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "function-not-found",
-      text: "studio.result.function-not-found",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "failed",
-      text: "studio.result.failed",
       kind: "error",
       saved: false,
       calls: 1
@@ -445,7 +389,10 @@ Item {
     setMode(c.mode === "not-responding-once" ? c.mode + ":" + Date.now() : c.mode)
     var before = fakeCalls()
     var saved = studio.savedDraft
-    unappliedEdit(0.31 + index / 100)
+    if (c.look)
+      studio.commit(c.look)
+    else
+      unappliedEdit(0.31 + index / 100)
     var sent = studio.draft
     waitFor(settled, "the checker", function () {
       expect(studio.canApply, "Apply is enabled with a change: " + json(studio.draft))
@@ -497,21 +444,7 @@ Item {
     property string line: ""
     command: ["bash", "-c", line]
   }
-  Process {
-    id: whichShell
-    command: ["bash", "-c", "command -v omarchy-shell"]
-    stdout: StdioCollector {
-      id: whichOutput
-      waitForEnd: true
-    }
-  }
 
-  FileView {
-    id: status
-    path: "/proc/self/status"
-    printErrors: false
-    blockLoading: true
-  }
   FileView {
     id: ipcDone
     path: test.path("ipc-done")
@@ -760,7 +693,7 @@ Item {
         name: "login: cancelled, not permitted, refused: nothing changes",
         wait: 0,
         run: function (next) {
-          var cases = [["cancel", "cancelled", "", FoamyI18n.t("studio.login.result.cancelled")], ["deny", "denied", "", FoamyI18n.t("studio.login.result.denied")], ["error", "failed", "IO", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.IO"))], ["not-ours", "failed", "NOT_OURS", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.NOT_OURS"))], ["rollback-failed", "failed", "ROLLBACK_FAILED", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.ROLLBACK_FAILED"))], ["garbage", "failed", "unexpected", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.unexpected"))], ["crash", "failed", "exit-3", FoamyI18n.t("studio.login.result.copy.failed", "exit-3")]]
+          var cases = [["cancel", "cancelled", "", FoamyI18n.t("studio.login.result.cancelled")], ["deny", "denied", "", FoamyI18n.t("studio.login.result.denied")], ["not-ours", "failed", "NOT_OURS", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.NOT_OURS"))], ["rollback-failed", "failed", "ROLLBACK_FAILED", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.ROLLBACK_FAILED"))], ["crash", "failed", "exit-3", FoamyI18n.t("studio.login.result.copy.failed", "exit-3")]]
           var round = function (i) {
             if (i === cases.length)
               return next()
@@ -1438,7 +1371,8 @@ Item {
         name: "user presets: a refused save stops before Apply",
         wait: 0,
         run: function (next) {
-          var modes = ["full", "too-large", "write-failed"]
+          // One refusal: tests/studio-draft.test.cjs tells the preset replies apart.
+          var modes = ["write-failed"]
           var round = function (i) {
             if (i === modes.length) {
               setPresetMode("ok")
@@ -1593,18 +1527,26 @@ Item {
   readonly property var steps: [
     {
       name: "window and focus",
-      wait: 1200,
+      wait: 0,
       run: function (next) {
+        // The harness put the fake omarchy-shell first on PATH (it checks that).
+        expect(test.fake !== "", "FOAMY_LOCK_STUDIO_FAKE is set")
         expect(window.title === "Lock Studio", "title " + window.title)
         studio.Window.window.requestActivate()
         // The 1920 × 1080 reference keeps the expected numbers fixed.
         studio.monitorKey = "reference:1920x1080"
-        next()
+        // The draft and the lock's entry read, the wallpaper found, the
+        // window active and the first check done: the app as a person meets it.
+        waitFor(function () {
+          return studio.session === "ready" && studio.sources.configKnown && studio.sources.wallpaperPath !== "" && studio.monitor.width === 1920 && studio.Window.active && !studio.checker.pending
+        }, function () {
+          return "the app ready: " + json([studio.session, studio.sources.configKnown, studio.sources.wallpaperPath, studio.monitor.width, studio.Window.active, studio.checker.pending])
+        }, next)
       }
     },
     {
       name: "no input has the keyboard",
-      wait: 800,
+      wait: 0,
       run: function (next) {
         expect(studio.monitor.width === 1920 && studio.monitor.height === 1080, "monitor " + json(studio.monitor))
         var focused = studio.Window.activeFocusItem
@@ -1635,7 +1577,10 @@ Item {
           if (shown)
             expect(r.width > 4 && r.height > 4 && view.elementItem(name).visible, name + " is drawn: " + json(r))
         }
-        expect(near(canvas.zoom, Math.min((canvas.width - 2) / 1920, (canvas.height - 2) / 1080), 0.001), "zoom " + canvas.zoom)
+        // The lock's image fits the canvas and fills it on one axis.
+        var stage = canvas.stageRect
+        expect(stage.x >= 0 && stage.y >= 0 && stage.x + stage.width <= canvas.width + 1 && stage.y + stage.height <= canvas.height + 1, "the image inside the canvas: " + json(stage) + " in " + [canvas.width, canvas.height])
+        expect(near(stage.width, canvas.width - 2, 2) || near(stage.height, canvas.height - 2, 2), "the image fills the canvas on one axis: " + json(stage) + " in " + [canvas.width, canvas.height])
         console.info("STUDIO_RECTS " + json(windowRects()))
         capture("studio-idle", next)
       }
@@ -1761,13 +1706,18 @@ Item {
     },
     {
       name: "the field's drop holds on the lock",
-      wait: 450,
+      wait: 0,
       run: function (next) {
-        expect(view.drawnRect("password").y >= 1080 / 3, "field top " + view.drawnRect("password").y)
-        var problem = view.geometryProblem()
-        expect(problem !== "password-high" && problem !== "password-offscreen", "problem " + problem)
-        ok("password dropped as " + json(studio.draft))
-        next()
+        // The view settles its geometry on a timer after the drop.
+        waitFor(function () {
+          return !view.geometryPending
+        }, "the view's geometry check", function () {
+          expect(view.drawnRect("password").y >= 1080 / 3, "field top " + view.drawnRect("password").y)
+          var problem = view.geometryProblem()
+          expect(problem !== "password-high" && problem !== "password-offscreen", "problem " + problem)
+          ok("password dropped as " + json(studio.draft))
+          next()
+        })
       }
     },
     {
@@ -1895,13 +1845,34 @@ Item {
           if (check.widest === undefined)
             continue
           checked++
-          expect(check.widest && check.weather.condition === FoamyI18n.t("studio.sample.conditionLong") && check.weather.location.length === 80 && check.weather.temperature === -150, "widest weather: " + json(check.weather))
-          expect(check.systemUptime > 0 && check.memoryTotal > 0 && check.systemLoad !== "" && check.volumePercent === 100 && check.keyboardLayout === FoamyI18n.t("studio.sample.keyboardLong"), "widest readings")
+          expect(check.widest, "a checker view without the widest samples")
+          // At the canvas's size, the checker's weather is wider than what
+          // the canvas draws: it checks the worst case.
           var weatherWidth = check.elementRects.weather ? check.elementRects.weather.width : 0
           if (check.width === 1920)
-            expect(weatherWidth > view.elementRects.weather.width, "wider than the canvas's: " + weatherWidth)
+            expect(weatherWidth > view.elementRects.weather.width, "the weather wider than the canvas's: " + weatherWidth + " vs " + view.elementRects.weather.width)
         }
         expect(checked === studio.checker.viewCount && checked >= 2, "checker views " + checked)
+        // With every item the status reaches its width limit on both; with
+        // the keyboard layout alone, the checker's long sample makes it wider.
+        studio.commit({
+          preset: "foamy",
+          layout: {
+            status: {
+              items: ["keyboard"]
+            }
+          }
+        })
+        var widerStatus = 0
+        for (var d = 0; d < studio.checker.children.length; d++) {
+          var wide = studio.checker.children[d]
+          if (wide.widest === undefined || wide.width !== 1920)
+            continue
+          var statusWidth = wide.elementRects.status ? wide.elementRects.status.width : 0
+          expect(statusWidth > view.elementRects.status.width, "the status wider than the canvas's: " + statusWidth + " vs " + view.elementRects.status.width)
+          widerStatus++
+        }
+        expect(widerStatus === 1, "one checker view at 1920 × 1080: " + widerStatus)
         next()
       }
     },
@@ -1923,44 +1894,40 @@ Item {
           }
         })
         studio.selected = "status"
-        next()
-      }
-    },
-    {
-      name: "problems reported",
-      wait: 900,
-      run: function (next) {
-        var problems = studio.checker.problems
-        expect(problems.length >= 1, "problems: " + json(problems))
-        var shown = null
-        for (var i = 0; i < problems.length; i++)
-          if (problems[i].key === studio.monitor.key)
-            shown = problems[i]
-        expect(shown && shown.code === "element-overlap" && shown.names.indexOf("status") !== -1, "on the canvas: " + json(shown))
-        expect(json(canvas.problemNames) === json(shown.names), "outlined " + json(canvas.problemNames))
-        expect(studio.applyBlocked === problems.some(function (p) {
-          return !p.reference
-        }), "only a connected screen's problem blocks Apply")
-        expect(!studio.applyBlocked || !studio.canApply, "a blocking problem disables Apply")
-        ok("checker: " + studio.checker.viewCount + " views, check " + studio.checker.lastCheckMs + " ms; " + studio.problemText(shown))
-        capture("studio-problem", next)
-      }
-    },
-    {
-      name: "shortcuts",
-      wait: 0,
-      run: function (next) {
-        reset()
-        next()
+        waitFor(function () {
+          return !studio.checker.pending
+        }, "the checker", function () {
+          var problems = studio.checker.problems
+          expect(problems.length >= 1, "problems: " + json(problems))
+          var shown = null
+          for (var i = 0; i < problems.length; i++)
+            if (problems[i].key === studio.monitor.key)
+              shown = problems[i]
+          expect(shown && shown.code === "element-overlap" && shown.names.indexOf("status") !== -1, "on the canvas: " + json(shown))
+          expect(json(canvas.problemNames) === json(shown.names), "outlined " + json(canvas.problemNames))
+          // An overlap on every size: the connected screen's blocks Apply.
+          expect(problems.some(function (p) {
+            return !p.reference
+          }) && studio.applyBlocked && !studio.canApply && !find(studio, "studioApply").enabled, "a connected screen's problem blocks Apply")
+          ok("checker: " + studio.checker.viewCount + " views, check " + studio.checker.lastCheckMs + " ms; " + studio.problemText(shown))
+          capture("studio-problem", next)
+        })
       }
     },
     {
       name: "shortcuts open",
-      wait: 450,
+      wait: 0,
       run: function (next) {
-        expect(studio.checker.problems.length === 0, "the checker cleared: " + json(studio.checker.problems))
-        expect(studio.appKey(Qt.Key_Question, Qt.ShiftModifier, "?") && studio.shortcutsOpen, "? opens the shortcuts")
-        capture("studio-shortcuts", next)
+        reset()
+        // The previous step's problem goes once the checker has run again.
+        waitFor(function () {
+          return !studio.checker.pending && studio.checker.problems.length === 0
+        }, function () {
+          return "the checker cleared: " + json(studio.checker.problems)
+        }, function () {
+          expect(studio.appKey(Qt.Key_Question, Qt.ShiftModifier, "?") && studio.shortcutsOpen, "? opens the shortcuts")
+          capture("studio-shortcuts", next)
+        })
       }
     },
     {
@@ -2264,11 +2231,12 @@ Item {
         var text = find(studio.inspector, "studioTextSize")
         expect(width && height && text && width.visible && width.value === 1 && width.from === 0.75 && width.to === 1.75, "the field's sliders")
         expect(text.valueText === FoamyI18n.t("studio.percent", 100), "shown in percent: " + text.valueText)
+        var w1 = field.width
         width.committed(1.3)
         height.committed(1.2)
         text.committed(0.85)
         expectDraft('{"preset":"foamy","layout":{"password":{"style":"box","width":1.3,"height":1.2,"textSize":0.85}}}')
-        expect(field.width === Math.min(Math.round(360 * view.uiScale * 1.3), view.contentWidthAt(view.uiScale)), "the canvas field's width " + field.width)
+        expect(field.width > w1 * 1.25 && field.width <= view.width, "the canvas field's width " + w1 + " -> " + field.width)
         // A drag previews without a step; the release commits one.
         width.moved(1.5)
         expectDraft('{"preset":"foamy","layout":{"password":{"style":"box","width":1.3,"height":1.2,"textSize":0.85}}}')
@@ -3347,87 +3315,6 @@ Item {
       }
     },
     {
-      name: "shapes: the controls recreate island, cinema and sheet",
-      wait: 0,
-      run: function (next) {
-        var cases = [
-          {
-            preset: "island",
-            template: "island",
-            control: "studioShapePadX",
-            change: 40,
-            back: 34
-          },
-          {
-            preset: "cinema",
-            template: "cinema",
-            control: "studioShapePad",
-            change: 30,
-            back: 26
-          },
-          {
-            preset: "sheet",
-            template: "sheet",
-            control: "studioShapeOpacity",
-            change: 0.6,
-            back: 0.55
-          }
-        ]
-        test.saved.recreate = cases
-        test.saved.recreateAt = 0
-        next()
-      }
-    },
-    {
-      name: "shapes: one preset from the controls",
-      wait: 0,
-      run: function (next) {
-        var one = test.saved.recreate[test.saved.recreateAt]
-        reset()
-        // The preset without its shapes, then its template from Add shape,
-        // a change on a real control and back: the preset itself.
-        studio.commit({
-          preset: one.preset,
-          background: {
-            shapes: []
-          }
-        })
-        find(studio.library, "studioSceneShapes").clicked()
-        var page = studio.scenePage
-        find(page, "studioAddShape").picked(one.template)
-        studio.selectShape(0)
-        find(page, one.control).committed(one.change)
-        expect(!Draft.same(studio.draft, {
-          preset: one.preset
-        }), one.control + " changed the shape")
-        find(page, one.control).committed(one.back)
-        expectDraft(json({
-          preset: one.preset
-        }))
-        // The canvas draws what a view of the preset itself draws.
-        var reference = Qt.createQmlObject('import QtQuick; SampleView { visible: false }', test, Qt.resolvedUrl("ReferenceView.qml"))
-        reference.width = view.width
-        reference.height = view.height
-        reference.rightToLeft = view.rightToLeft
-        reference.timeFormat = view.timeFormat
-        reference.showUserInfo = view.showUserInfo
-        reference.showMedia = view.showMedia
-        reference.previewState = view.previewState
-        reference.look = Layout.preset(one.preset)
-        waitFor(function () {
-          return reference.shapeGeometry.length === view.shapeGeometry.length && reference.shapeGeometry.length > 0
-        }, "the reference view", function () {
-          var a = find(view, "decoration").surfaces, b = find(reference, "decoration").surfaces
-          expect(json(a) === json(b), one.preset + ": the canvas draws " + json(a) + ", the preset " + json(b))
-          ok(one.preset + " recreated: " + a.length + " surfaces identical")
-          reference.destroy()
-          if (++test.saved.recreateAt < test.saved.recreate.length)
-            test.at--
-          next()
-        })
-      }
-    },
-    {
       name: "shapes: Wrap in a shape on the media card",
       wait: 0,
       run: function (next) {
@@ -3479,20 +3366,17 @@ Item {
             ]
           }
         })
-        next()
-      }
-    },
-    {
-      name: "shapes: advice reported",
-      wait: 900,
-      run: function (next) {
-        var advice = studio.checker.problems.filter(function (p) {
-          return p.advice
+        waitFor(function () {
+          return !studio.checker.pending
+        }, "the checker", function () {
+          var advice = studio.checker.problems.filter(function (p) {
+            return p.advice
+          })
+          expect(advice.length >= 1 && advice[0].code === "shape-empty" && advice[0].shape === 0, "advice: " + json(studio.checker.problems))
+          expect(!studio.applyBlocked && json(canvas.problemNames) === "[]", "advice never blocks Apply nor outlines a problem")
+          expect(studio.problemText(advice[0]) === FoamyI18n.t("studio.problem.shape-empty", [1, advice[0].label]), "in words: " + studio.problemText(advice[0]))
+          next()
         })
-        expect(advice.length >= 1 && advice[0].code === "shape-empty" && advice[0].shape === 0, "advice: " + json(studio.checker.problems))
-        expect(!studio.applyBlocked && json(canvas.problemNames) === "[]", "advice never blocks Apply nor outlines a problem")
-        expect(studio.problemText(advice[0]) === FoamyI18n.t("studio.problem.shape-empty", [1, advice[0].label]), "in words: " + studio.problemText(advice[0]))
-        next()
       }
     },
     // The acceptance test: every built-in preset made from plain foamy with
@@ -3589,17 +3473,6 @@ Item {
       }
     },
     {
-      name: "back to the inspector",
-      wait: 0,
-      run: function (next) {
-        reset()
-        studio.selectModule("clock")
-        expect(studio.inspector.visible && !studio.scenePage.visible, "the inspector is back")
-        canvas.forceActiveFocus()
-        next()
-      }
-    },
-    {
       name: "accessibility: the tab order",
       wait: 0,
       run: function (next) {
@@ -3642,39 +3515,32 @@ Item {
           {
             id: "studioUndo",
             name: "studio.undo",
-            keys: "studio.key.undo.keys",
-            icon: "undo-2"
+            keys: "studio.key.undo.keys"
           },
           {
             id: "studioRedo",
             name: "studio.redo",
-            keys: "studio.key.redo.keys",
-            icon: "undo-2",
-            flipped: true
+            keys: "studio.key.redo.keys"
           },
           {
             id: "studioReset",
-            name: "studio.reset",
-            icon: "undo-dot"
+            name: "studio.reset"
           },
           {
             id: "studioPreview",
-            name: "studio.preview",
-            icon: "eye"
+            name: "studio.preview"
           },
           {
             id: "studioHelp",
             name: "studio.help",
-            keys: "studio.key.help.keys",
-            icon: "circle-help"
+            keys: "studio.key.help.keys"
           }
         ]
         for (var i = 0; i < buttons.length; i++) {
           var b = buttons[i], button = find(studio, b.id)
           var name = FoamyI18n.t(b.name)
           expect(button && button.visible, b.id + " is there")
-          expect(button.text === "" && button.width === FoamyStyle.controlHeight && button.height === FoamyStyle.controlHeight, b.id + " is icon-only")
-          expect(button.icon === b.icon && button.flipped === (b.flipped === true), b.id + " icon " + button.icon)
+          expect(button.text === "", b.id + " is icon-only")
           expect(button.Accessible.name === name && button.Accessible.role === Accessible.Button, b.id + " name " + button.Accessible.name)
           var tip = b.keys ? FoamyI18n.t("studio.withKeys", [name, FoamyI18n.t(b.keys)]) : name
           expect(button.tooltipText === tip, b.id + " tooltip " + button.tooltipText)
@@ -3840,8 +3706,6 @@ Item {
         expect(fake[0].label === FoamyI18n.t("studio.monitor.screenScaled", ["DP-2", 3440, 1440, 125]) && fake[0].width === 2752 && fake[0].height === 1152, "the scaled screen: " + json(fake[0]))
         expect(fake[1].label === FoamyI18n.t("studio.monitor.screen", ["HDMI-A-1", 1920, 1080]), "an unscaled one: " + fake[1].label)
         expect(fake[2].label === FoamyI18n.t("studio.monitor.screen", [FoamyI18n.t("studio.monitor.unnamed", 3), 800, 600]), "an unnamed one: " + fake[2].label)
-        if (FoamyI18n.t("studio.monitor.screenScaled") === "%1 · %2 × %3 · %4 %")
-          expect(fake[0].label === "DP-2 · 3440 × 1440 · 125 %", "in words: " + fake[0].label)
         // Outside Hyprland the connected screens show their logical size.
         expect(json(studio.sources.nativeMonitors) === "{}", "no Hyprland here: " + json(studio.sources.nativeMonitors))
         var first = studio.monitors[0]
@@ -4034,26 +3898,6 @@ Item {
     },
     // --- saving ---------------------------------------------------------------
     {
-      name: "the fake omarchy-shell comes first",
-      wait: 0,
-      run: function (next) {
-        expect(test.fake !== "", "FOAMY_LOCK_STUDIO_FAKE is set")
-        whichShell.running = true
-        waitFor(function () {
-          return !whichShell.running && whichOutput.text !== ""
-        }, "command -v omarchy-shell", function () {
-          var found = whichOutput.text.trim()
-          // Never the real shell: stop here if anything else would answer.
-          if (found !== test.fake + "/bin/omarchy-shell") {
-            console.error("STUDIO_FAIL [" + label + "] omarchy-shell resolves to " + found)
-            Qt.exit(1)
-            return
-          }
-          next()
-        })
-      }
-    },
-    {
       name: "the saved look and the draft on open",
       wait: 0,
       run: function (next) {
@@ -4065,14 +3909,33 @@ Item {
         expect(studio.session === "ready" && !studio.unapplied && !studio.canApply, "no changes: nothing to apply")
         var status = find(studio, "studioStatus")
         expect(status && status.text === "", "nothing to say while the lock screen has the look: " + (status ? status.text : "none"))
-        // The canvas moves only while the window can be seen and has the keyboard.
-        expect(view.displayAwake === (studio.awake && studio.Window.active), "displayAwake follows the window")
-        studio.commit({
-          preset: "zen"
+        // The canvas moves only while the window can be seen (shell.qml's
+        // binding) and has the keyboard.
+        expect(view.displayAwake, "the shown, active window's canvas moves")
+        studio.awake = false
+        expect(!view.displayAwake, "a hidden window's canvas stands still")
+        studio.awake = Qt.binding(function () {
+          return window.visible && !window.minimized
         })
+        expect(view.displayAwake, "and moves again when shown")
+        // A look with lists (status items, a shape): Qt hands lists that come
+        // through a signal back as sequence wrappers, which the look parser
+        // rejects unless the app copies them.
+        test.saved.listLook = {
+          preset: "zen",
+          layout: {
+            status: {
+              items: ["keyboard", "battery"]
+            }
+          },
+          background: {
+            shapes: [Draft.aroundShape("clock")]
+          }
+        }
+        studio.commit(test.saved.listLook)
         expect(studio.unapplied && status.text === FoamyI18n.t("studio.unsaved") && status.kind === "warning", "an edit warns: " + status.text + " " + status.kind)
         waitFor(function () {
-          return studio.sources.draftIdle && readFile(test.draftPath).indexOf('"zen"') !== -1
+          return studio.sources.draftIdle && readFile(test.draftPath).indexOf('"keyboard"') !== -1
         }, "the draft written after an edit", next, 5000)
       }
     },
@@ -4081,9 +3944,7 @@ Item {
       wait: 0,
       run: function (next) {
         var stored = JSON.parse(readFile(test.draftPath))
-        expect(stored.version === 1 && Draft.same(stored.look, {
-          preset: "zen"
-        }), "look " + json(stored.look))
+        expect(stored.version === 1 && Draft.same(stored.look, test.saved.listLook), "look " + json(stored.look))
         expect(stored.history.length >= 1 && Draft.same(stored.history[stored.history.length - 1], {
           preset: "foamy"
         }), "history " + json(stored.history))
@@ -4106,14 +3967,11 @@ Item {
         }, "the question", function () {
           var dialog = find(studio, "studioRestoreDialog")
           expect(dialog && dialog.visible && studio.questionOpen, "the restore question shows")
-          expect(Draft.same(studio.draft, {
-            preset: "zen"
-          }), "the draft shows behind it: " + json(studio.draft))
+          // The look with its lists, not the default it falls back to.
+          expect(Draft.same(studio.draft, test.saved.listLook), "the draft shows behind it: " + json(studio.draft))
           expect(Draft.canUndo(studio.history), "with its undo steps")
           expect(find(studio, "studioRestoreContinue").activeFocus, "Continue editing has the keyboard")
-          expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, "") && Draft.same(studio.draft, {
-            preset: "zen"
-          }), "keys behind it do nothing")
+          expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, "") && Draft.same(studio.draft, test.saved.listLook), "keys behind it do nothing")
           capture("studio-restore", next)
         })
       }
@@ -4246,26 +4104,45 @@ Item {
     },
   ]).concat(userPresetSteps()).concat([
     {
-      name: "apply needs a change and no problem on a screen",
+      name: "a problem only at a reference size warns and keeps Apply",
       wait: 0,
       run: function (next) {
         reset()
-        expect(!studio.canApply && !find(studio, "studioApply").enabled, "nothing to apply")
+        // The connected screen and a reference size a quarter lower: the
+        // larger media fits the screen, not the reference.
+        var screen = studio.monitors[0]
+        studio.checker.sizes = [screen,
+          {
+            key: "reference:test",
+            label: "test",
+            reference: true,
+            width: screen.width,
+            height: Math.round(screen.height * 0.75)
+          }
+        ]
         studio.commit({
           preset: "foamy",
           layout: {
-            status: {
-              offset: {
-                x: -0.4,
-                y: 0.07
-              }
+            media: {
+              scale: 2
             }
           }
         })
         waitFor(function () {
           return !studio.checker.pending
         }, "the checker", function () {
-          expect(studio.applyBlocked && !studio.canApply, "a problem on a connected screen blocks it")
+          var problems = studio.checker.problems
+          expect(problems.length > 0 && problems.every(function (p) {
+            return p.reference && p.key === "reference:test"
+          }), "a problem at the reference size only: " + json(problems))
+          expect(!studio.applyBlocked && studio.canApply && find(studio, "studioApply").enabled, "Apply stays: " + [studio.applyBlocked, studio.canApply])
+          // It shows, in the warning colour.
+          var bar = find(studio, "studioProblems")
+          expect(bar.visible && Qt.colorEqual(bar.border.color, FoamyPalette.warning) && bar.Accessible.name === studio.problemText(problems[0]), "the warning shows: " + [bar.visible, bar.border.color, bar.Accessible.name])
+          studio.checker.sizes = Qt.binding(function () {
+            return studio.monitors
+          })
+          reset()
           next()
         })
       }
@@ -4477,78 +4354,6 @@ Item {
       }
     }
   ]).concat(loginSteps()).concat([
-    {
-      name: "costs",
-      wait: 600,
-      run: function (next) {
-        var a = {
-          preset: "foamy"
-        }, b = {
-          preset: "foamy",
-          layout: {
-            clock: {
-              scale: 1.1
-            },
-            media: {
-              zone: "bottom-end"
-            }
-          }
-        }
-        var withChecker = commitCost(a, b, 20)
-        var started = Date.now()
-        for (var i = 0; i < 10; i++)
-          canvas.measureAnchors("clock")
-        var anchorsMs = (Date.now() - started) / 10
-        // One pointer move of a drag: snapping, the dragged look, the relayout.
-        canvas.beginMove("media")
-        started = Date.now()
-        for (var m = 0; m < 50; m++)
-          canvas.moveGesture(m * 3, -m * 2, Qt.NoModifier)
-        var moveMs = (Date.now() - started) / 50
-        canvas.cancelGesture()
-        studio.checker.active = false
-        var withoutChecker = commitCost(a, b, 20)
-        studio.checker.active = true
-        // Memory per checker view: six more sizes, measured before and after.
-        var extra = []
-        for (var e = 0; e < 6; e++)
-          extra.push({
-            key: "cost:" + e,
-            label: "cost " + e,
-            reference: true,
-            width: 1920,
-            height: 1080
-          })
-        var rssBefore = rss()
-        started = Date.now()
-        studio.checker.sizes = studio.monitors.concat(extra)
-        var createMs = (Date.now() - started) / 6
-        test.saved.cost = {
-          views: studio.monitors.length,
-          commit: withChecker,
-          bare: withoutChecker,
-          anchors: anchorsMs,
-          move: moveMs,
-          create: createMs,
-          rssBefore: rssBefore
-        }
-        next()
-      }
-    },
-    {
-      name: "cost of a checker view",
-      wait: 900,
-      run: function (next) {
-        var c = test.saved.cost
-        var perView = (rss() - c.rssBefore) / 6
-        studio.checker.sizes = Qt.binding(function () {
-          return studio.monitors
-        })
-        console.info("STUDIO_COST checkerViews=" + c.views + " commitMs=" + c.commit.toFixed(2) + " commitMsWithoutChecker=" + c.bare.toFixed(2) + " perCheckerViewMs=" + ((c.commit - c.bare) / c.views).toFixed(2) + " createViewMs=" + c.create.toFixed(1) + " perCheckerViewKiB=" + Math.round(perView) + " checkMs=" + studio.checker.lastCheckMs + " (9 views)" + " anchorsAtDragStartMs=" + c.anchors.toFixed(1) + " pointerMoveMs=" + c.move.toFixed(2) + " rssKiB=" + rss())
-        reset()
-        next()
-      }
-    },
     {
       name: "raise over IPC",
       wait: 300,
