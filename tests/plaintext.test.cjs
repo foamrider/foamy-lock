@@ -100,8 +100,7 @@ function textBlocks(source) {
 
 const PLAIN = /(^|[\s;{])textFormat\s*:\s*Text\.PlainText\s*($|[\s;}])/m
 
-function violations(rel) {
-  const source = fs.readFileSync(path.join(root, rel), 'utf8')
+function violations(rel, source = fs.readFileSync(path.join(root, rel), 'utf8')) {
   const found = []
   for (const block of textBlocks(source)) {
     if (PLAIN.test(block.own)) continue
@@ -146,6 +145,20 @@ test('the lint sees Text blocks, their own properties and nothing in strings', (
   ])
   assert.ok(!PLAIN.test('textFormat: Text.PlainTextX'))
   assert.ok(!PLAIN.test('textFormat: rich ? Text.RichText : Text.PlainText'))
+  // Both scans report: a Text without PlainText, and any rich format named
+  // anywhere in the code (here on a TextEdit and in a property).
+  assert.deepEqual(violations('s.qml', [
+    'Item {',
+    '  Text { text: "a" }',
+    '  TextEdit { textFormat: TextEdit.RichText }',
+    '  property int f: Text.StyledText',
+    '  property string g: "Text.MarkdownText"',
+    '}',
+  ].join('\n')), [
+    's.qml:2: Text without textFormat: Text.PlainText',
+    's.qml:3: TextEdit.RichText (only PlainText may be rendered)',
+    's.qml:4: Text.StyledText (only PlainText may be rendered)',
+  ])
 })
 
 test('every Text and Label in the plugin is PlainText', () => {
@@ -155,7 +168,7 @@ test('every Text and Label in the plugin is PlainText', () => {
     assert.ok(files.includes(expected), `${expected} is checked`)
   }
   assert.ok(!files.some(file => file.startsWith('tests/')))
-  const found = files.flatMap(violations)
+  const found = files.flatMap(file => violations(file))
   assert.deepEqual(found, [], `Text without PlainText:\n${found.join('\n')}`)
   let blocks = 0
   for (const file of files) blocks += textBlocks(fs.readFileSync(path.join(root, file), 'utf8')).length
