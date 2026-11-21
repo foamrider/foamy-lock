@@ -88,6 +88,37 @@ test('every shape key is in the catalogs', () => {
   for (const key of shapeKeys) assert.ok(Object.hasOwn(I.en, 'studio.' + key), `studio.${key}`);
 });
 
+test('every string the lock\'s QML asks for is in both catalogs', () => {
+  const elements = path.join(root, 'elements');
+  const files = ['Service.qml', 'LockView.qml', 'Artwork.qml', ...qmlFiles('elements'),
+    ...fs.readdirSync(elements, { withFileTypes: true }).filter(entry => entry.isDirectory()).flatMap(entry => qmlFiles(path.join('elements', entry.name))),
+    ...qmlFiles('sddm')];
+  const keys = new Map();
+  const literal = text => JSON.parse(`"${text}"`);
+  for (const file of files) {
+    for (const match of read(file).matchAll(/FoamyI18n\.tn?\("((?:[^"\\]|\\.)*)"/g)) keys.set(literal(match[1]), file);
+  }
+  // A pattern that stops matching would leave nothing to check.
+  assert.ok(keys.size >= 35, `only ${keys.size} literal keys found in the lock's QML`);
+  // Texts that reach FoamyI18n.t() as data: the clipboard's failures
+  // (PasswordElement.pasteError) and the network label (StatusElement).
+  const data = [
+    ['kit/FoamyClipboard.qml', /reader\.failed\("((?:[^"\\]|\\.)*)"\)/g, 3],
+    ['LockView.qml', /\breturn "((?:[^"\\]|\\.)*)"/g, 4, /function networkStatusLabel\(\) \{[\s\S]*?\n {2}\}/],
+  ];
+  for (const [file, pattern, least, within] of data) {
+    const source = within ? read(file).match(within)?.[0] ?? '' : read(file);
+    const found = new Set([...source.matchAll(pattern)].map(match => literal(match[1])));
+    assert.ok(found.size >= least, `${file}: expected at least ${least} texts, found ${JSON.stringify([...found])}`);
+    for (const text of found) keys.set(text, file);
+  }
+  for (const [key, file] of keys) {
+    assert.ok(!key.startsWith('studio.'), `${file}: the lock asks for a Lock Studio key: ${key}`);
+    assert.ok(Object.hasOwn(I.en, key), `${file}: not in en.json: ${key}`);
+    assert.ok(Object.hasOwn(I.no, key), `${file}: not in no.json: ${key}`);
+  }
+});
+
 test('a key named like an Object member is not a translation', () => {
   assert.equal(I.text('constructor', 'no'), 'constructor');
 });
