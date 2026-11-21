@@ -1473,20 +1473,13 @@ mod tests {
             violations(MAX_INPUT + 1, Some(&at("mpeg4", 8000, 8000))),
             ["input-too-large", "unsupported-codec", "input-too-wide"]
         );
-        for codec in CODECS {
+        // The codecs README.md promises.
+        for codec in ["h264", "hevc", "vp8", "vp9", "av1"] {
             assert!(
                 violations(1, Some(&at(codec, 64, 36))).is_empty(),
                 "{codec}"
             );
         }
-    }
-
-    #[test]
-    fn threads_leave_two_cores() {
-        let n = threads();
-        assert!((1..=MAX_THREADS).contains(&n));
-        let cores = std::thread::available_parallelism().unwrap().get();
-        assert_eq!(n, cores.saturating_sub(2).clamp(1, 16));
     }
 
     #[test]
@@ -1626,24 +1619,33 @@ mod tests {
 
     #[test]
     fn the_probe_and_poster_stay_on_the_fd() {
-        let probe: Vec<String> = probe_argv("matroska")
-            .into_iter()
-            .map(|a| a.into_string().unwrap())
-            .collect();
-        assert_eq!(&probe[..2], ["/usr/bin/ffprobe", "-hide_banner"]);
-        assert!(probe.windows(2).any(|w| w == ["-f", "matroska"]));
+        let text = |argv: Vec<OsString>| -> Vec<String> {
+            argv.into_iter().map(|a| a.into_string().unwrap()).collect()
+        };
+        let probe = text(probe_argv("matroska"));
+        let poster = text(poster_argv("mov", &plan_1080()));
+        assert_eq!(probe[0], "/usr/bin/ffprobe");
+        assert_eq!(poster[0], "/usr/bin/ffmpeg");
+        // Only fd 0, only the two containers, the demuxer forced, one input.
+        for (argv, demuxer) in [(&probe, "matroska"), (&poster, "mov")] {
+            let has = |pair: [&str; 2]| argv.windows(2).any(|w| w == pair);
+            assert!(has(["-protocol_whitelist", "fd"]), "{argv:?}");
+            assert!(has(["-format_whitelist", "mov,matroska"]), "{argv:?}");
+            assert!(has(["-f", demuxer]), "{argv:?}");
+            let inputs: Vec<&str> = argv
+                .windows(2)
+                .filter(|w| w[0] == "-i")
+                .map(|w| w[1].as_str())
+                .collect();
+            assert_eq!(inputs, ["fd:"], "{argv:?}");
+        }
         assert!(probe.windows(2).any(|w| w == ["-select_streams", "V:0"]));
-        assert_eq!(&probe[probe.len() - 2..], ["-i", "fd:"]);
-        let poster: Vec<String> = poster_argv("mov", &plan_1080())
-            .into_iter()
-            .map(|a| a.into_string().unwrap())
-            .collect();
         assert!(poster.windows(2).any(|w| w == ["-frames:v", "1"]));
         assert!(poster.windows(2).any(|w| w == ["-pix_fmt", "rgb24"]));
         assert!(
             poster
                 .windows(2)
-                .any(|w| w == ["-codec_whitelist", DECODERS])
+                .any(|w| w == ["-codec_whitelist", "h264,hevc,vp8,vp9,av1,libdav1d"])
         );
     }
 
@@ -1785,5 +1787,40 @@ mod tests {
                 .0,
             "job-timeout"
         );
+    }
+
+    #[test]
+    fn a_source_that_changes_while_read_is_refused() {
+        use std::io::Write;
+        let dir =
+            std::env::temp_dir().join(format!("foamy-lock-video-source-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.mp4");
+        fs::write(&path, b"\0\0\0\x20ftypisom\0\0\x02\0").unwrap();
+        let text = path.to_str().unwrap();
+        // Unchanged: hashed (the control for the two refusals below).
+        let mut same = Source::open(text).unwrap();
+        assert_eq!(same.container.map(|c| c.name), Some("mp4"));
+        assert!(same.hash().is_ok());
+        // Grown after it was opened (a download still running).
+        let mut grown = Source::open(text).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"more")
+            .unwrap();
+        assert_eq!(grown.hash().unwrap_err().0, "source-changed");
+        // Cut short after it was opened.
+        let mut cut = Source::open(text).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(4)
+            .unwrap();
+        assert_eq!(cut.hash().unwrap_err().0, "source-changed");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

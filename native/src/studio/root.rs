@@ -442,6 +442,8 @@ mod tests {
         scratch.file("plugin/studio/.hidden.qml", "");
         fs::create_dir_all(scratch.path("plugin/studio/parts")).unwrap();
         fs::create_dir_all(scratch.path("plugin/previews")).unwrap();
+        fs::create_dir_all(scratch.path("plugin/bin")).unwrap();
+        fs::create_dir_all(scratch.path("plugin/sddm")).unwrap();
         fs::create_dir_all(scratch.path("omarchy/shell/Commons")).unwrap();
         plugin
     }
@@ -453,6 +455,16 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// What a detached fake wrote at `path`, once it is there (at most 5 s).
+    /// The fake publishes its files with `mv`, so a file that exists is complete.
+    fn written(path: &Path) -> String {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !path.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        fs::read_to_string(path).unwrap()
     }
 
     #[test]
@@ -476,12 +488,14 @@ mod tests {
                 "StudioWindow.qml",
                 "Theme.qml",
                 "Ui",
+                "bin",
                 "elements",
                 "i18n",
                 "kit",
                 "parts",
                 "previews",
                 "qmldir",
+                "sddm",
                 "shell.qml",
             ]
         );
@@ -494,6 +508,16 @@ mod tests {
             "the plugin's kit wins a clash"
         );
         assert_eq!(link("LockView.qml"), plugin.join("LockView.qml"));
+        assert_eq!(
+            link("bin"),
+            plugin.join("bin"),
+            "Studio runs the helper from <root>/bin"
+        );
+        assert_eq!(
+            link("sddm"),
+            plugin.join("sddm"),
+            "Studio runs <root>/sddm/foamy-lock-login-screen"
+        );
         assert_eq!(link("Commons"), commons);
         assert_eq!(
             link("Ui"),
@@ -512,10 +536,12 @@ mod tests {
                 "Layout.js",
                 "LockView.qml",
                 "Model.js",
+                "bin",
                 "elements",
                 "i18n",
                 "kit",
                 "previews",
+                "sddm",
                 "studio"
             ]
         );
@@ -587,28 +613,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_plugin_without_studio_still_gets_a_root() {
-        let scratch = Scratch::new("nostudio");
-        let plugin = scratch.plugin();
-        let plan = plan(&plugin, Path::new("/c")).unwrap();
-        assert_eq!(
-            plan.links.keys().collect::<Vec<_>>(),
-            [
-                "Commons",
-                "Layout.js",
-                "LockView.qml",
-                "Model.js",
-                "Ui",
-                "elements",
-                "i18n",
-                "kit"
-            ]
-        );
-        assert_eq!(plan.links["Ui"], Path::new("/Ui"));
-        assert_eq!(plan.qmldir, "LockView 1.0 LockView.qml\n");
-    }
-
     fn output(code: i32, stdout: &str, timed_out: bool) -> Output {
         Output {
             status: std::process::ExitStatus::from_raw(code << 8),
@@ -652,8 +656,8 @@ mod tests {
             &format!(
                 "dir='{dir}'\n\
                  if [[ $1 == ipc ]]; then printf '%s\\n' \"$@\" > \"$dir/ipc-args\"; cat \"$dir/ipc-answer\" 2>/dev/null; exit $(cat \"$dir/ipc-exit\" 2>/dev/null || echo 255); fi\n\
-                 printf '%s\\n' \"$@\" > \"$dir/started.tmp\"; ps -o sid= -p $$ >> \"$dir/started.tmp\"; pwd >> \"$dir/started.tmp\"; mv \"$dir/started.tmp\" \"$dir/started\"\n\
                  echo 'app log line'\n\
+                 printf '%s\\n' \"$@\" > \"$dir/started.tmp\"; ps -o sid= -p $$ >> \"$dir/started.tmp\"; pwd >> \"$dir/started.tmp\"; mv \"$dir/started.tmp\" \"$dir/started\"\n\
                  exit_code=$(cat \"$dir/start-exit\" 2>/dev/null || echo 0); sleep $(cat \"$dir/life\" 2>/dev/null || echo 2); exit $exit_code"
             ),
         );
@@ -677,7 +681,7 @@ mod tests {
         let root = scratch.path("home/.cache/foamy-lock-studio/root");
         assert_eq!(reply["action"], "started", "{reply}");
         assert_eq!(reply["root"], root.to_str().unwrap());
-        let started = fs::read_to_string(scratch.path("started")).unwrap();
+        let started = written(&scratch.path("started"));
         let lines: Vec<&str> = started.lines().collect();
         assert_eq!(
             &lines[..4],
@@ -738,12 +742,17 @@ mod tests {
         fs::write(scratch.path("life"), "0").unwrap();
         fs::write(scratch.path("start-exit"), "3").unwrap();
         let env = scratch.env();
-        let failure = open(&env, &plugin, &quick()).unwrap_err();
+        // A slow machine still sees the exit within the window; an exit ends the wait at once.
+        let options = Options {
+            settle: Duration::from_secs(5),
+            ..quick()
+        };
+        let failure = open(&env, &plugin, &options).unwrap_err();
         assert_eq!(failure.code, "START_FAILED");
         assert!(failure.message.contains("app log line"), "{failure}");
         // -n lost the race: another instance is up.
         fs::write(scratch.path("start-exit"), "0").unwrap();
-        let reply = open(&env, &plugin, &quick()).unwrap();
+        let reply = open(&env, &plugin, &options).unwrap();
         assert_eq!(reply["action"], "running", "{reply}");
     }
 

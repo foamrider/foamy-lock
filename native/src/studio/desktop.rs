@@ -553,7 +553,7 @@ pub fn uninstall(env: &Env) -> Result<Value, Failure> {
 mod tests {
     use super::*;
     use crate::studio::tests::Scratch;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::Command;
 
     fn plugin_with_helper(scratch: &Scratch) -> PathBuf {
@@ -897,16 +897,15 @@ mod tests {
         let reply = ensure(&env, &plugin).unwrap();
         assert_eq!(reply["action"], "installed");
         assert_eq!(reply["desktop"], desktop.to_str().unwrap());
-        let modified = fs::metadata(&desktop).unwrap().modified().unwrap();
+        // write_atomic renames a new file over the old one: a rewrite always
+        // changes the inode, even within one timestamp tick.
+        let inodes = || [&desktop, &icon].map(|path| fs::metadata(path).unwrap().ino());
+        let before = inodes();
         assert_eq!(
             ensure(&env, &plugin).unwrap(),
             json!({"ok": true, "action": "current"})
         );
-        assert_eq!(
-            fs::metadata(&desktop).unwrap().modified().unwrap(),
-            modified,
-            "nothing rewritten"
-        );
+        assert_eq!(inodes(), before, "nothing rewritten");
 
         // The plugin moves, or the icon changes or goes: the entry follows.
         let moved = scratch.path("moved");
@@ -973,11 +972,12 @@ mod tests {
         assert_eq!(reply["modified"], json!([desktop]));
         assert_eq!(fs::read_to_string(&desktop).unwrap(), edited);
         assert_eq!(fs::read_to_string(&icon).unwrap(), "<svg>new</svg>");
-        let modified = fs::metadata(&desktop).unwrap().modified().unwrap();
+        let inode = fs::metadata(&desktop).unwrap().ino();
         assert_eq!(ensure(&env, &moved).unwrap()["action"], "modified");
         assert_eq!(
-            fs::metadata(&desktop).unwrap().modified().unwrap(),
-            modified
+            fs::metadata(&desktop).unwrap().ino(),
+            inode,
+            "the user's entry is not rewritten"
         );
 
         // A replaced icon stays too, even once the plugin ships none.
