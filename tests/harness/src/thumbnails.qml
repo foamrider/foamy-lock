@@ -15,6 +15,8 @@ ShellRoot {
   property int at: 0
   property int phase: 0
   property int pending: 0
+  // Steps spent waiting for the view's geometry check after a preset.
+  property int waits: 0
 
   Component.onCompleted: Commons.Style.reduceMotion = true
 
@@ -79,7 +81,10 @@ ShellRoot {
   }
 
   Timer {
-    // Above the view's 300 ms geometry debounce.
+    // Above the view's 300 ms geometry debounce. That timer restarts on each
+    // geometry change and fires late on a busy machine, so a capture also
+    // waits while view.geometryPending (for at most 40 steps, about 18 s):
+    // until the check has run, fallbackPreset can't say the preset fits.
     interval: 450
     repeat: true
     running: true
@@ -97,6 +102,14 @@ ShellRoot {
       if (shellRoot.phase === 0) {
         view.look = Layout.preset(name)
         shellRoot.phase = 1
+        shellRoot.waits = 0
+        return
+      }
+      if (view.geometryPending) {
+        if (shellRoot.waits++ < 40)
+          return
+        console.error("THUMBNAILS_FAIL: " + name + " geometry still pending")
+        Qt.exit(1)
         return
       }
       if (view.fallbackPreset !== "") {
