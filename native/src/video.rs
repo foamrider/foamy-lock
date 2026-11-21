@@ -1630,6 +1630,7 @@ mod tests {
         for (argv, demuxer) in [(&probe, "matroska"), (&poster, "mov")] {
             let has = |pair: [&str; 2]| argv.windows(2).any(|w| w == pair);
             assert!(has(["-protocol_whitelist", "fd"]), "{argv:?}");
+            assert!(has(["-fd", "0"]), "{argv:?}");
             assert!(has(["-format_whitelist", "mov,matroska"]), "{argv:?}");
             assert!(has(["-f", demuxer]), "{argv:?}");
             let inputs: Vec<&str> = argv
@@ -1799,10 +1800,10 @@ mod tests {
         let path = dir.join("clip.mp4");
         fs::write(&path, b"\0\0\0\x20ftypisom\0\0\x02\0").unwrap();
         let text = path.to_str().unwrap();
-        // Unchanged: hashed (the control for the two refusals below).
+        // Unchanged: hashed (the control for the refusals below).
         let mut same = Source::open(text).unwrap();
         assert_eq!(same.container.map(|c| c.name), Some("mp4"));
-        assert!(same.hash().is_ok());
+        same.hash().unwrap();
         // Grown after it was opened (a download still running).
         let mut grown = Source::open(text).unwrap();
         fs::OpenOptions::new()
@@ -1821,6 +1822,17 @@ mod tests {
             .set_len(4)
             .unwrap();
         assert_eq!(cut.hash().unwrap_err().0, "source-changed");
+        // Rewritten in place at the same size (a preallocated download): only
+        // the file's stamp tells.
+        fs::write(&path, b"\0\0\0\x20ftypisom\0\0\x02\0").unwrap();
+        let mut rewritten = Source::open(text).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(rewritten.hash().unwrap_err().0, "source-changed");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

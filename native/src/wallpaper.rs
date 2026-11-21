@@ -168,7 +168,7 @@ mod tests {
         let touched = signature_of(&background);
         assert_ne!(touched, rewritten);
 
-        // Same size, inside the same second: the nanoseconds tell.
+        // Same size, 1 ns later: a change inside one second is seen.
         let nudged_at = touched_at + Duration::from_nanos(1);
         touch(&file, nudged_at);
         let nudged = signature_of(&background);

@@ -897,15 +897,21 @@ mod tests {
         let reply = ensure(&env, &plugin).unwrap();
         assert_eq!(reply["action"], "installed");
         assert_eq!(reply["desktop"], desktop.to_str().unwrap());
-        // write_atomic renames a new file over the old one: a rewrite always
-        // changes the inode, even within one timestamp tick.
-        let inodes = || [&desktop, &icon].map(|path| fs::metadata(path).unwrap().ino());
-        let before = inodes();
+        // Neither the inode nor the modification time moves while nothing
+        // writes: write_atomic's rename changes the inode even within one
+        // timestamp tick, and a write in place moves the time.
+        let stamps = || {
+            [&desktop, &icon].map(|path| {
+                let meta = fs::metadata(path).unwrap();
+                (meta.ino(), meta.modified().unwrap())
+            })
+        };
+        let before = stamps();
         assert_eq!(
             ensure(&env, &plugin).unwrap(),
             json!({"ok": true, "action": "current"})
         );
-        assert_eq!(inodes(), before, "nothing rewritten");
+        assert_eq!(stamps(), before, "nothing rewritten");
 
         // The plugin moves, or the icon changes or goes: the entry follows.
         let moved = scratch.path("moved");
@@ -972,13 +978,14 @@ mod tests {
         assert_eq!(reply["modified"], json!([desktop]));
         assert_eq!(fs::read_to_string(&desktop).unwrap(), edited);
         assert_eq!(fs::read_to_string(&icon).unwrap(), "<svg>new</svg>");
-        let inode = fs::metadata(&desktop).unwrap().ino();
+        let stamp = || {
+            let meta = fs::metadata(&desktop).unwrap();
+            (meta.ino(), meta.modified().unwrap())
+        };
+        let before = stamp();
         assert_eq!(ensure(&env, &moved).unwrap()["action"], "modified");
-        assert_eq!(
-            fs::metadata(&desktop).unwrap().ino(),
-            inode,
-            "the user's entry is not rewritten"
-        );
+        assert_eq!(stamp(), before, "the user's entry is not rewritten");
+        assert_eq!(fs::read_to_string(&desktop).unwrap(), edited);
 
         // A replaced icon stays too, even once the plugin ships none.
         install(&env, &moved).unwrap();

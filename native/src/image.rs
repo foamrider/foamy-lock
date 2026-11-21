@@ -947,6 +947,9 @@ mod tests {
         assert_eq!(&png[..8], PNG_MAGIC);
         assert_eq!(&png[12..16], b"IHDR");
         assert_eq!(&png[16..29], &[0, 0, 1, 0, 0, 0, 1, 0, 8, 2, 0, 0, 0]);
+        // The CRC covers the type, then the data (zlib.crc32 of b"IHDR" + data):
+        // libpng refuses the picture otherwise.
+        assert_eq!(&png[29..33], &[0xd3, 0x10, 0x3f, 0x31]);
         assert_eq!(
             &png[png.len() - 12..],
             &[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]

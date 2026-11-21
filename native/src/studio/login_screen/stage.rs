@@ -1761,8 +1761,8 @@ mod tests {
         //     "$(printf '{}' | sha256sum | cut -d' ' -f1)" "$(printf a | sha256sum | cut -d' ' -f1)" | sha256sum
         // The publisher (sddm/foamy-lock-login-screen) checks staged folders with the same rule.
         assert_eq!(
-            base,
-            "2ee3766a3d9efa41efacac924be3239878edb059a6322547b7c76949dddc2aff"
+            base, "2ee3766a3d9efa41efacac924be3239878edb059a6322547b7c76949dddc2aff",
+            "manifest_hash no longer follows the rule in the module doc, which sddm/foamy-lock-login-screen also checks"
         );
         for other in [
             manifest_hash("1.4.2", &[("snapshot.json", b"{}"), ("avatar.png", b"a")]),

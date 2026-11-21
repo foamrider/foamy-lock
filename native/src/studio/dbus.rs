@@ -1175,6 +1175,10 @@ pub mod tests {
         theirs.write_all(&[b'x'; 2 * MAX_LINE]).unwrap();
         let mut wire = Wire::new(ours, Instant::now() + std::time::Duration::from_secs(5));
         let line = wire.read_line();
-        assert!(matches!(line, Err(Error::Protocol(_))), "{line:?}");
+        assert!(
+            matches!(line, Err(Error::Protocol(_))),
+            "a {}-byte line without CRLF gave {line:?}, not a protocol error",
+            2 * MAX_LINE
+        );
     }
 }

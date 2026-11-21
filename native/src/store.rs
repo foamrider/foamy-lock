@@ -859,10 +859,9 @@ mod tests {
         // The decoder sees the image alone (image.rs checks the bytes it is
         // given), inside its 256 MiB, and the pixels are the same.
         assert_eq!(decode(&bomb, true).unwrap(), expected);
-        // The text is valid zTXt: unstripped, this libpng and ImageMagick
-        // read it and still give the image (whether they keep the inflated
-        // text depends on their versions and limits, which the strip makes
-        // irrelevant).
+        // Unstripped, this libpng and ImageMagick still give the image
+        // (whether they inflate or skip the text depends on their versions
+        // and limits, which the strip makes irrelevant).
         let (_, one) = image::text_bomb::png(1, 1525);
         assert_eq!(decode(&one, false).unwrap(), expected);
         fs::remove_dir_all(&dir).unwrap();

@@ -542,7 +542,11 @@ fn a_file_changed_during_a_conversion_leaves_nothing() {
     std::io::Read::read_to_string(&mut stdout, &mut rest).unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(0));
     let last: Value = serde_json::from_str(rest.lines().last().unwrap()).unwrap();
-    assert_eq!(last, json!({"ok": false, "error": "source-changed"}));
+    assert_eq!(
+        last,
+        json!({"ok": false, "error": "source-changed"}),
+        "the check after the stages is gone, or the conversion ended before the file was touched"
+    );
     // No clip and no job directory.
     assert_eq!(dir.entries(), [".convert", ".lock"]);
 }

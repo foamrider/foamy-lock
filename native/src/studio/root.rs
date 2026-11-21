@@ -459,12 +459,14 @@ mod tests {
 
     /// What a detached fake wrote at `path`, once it is there (at most 5 s).
     /// The fake publishes its files with `mv`, so a file that exists is complete.
+    #[track_caller]
     fn written(path: &Path) -> String {
         let until = Instant::now() + Duration::from_secs(5);
         while !path.exists() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
-        fs::read_to_string(path).unwrap()
+        fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("{} did not appear within 5 s: {error}", path.display()))
     }
 
     #[test]
@@ -691,6 +693,15 @@ mod tests {
             lines[4].trim(),
             reply["pid"].to_string(),
             "it leads its own session"
+        );
+        // Still running once `open` has answered (the fake sleeps 2 s): a
+        // reaped app has no /proc entry, a killed one is a zombie.
+        let stat = fs::read_to_string(format!("/proc/{}/stat", reply["pid"]))
+            .unwrap_or_else(|error| panic!("the app is gone after open: {error}"));
+        let state = stat.rsplit_once(") ").map(|(_, rest)| &rest[..1]);
+        assert!(
+            !matches!(state, Some("Z" | "X") | None),
+            "the app is not running after open: {stat}"
         );
         assert_eq!(lines[5], scratch.path("home").to_str().unwrap());
         assert!(

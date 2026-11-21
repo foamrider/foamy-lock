@@ -1441,6 +1441,19 @@ mod tests {
                 unreadable(CONFIG_DIR),
                 "etc/sddm.conf.d",
             ),
+            // Outside every path stage manages, so only the folder read sees it.
+            (
+                "an unreadable system drop-in folder",
+                Box::new(|s: &Scratch| {
+                    s.file("usr/lib/sddm/sddm.conf.d/10-x.conf", "");
+                    fs::set_permissions(
+                        s.path(SYSTEM_CONFIG_DIR),
+                        fs::Permissions::from_mode(0o000),
+                    )
+                    .unwrap();
+                }),
+                "usr/lib/sddm/sddm.conf.d",
+            ),
             (
                 "an unreadable drop-in",
                 unreadable("etc/sddm.conf.d/10-theme.conf"),
@@ -1485,7 +1498,12 @@ mod tests {
             break_it(&scratch);
             let result = status(&scratch.0);
             // Let Scratch remove the tree.
-            for dir in [CONFIG_DIR, THEME_DIR, "etc/systemd/system"] {
+            for dir in [
+                CONFIG_DIR,
+                SYSTEM_CONFIG_DIR,
+                THEME_DIR,
+                "etc/systemd/system",
+            ] {
                 let _ = fs::set_permissions(scratch.path(dir), fs::Permissions::from_mode(0o755));
             }
             if root && name.contains("unreadable") {

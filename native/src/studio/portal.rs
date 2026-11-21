@@ -673,14 +673,23 @@ mod tests {
             json!({"ok": true, "cancelled": true}),
             "code 2 (ended another way) is a cancel"
         );
-        for (code, uri) in [
-            (3, Some("file:///home/me/a.png")),
-            (0, None),
-            (0, Some("sftp://host/a.png")),
+        // Each reason is the one its answer gives: the fake bus hangs up
+        // after its last message, which is a PORTAL_FAILED too.
+        for (code, uri, why) in [
+            (3, Some("file:///home/me/a.png"), "the portal answered 3"),
+            (0, None, "the portal chose nothing"),
+            (
+                0,
+                Some("sftp://host/a.png"),
+                "not a local file: sftp://host/a.png",
+            ),
         ] {
             let (result, _) = fake_bus("odd", Portal::Respond(code, uri), DEFAULT_TITLE);
             match result {
-                Err(failure) => assert_eq!(failure.code, "PORTAL_FAILED", "code {code}, {uri:?}"),
+                Err(failure) => {
+                    assert_eq!(failure.code, "PORTAL_FAILED", "code {code}, {uri:?}");
+                    assert_eq!(failure.message, why, "code {code}, {uri:?}");
+                }
                 Ok(reply) => panic!("code {code}, {uri:?} gave {reply}"),
             }
         }

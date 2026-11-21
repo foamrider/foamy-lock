@@ -694,6 +694,15 @@ mod tests {
         assert_eq!(body(&chunks, chunked, None).unwrap().len(), MAX_INPUT + 1);
     }
 
+    // HTTP/1.1 frames the request with CRLF; a strict server refuses bare LF.
+    // artwork_test.py checks the header names, values and order.
+    #[test]
+    fn requests_end_every_line_with_crlf() {
+        let text = String::from_utf8(request("/a?b", "images.example.com")).unwrap();
+        assert!(text.ends_with("\r\n\r\n"), "{text:?}");
+        assert!(!text.replace("\r\n", "").contains(['\r', '\n']), "{text:?}");
+    }
+
     #[test]
     fn a_passed_deadline_is_a_fetch_timeout_wherever_it_surfaces() {
         use std::net::{TcpListener, TcpStream};
