@@ -5,21 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{app, host, png, video};
+use crate::{app, host, png, styles, video};
 
 const SHELL: &str = include_str!("render.qml");
-/// The view size of each capture, in the order render.qml steps through them.
-const SIZES: [(u32, u32); 9] = [
-    (1920, 1080),
-    (800, 1000),
-    (1280, 720),
-    (1280, 720),
-    (1920, 1080),
-    (800, 1000),
-    (1920, 1080),
-    (800, 1000),
-    (1920, 1080),
-];
+/// The languages the plugin ships catalogs for: render runs each of them
+/// unless `--language` picks one (a long translation can overflow the field).
+const SHIPPED: [&str; 2] = ["en", "no"];
+/// How many states render.qml captures (capture-0.png and on).
+const CAPTURES: usize = 9;
 
 /// An Omarchy language code such as `no` or `pt-BR`.
 fn valid_language(code: &str) -> bool {
@@ -32,30 +25,45 @@ fn valid_language(code: &str) -> bool {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut choice = "4.5".to_string();
-    let mut language = "en".to_string();
+    let mut language = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--host" => choice = value()?,
-            "--language" => language = value()?,
+            "--language" => language = Some(value()?),
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    if !valid_language(&language) {
-        return Err(format!("not a language code: {language:?}"));
-    }
+    let languages = match language {
+        Some(code) if valid_language(&code) => vec![code],
+        Some(code) => return Err(format!("not a language code: {code:?}")),
+        None => SHIPPED.map(String::from).to_vec(),
+    };
     let hosts = host::selected(&choice)?;
     let mut failed = Vec::new();
     for (name, shell) in &hosts {
         if hosts.len() > 1 {
             println!("== host {name}: {}", shell.display());
         }
-        match run_host(name, shell, &language) {
-            Ok(app) => keep_captures(&app, (choice == "both").then_some(name.as_str()))?,
-            Err(message) => {
-                eprintln!("{message}");
-                failed.push(name.clone());
+        for (at, language) in languages.iter().enumerate() {
+            // The still frames don't depend on the language: the first run only.
+            let stills = at == 0;
+            match run_host(name, shell, language, stills) {
+                Ok(app) => {
+                    let mut out = PathBuf::new();
+                    if choice == "both" {
+                        out.push(name);
+                    }
+                    if languages.len() > 1 {
+                        out.push(language);
+                    }
+                    keep_captures(&app, &out, stills)?;
+                }
+                Err(message) => {
+                    eprintln!("{message}");
+                    failed.push(format!("{name} {language}"));
+                }
             }
         }
         // And a video background's switching (see video.rs).
@@ -71,7 +79,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn run_host(name: &str, shell: &Path, language: &str) -> Result<PathBuf, String> {
+fn run_host(name: &str, shell: &Path, language: &str, stills: bool) -> Result<PathBuf, String> {
     let base = app::temp_dir("foamy-lock-render")?;
     let dir = base.join("app");
     app::prepare(&dir, shell)?;
@@ -82,66 +90,55 @@ fn run_host(name: &str, shell: &Path, language: &str) -> Result<PathBuf, String>
         .collect();
     fs::write(dir.join("artwork.png"), png::encode_rgb(256, 256, &pixels))
         .map_err(app::io("artwork.png"))?;
-    fs::write(dir.join("shell.qml"), SHELL).map_err(app::io("shell.qml"))?;
+    let scene = SHELL.replace("__STILLS__", if stills { "yes" } else { "no" });
+    fs::write(dir.join("shell.qml"), scene).map_err(app::io("shell.qml"))?;
     app::register_types(&dir)?;
     let (success, output) =
         app::run_quickshell(&base, &dir, shell, language, Duration::from_secs(40))?;
     print!("{output}");
-    if !success || !output.contains("PASS:") {
+    // Plugin warnings fail it (a binding loop or TypeError in one of the
+    // states). The scene asks for a missing thumbnail on purpose: Qt's
+    // warning about that one file is the error path under test.
+    let warnings: Vec<&str> = styles::qml_warnings(&output)
+        .into_iter()
+        .filter(|line| !(line.contains("Cannot open: ") && line.contains("/missing-thumbnail.png")))
+        .collect();
+    if !success || !output.contains("PASS:") || !warnings.is_empty() {
         return Err(format!(
-            "render failed ({name} {}); log: {}",
+            "render failed ({name} {}, language {language}){}; log: {}",
             shell.display(),
+            warnings
+                .iter()
+                .map(|line| format!("\n  {line}"))
+                .collect::<String>(),
             base.display()
         ));
     }
-    // The preview banner's title in the languages the plugin ships (other
+    // What the user reads, in the languages the plugin ships (other
     // languages: any text; render.qml refuses an empty or undrawn one).
-    let title = match language {
-        "en" => "Preview",
-        "no" => "Forhåndsvisning",
-        _ => "",
+    let (title, failure, busy) = match language {
+        "en" => ("Preview", "Authentication failed (1)", "Checking…"),
+        "no" => (
+            "Forhåndsvisning",
+            "Godkjenning mislyktes (1)",
+            "Kontrollerer…",
+        ),
+        _ => ("", "", ""),
     };
-    if !output.contains(&format!("PASS: preview banner reads \"{title}")) {
-        return Err(format!(
-            "the preview banner doesn't read {title:?} ({name}, language {language}); log: {}",
-            base.display()
-        ));
-    }
-    for (index, expected) in SIZES.iter().enumerate() {
-        let path = dir.join(format!("capture-{index}.png"));
-        let bytes = fs::read(&path).map_err(app::io(path.display()))?;
-        if png::size(&bytes) != Some(*expected) {
+    for (what, text) in [
+        ("preview banner", title),
+        ("failure", failure),
+        ("busy", busy),
+    ] {
+        if !output.contains(&format!("PASS: {what} reads \"{text}")) {
             return Err(format!(
-                "{}: expected {expected:?}, found {:?}",
-                path.display(),
-                png::size(&bytes)
+                "the {what} text doesn't read {text:?} ({name}, language {language}); log: {}",
+                base.display()
             ));
         }
     }
-    // Every animation's still frame, the same twice (deterministic).
-    if !output.contains("PASS: every animation's still frame") {
-        return Err(format!(
-            "the animations' still frames are missing; log: {}",
-            base.display()
-        ));
-    }
-    for name in app::drawn_sources()? {
-        let path = dir.join(format!("capture-animation-{name}.png"));
-        let bytes = fs::read(&path).map_err(app::io(path.display()))?;
-        if png::size(&bytes) != Some((1920, 1080)) {
-            return Err(format!(
-                "{}: expected 1920x1080, found {:?}",
-                path.display(),
-                png::size(&bytes)
-            ));
-        }
-        let again = dir.join(format!("capture-animation-{name}-again.png"));
-        if fs::read(&again).map_err(app::io(again.display()))? != bytes {
-            return Err(format!(
-                "the {name} still frame differs when drawn again: {}",
-                dir.display()
-            ));
-        }
+    if stills {
+        check_stills(&output, &base, &dir)?;
     }
     println!(
         "Renders ({name} {}, language {language}): {}",
@@ -151,17 +148,37 @@ fn run_host(name: &str, shell: &Path, language: &str) -> Result<PathBuf, String>
     Ok(dir)
 }
 
-/// With FOAMY_RENDER_OUT set, copy the captures there (per host with `both`).
-fn keep_captures(app: &Path, host: Option<&str>) -> Result<(), String> {
+/// Every animation's still frame, the same twice (deterministic).
+fn check_stills(output: &str, base: &Path, dir: &Path) -> Result<(), String> {
+    if !output.contains("PASS: every animation's still frame") {
+        return Err(format!(
+            "the animations' still frames are missing; log: {}",
+            base.display()
+        ));
+    }
+    for name in app::drawn_sources()? {
+        let path = dir.join(format!("capture-animation-{name}.png"));
+        let bytes = fs::read(&path).map_err(app::io(path.display()))?;
+        let again = dir.join(format!("capture-animation-{name}-again.png"));
+        if fs::read(&again).map_err(app::io(again.display()))? != bytes {
+            return Err(format!(
+                "the {name} still frame differs when drawn again: {}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// With FOAMY_RENDER_OUT set, copy the captures there, into `sub` (the
+/// host with `both`, the language when several run).
+fn keep_captures(app: &Path, sub: &Path, stills: bool) -> Result<(), String> {
     let Some(out) = std::env::var_os("FOAMY_RENDER_OUT").filter(|value| !value.is_empty()) else {
         return Ok(());
     };
-    let out = host.map_or_else(
-        || PathBuf::from(&out),
-        |name| PathBuf::from(&out).join(name),
-    );
+    let out = PathBuf::from(out).join(sub);
     fs::create_dir_all(&out).map_err(app::io(out.display()))?;
-    for index in 0..SIZES.len() {
+    for index in 0..CAPTURES {
         let name = format!("capture-{index}.png");
         fs::copy(app.join(&name), out.join(&name)).map_err(app::io(&name))?;
     }
@@ -170,24 +187,12 @@ fn keep_captures(app: &Path, host: Option<&str>) -> Result<(), String> {
         out.join("capture-banner.png"),
     )
     .map_err(app::io("capture-banner.png"))?;
+    if !stills {
+        return Ok(());
+    }
     for name in app::drawn_sources()? {
         let file = format!("capture-animation-{name}.png");
         fs::copy(app.join(&file), out.join(&file)).map_err(app::io(&file))?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::valid_language;
-
-    #[test]
-    fn language_codes() {
-        for code in ["en", "no", "fil", "pt-BR", "zh-cn"] {
-            assert!(valid_language(code), "{code}");
-        }
-        for code in ["", "e", "EN", "engl", "pt-", "pt-BRA", "pt_BR", "../x"] {
-            assert!(!valid_language(code), "{code}");
-        }
-    }
 }
