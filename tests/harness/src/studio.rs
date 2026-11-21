@@ -1,13 +1,14 @@
 //! The `studio` suite: Lock Studio (`studio/`) run as the app, offscreen.
 //!
-//! The app root is built the way `foamy-lock-helper studio open` builds it
-//! (native/src/studio/root.rs: links to every `studio/` entry, the lock's
-//! files, Omarchy's `Commons` and `Ui`, and a generated `qmldir`), in a temporary
-//! HOME at `$XDG_CACHE_HOME/foamy-lock-studio/root`. For the test, three
-//! entries differ: `LockView.qml` is the fixture-patched copy every suite
-//! uses (fixed clock, network and battery), `fixtures/` holds those
-//! stand-ins, and `StudioTest.qml` (studio.qml here) is the driver that the
-//! real `shell.qml` loads when `FOAMY_LOCK_STUDIO_TEST=1`.
+//! The app root is the one users get: the bundled helper's own
+//! `foamy-lock-helper studio open` builds it (native/src/studio/root.rs) in a
+//! temporary HOME at `$XDG_CACHE_HOME/foamy-lock-studio/root`, with a
+//! quickshell stand-in that exits at once, so the helper starts nothing. For
+//! the test, three entries then differ: `LockView.qml` is the
+//! fixture-patched copy every suite uses (fixed clock, network and battery),
+//! `fixtures/` holds those stand-ins, and `StudioTest.qml` (studio.qml here)
+//! is the driver that the real `shell.qml` loads when
+//! `FOAMY_LOCK_STUDIO_TEST=1`.
 //!
 //! The temporary HOME also holds what the app reads from the desktop: an
 //! Omarchy wallpaper (`~/.local/state/omarchy/current/background`, a
@@ -18,8 +19,9 @@
 //! to the app's handler.
 //!
 //! Saving runs for real against a stand-in: a fake `omarchy-shell` first on
-//! PATH (`FAKE_SHELL`; the driver stops before any Apply unless
-//! `command -v omarchy-shell` finds it), whose answer the driver sets. The
+//! PATH (`FAKE_SHELL`; the harness refuses to start the app unless the
+//! fake `omarchy-shell` and `pkexec` come first), whose answer the driver
+//! sets. The
 //! app's draft, Apply and Preview go through the real helper's `studio`
 //! subcommands into the temporary HOME. The driver checks every Apply
 //! result (the retry when the shell doesn't answer included), the restore
@@ -29,18 +31,15 @@
 //! The driver checks the window, focus and drawing, drives drags, resizes
 //! and keys through the canvas's hooks, the inspector's, library's, preset
 //! menu's and scene page's controls, and compares the look JSON; it
-//! captures the window (PNG, plus PPM for the pixel check here), and
-//! measures costs.
+//! captures the window (PNG, plus PPM for the pixel check here).
 //! Then the harness raises the window with `quickshell ipc -p <root> call
 //! studio raise`, as a second launch would. Plugin and studio QML warnings
 //! fail it.
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -50,20 +49,9 @@ use crate::{app, host, png, styles};
 const DRIVER: &str = include_str!("studio.qml");
 /// The acceptance test's recipes (the driver imports it as Recipe.js).
 const RECIPE: &str = include_str!("../../studio-recipe.js");
-/// The root's links into the plugin, and whether they're required (root.rs).
-const PLUGIN_LINKS: [(&str, bool); 8] = [
-    ("elements", true),
-    ("kit", true),
-    ("i18n", true),
-    ("LockView.qml", true),
-    ("Layout.js", true),
-    ("Model.js", true),
-    ("previews", false),
-    ("bin", false),
-];
-const COMMONS: &str = "Commons";
-const UI: &str = "Ui";
-const QMLDIR: &str = "qmldir";
+/// The quickshell that `studio open` finds first on PATH: it exits 0 at
+/// once, which the helper reads as another Lock Studio that started first.
+const FAKE_QUICKSHELL: &str = "#!/bin/sh\nexit 0\n";
 /// The lock's entry the app reads (read-only) for the canvas.
 const SHELL_JSON: &str =
     r#"{"version": 1, "plugins": [{"id": "foamy.lock", "timeFormat": "12h"}]}"#;
@@ -183,7 +171,7 @@ if [[ $kind == video-probe ]]; then
   exit 0
 fi
 mode=$(cat "$dir/convert-mode" 2>/dev/null || echo ok)
-trap 'echo "{\"ok\":false,\"error\":\"cancelled\"}"; exit 0' TERM
+trap 'kill $! 2>/dev/null; echo "{\"ok\":false,\"error\":\"cancelled\"}"; exit 0' TERM
 case $mode in
   ok)
     for frames in 0 300 600 900 1200 1500 1800; do
@@ -445,92 +433,104 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn is_singleton(path: &Path) -> bool {
-    let mut head = Vec::new();
-    let read = fs::File::open(path).and_then(|file| file.take(8192).read_to_end(&mut head));
-    read.is_ok()
-        && String::from_utf8_lossy(&head)
-            .lines()
-            .any(|line| line.trim() == "pragma Singleton")
+/// Waits at most `limit` for `child` (its output piped), killing it then.
+fn wait_bounded(mut child: Child, limit: Duration, what: &str) -> Result<Output, String> {
+    let deadline = Instant::now() + limit;
+    while child.try_wait().map_err(app::io(what))?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{what} timed out"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().map_err(app::io(what))
 }
 
-/// The root for `plugin` with `commons` (and the `Ui` beside it), by root.rs's rules: (links, qmldir).
-pub fn plan(plugin: &Path, commons: &Path) -> Result<(BTreeMap<String, PathBuf>, String), String> {
-    let mut links = BTreeMap::new();
-    let reserved = |name: &str| {
-        name == QMLDIR
-            || name == COMMONS
-            || name == UI
-            || PLUGIN_LINKS.iter().any(|(fixed, _)| *fixed == name)
-    };
-    let studio = plugin.join("studio");
-    for entry in fs::read_dir(&studio).map_err(app::io(studio.display()))? {
-        let entry = entry.map_err(app::io(studio.display()))?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !name.starts_with('.') && !reserved(&name) {
-            links.insert(name, entry.path());
-        }
-    }
-    for (name, required) in PLUGIN_LINKS {
-        let target = plugin.join(name);
-        if fs::symlink_metadata(&target).is_ok() {
-            links.insert(name.to_string(), target);
-        } else if required {
-            return Err(format!("{} lacks {name}", plugin.display()));
-        }
-    }
-    links.insert(COMMONS.to_string(), commons.to_path_buf());
-    links.insert(UI.to_string(), commons.with_file_name(UI));
-    Ok((links.clone(), qmldir(&links)))
-}
-
-/// One line per top-level `.qml` file whose name starts with an uppercase
-/// letter, sorted (`singleton` for a `pragma Singleton` file).
-fn qmldir(links: &BTreeMap<String, PathBuf>) -> String {
-    let mut out = String::new();
-    for (name, target) in links {
-        if let Some(stem) = name.strip_suffix(".qml")
-            && stem.starts_with(|c: char| c.is_ascii_uppercase())
-        {
-            let kind = if is_singleton(target) {
-                "singleton "
-            } else {
-                ""
-            };
-            out.push_str(&format!("{kind}{stem} 1.0 {name}\n"));
-        }
-    }
-    out
-}
-
-/// Build the test root: the planned links, with the fixture-patched view,
-/// the fixtures and the driver in place of the lock's own view.
-fn build_root(root: &Path, shell: &Path, out: &Path) -> Result<(), String> {
+/// Build the test root with the bundled helper's `studio open` (the root
+/// users get), then put the fixture-patched view, the fixtures and the
+/// driver in it.
+fn build_root(base: &Path, root: &Path, shell: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     let plugin = app::plugin_root()
         .canonicalize()
         .map_err(app::io("plugin"))?;
-    let (mut links, _) = plan(&plugin, &shell.join("Commons"))?;
-    links.remove("LockView.qml");
-    fs::create_dir_all(root).map_err(app::io(root.display()))?;
-    for (name, target) in &links {
-        symlink(target, root.join(name)).map_err(app::io(name))?;
+    let bin = base.join("fake-quickshell");
+    fs::create_dir_all(&bin).map_err(app::io(bin.display()))?;
+    let quickshell = bin.join("quickshell");
+    fs::write(&quickshell, FAKE_QUICKSHELL).map_err(app::io("quickshell"))?;
+    fs::set_permissions(&quickshell, fs::Permissions::from_mode(0o755))
+        .map_err(app::io("quickshell"))?;
+    let env = app::quickshell_env(base, shell);
+    let path = format!("{}:{}", bin.display(), host::get(&env, "PATH"));
+    let helper = plugin
+        .join("bin")
+        .join(std::env::consts::ARCH)
+        .join("foamy-lock-helper");
+    // The helper finds its plugin from its own path, as for a user.
+    let child = Command::new(&helper)
+        .args(["studio", "open"])
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .env("PATH", &path)
+        .env_remove("FOAMY_LOCK_PLUGIN_DIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(app::io(helper.display()))?;
+    let output = wait_bounded(child, Duration::from_secs(20), "studio open")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let failed = || {
+        format!(
+            "studio open ({}): {}{}",
+            output.status,
+            stdout.trim(),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let reply: Value = serde_json::from_str(stdout.trim()).map_err(|_| failed())?;
+    // The stand-in exits at once ("running"): "started" would mean that
+    // another quickshell ran.
+    if !output.status.success()
+        || reply["ok"] != true
+        || reply["action"] != "running"
+        || reply["root"] != root.display().to_string().as_str()
+    {
+        return Err(failed());
+    }
+    for name in ["shell.qml", "LockView.qml", "sddm", "Commons", "Ui"] {
+        if fs::symlink_metadata(root.join(name)).is_err() {
+            return Err(format!("{} has no {name}: {}", root.display(), failed()));
+        }
     }
     // The fixtures and the patched LockView, as every suite has them.
-    let scratch = out.join("fixture-app");
+    let scratch = base.join("fixture-app");
     app::prepare(&scratch, shell)?;
+    fs::remove_file(root.join("LockView.qml")).map_err(app::io("the LockView.qml link"))?;
     for name in ["LockView.qml", "fixtures"] {
         fs::rename(scratch.join(name), root.join(name)).map_err(app::io(name))?;
     }
     let _ = fs::remove_dir_all(&scratch);
-    let driver = root.join("StudioTest.qml");
-    fs::write(&driver, DRIVER).map_err(app::io("StudioTest.qml"))?;
+    fs::write(root.join("StudioTest.qml"), DRIVER).map_err(app::io("StudioTest.qml"))?;
     fs::write(root.join("Recipe.js"), RECIPE).map_err(app::io("Recipe.js"))?;
-    let mut registered = links.clone();
-    registered.insert("LockView.qml".into(), root.join("LockView.qml"));
-    registered.insert("StudioTest.qml".into(), driver);
-    fs::write(root.join(QMLDIR), qmldir(&registered)).map_err(app::io("qmldir"))
+    // The helper's qmldir has the view's line already, not the driver's.
+    let qmldir = root.join("qmldir");
+    let mut registry = fs::read_to_string(&qmldir).map_err(app::io(qmldir.display()))?;
+    registry.push_str("StudioTest 1.0 StudioTest.qml\n");
+    fs::write(&qmldir, registry).map_err(app::io(qmldir.display()))
+}
+
+/// The first executable `name` in `path`'s directories.
+fn first_on_path(path: &str, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    path.split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join(name))
+        .find(|file| {
+            fs::metadata(file)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
 }
 
 /// Warnings from the plugin's or the studio's QML (and script errors).
@@ -683,7 +683,7 @@ fn check_publisher_stopped(fake: &Path) -> Result<(), String> {
 
 /// `quickshell ipc -p <root> call studio raise` in the run's environment.
 fn raise(root: &Path, env: &[(String, String)]) -> Result<String, String> {
-    let mut child = Command::new("quickshell")
+    let child = Command::new("quickshell")
         .args(["ipc", "-p"])
         .arg(root)
         .args(["--no-color", "call", "studio", "raise"])
@@ -694,22 +694,7 @@ fn raise(root: &Path, env: &[(String, String)]) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(app::io("quickshell ipc"))?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while child
-        .try_wait()
-        .map_err(app::io("quickshell ipc"))?
-        .is_none()
-    {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("quickshell ipc timed out".into());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(app::io("quickshell ipc"))?;
+    let output = wait_bounded(child, Duration::from_secs(10), "quickshell ipc")?;
     if !output.status.success() {
         return Err(format!(
             "quickshell ipc failed: {}",
@@ -724,7 +709,7 @@ pub fn run_host(name: &str, shell: &Path, language: &str) -> Result<(), String> 
     let out = base.join("captures");
     fs::create_dir_all(&out).map_err(app::io(out.display()))?;
     let root = base.join("home/.cache/foamy-lock-studio/root");
-    build_root(&root, shell, &base)?;
+    build_root(&base, &root, shell)?;
     app::install_theme(&base)?;
     let picture = desktop(&base)?.display().to_string();
     let fake = fake_shell(&base)?;
@@ -737,6 +722,18 @@ pub fn run_host(name: &str, shell: &Path, language: &str) -> Result<(), String> 
         fake.join("bin").display(),
         host::get(&app::quickshell_env(&base, shell), "PATH")
     );
+    // Never the real shell or a real password prompt: the app and the
+    // helper find the fakes first, or nothing starts.
+    for name in ["omarchy-shell", "pkexec"] {
+        let fake_bin = fake.join("bin").join(name);
+        let found = first_on_path(&path, name);
+        if found.as_deref() != Some(fake_bin.as_path()) {
+            return Err(format!(
+                "{name} resolves to {found:?} on the app's PATH, not {}",
+                fake_bin.display()
+            ));
+        }
+    }
     let out_text = out.display().to_string();
     let mut raised = None;
     let mut tick = |log: &str, env: &[(String, String)]| -> Result<(), String> {
@@ -799,51 +796,7 @@ pub fn run_host(name: &str, shell: &Path, language: &str) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{plan, read_ppm};
-    use std::path::Path;
-
-    #[test]
-    fn the_root_holds_the_app_and_the_lock() {
-        let plugin = crate::app::plugin_root();
-        let (links, qmldir) = plan(&plugin, Path::new("/usr/share/omarchy/shell/Commons")).unwrap();
-        for name in [
-            "shell.qml",
-            "StudioWindow.qml",
-            "Canvas.qml",
-            "Checker.qml",
-            "Draft.js",
-            "elements",
-            "kit",
-            "i18n",
-            "LockView.qml",
-            "Layout.js",
-            "Model.js",
-            "previews",
-            "bin",
-            "Commons",
-            "Ui",
-        ] {
-            assert!(links.contains_key(name), "{name}");
-        }
-        assert_eq!(
-            links["Commons"],
-            Path::new("/usr/share/omarchy/shell/Commons")
-        );
-        assert_eq!(links["Ui"], Path::new("/usr/share/omarchy/shell/Ui"));
-        assert!(qmldir.contains("Canvas 1.0 Canvas.qml\n"));
-        assert!(qmldir.contains("LockView 1.0 LockView.qml\n"));
-        assert!(!qmldir.contains("shell"), "{qmldir}");
-        assert!(!qmldir.contains("singleton"), "{qmldir}");
-        let mut lines: Vec<&str> = qmldir.lines().collect();
-        let sorted = {
-            let mut copy = lines.clone();
-            copy.sort();
-            copy
-        };
-        assert_eq!(lines, sorted);
-        lines.dedup();
-        assert_eq!(lines.len(), qmldir.lines().count());
-    }
+    use super::read_ppm;
 
     #[test]
     fn ppm_header() {

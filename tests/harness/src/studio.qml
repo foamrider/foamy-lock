@@ -428,14 +428,6 @@ Item {
     property string line: ""
     command: ["bash", "-c", line]
   }
-  Process {
-    id: whichShell
-    command: ["bash", "-c", "command -v omarchy-shell"]
-    stdout: StdioCollector {
-      id: whichOutput
-      waitForEnd: true
-    }
-  }
 
   FileView {
     id: ipcDone
@@ -1521,6 +1513,8 @@ Item {
       name: "window and focus",
       wait: 1200,
       run: function (next) {
+        // The harness put the fake omarchy-shell first on PATH (it checks that).
+        expect(test.fake !== "", "FOAMY_LOCK_STUDIO_FAKE is set")
         expect(window.title === "Lock Studio", "title " + window.title)
         studio.Window.window.requestActivate()
         // The 1920 × 1080 reference keeps the expected numbers fixed.
@@ -3866,26 +3860,6 @@ Item {
       }
     },
     // --- saving ---------------------------------------------------------------
-    {
-      name: "the fake omarchy-shell comes first",
-      wait: 0,
-      run: function (next) {
-        expect(test.fake !== "", "FOAMY_LOCK_STUDIO_FAKE is set")
-        whichShell.running = true
-        waitFor(function () {
-          return !whichShell.running && whichOutput.text !== ""
-        }, "command -v omarchy-shell", function () {
-          var found = whichOutput.text.trim()
-          // Never the real shell: stop here if anything else would answer.
-          if (found !== test.fake + "/bin/omarchy-shell") {
-            console.error("STUDIO_FAIL [" + label + "] omarchy-shell resolves to " + found)
-            Qt.exit(1)
-            return
-          }
-          next()
-        })
-      }
-    },
     {
       name: "the saved look and the draft on open",
       wait: 0,
