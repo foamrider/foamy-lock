@@ -150,6 +150,16 @@ Item {
   }
 
   // The first item under `item` with this objectName, or null.
+  // A status part's reading: the text after its icon in the part's row.
+  function partReading(part) {
+    var children = part.children || []
+    for (var i = 0; i < children.length; i++) {
+      var row = children[i]
+      if (row.spacing !== undefined && row.children.length > 1)
+        return String(row.children[1].text || "")
+    }
+    return ""
+  }
   function find(item, name) {
     if (!item)
       return null
@@ -1853,26 +1863,45 @@ Item {
             expect(weatherWidth > view.elementRects.weather.width, "the weather wider than the canvas's: " + weatherWidth + " vs " + view.elementRects.weather.width)
         }
         expect(checked === studio.checker.viewCount && checked >= 2, "checker views " + checked)
-        // With every item the status reaches its width limit on both; with
-        // the keyboard layout alone, the checker's long sample makes it wider.
-        studio.commit({
-          preset: "foamy",
-          layout: {
-            status: {
-              items: ["keyboard"]
+        // With every item the status reaches its width limit on both. One
+        // item at a time, each item with a widest sample has a reading in
+        // every checker view (asleep, the checker reads no /proc: it is
+        // handed the readings), and the checker's status is at least as
+        // wide as the canvas's; wider where the sample is longer.
+        var sampled = ["volume", "bluetooth", "keyboard", "uptime", "load", "memory"]
+        for (var w = 0; w < sampled.length; w++) {
+          var item = sampled[w]
+          studio.commit({
+            preset: "foamy",
+            layout: {
+              status: {
+                items: [item]
+              }
             }
+          })
+          var canvasWidth = view.elementRects.status ? view.elementRects.status.width : 0
+          var wideViews = 0
+          for (var d = 0; d < studio.checker.children.length; d++) {
+            var wide = studio.checker.children[d]
+            if (wide.widest === undefined)
+              continue
+            var part = find(wide, item + "Status")
+            // The checker's views are never drawn, so `shown`, not visible.
+            var reading = part ? partReading(part) : ""
+            expect(part && part.shown && reading !== "", item + ": no reading in the checker's " + wide.width + " × " + wide.height + " view: " + json({
+              found: !!part,
+              shown: !!part && part.shown,
+              reading: reading
+            }))
+            if (wide.width !== 1920)
+              continue
+            var statusWidth = wide.elementRects.status ? wide.elementRects.status.width : 0
+            var longer = item === "volume" || item === "keyboard"
+            expect(longer ? statusWidth > canvasWidth : statusWidth >= canvasWidth, item + ": the checker's status " + statusWidth + " vs the canvas's " + canvasWidth)
+            wideViews++
           }
-        })
-        var widerStatus = 0
-        for (var d = 0; d < studio.checker.children.length; d++) {
-          var wide = studio.checker.children[d]
-          if (wide.widest === undefined || wide.width !== 1920)
-            continue
-          var statusWidth = wide.elementRects.status ? wide.elementRects.status.width : 0
-          expect(statusWidth > view.elementRects.status.width, "the status wider than the canvas's: " + statusWidth + " vs " + view.elementRects.status.width)
-          widerStatus++
+          expect(wideViews >= 1, item + ": no checker view 1920 wide")
         }
-        expect(widerStatus === 1, "one checker view at 1920 × 1080: " + widerStatus)
         next()
       }
     },
@@ -3545,6 +3574,8 @@ Item {
           var tip = b.keys ? FoamyI18n.t("studio.withKeys", [name, FoamyI18n.t(b.keys)]) : name
           expect(button.tooltipText === tip, b.id + " tooltip " + button.tooltipText)
         }
+        // Redo shows Undo's arrow turned around.
+        expect(find(studio, "studioRedo").flipped !== find(studio, "studioUndo").flipped, "Redo's arrow is Undo's mirrored")
         var apply = find(studio, "studioApply")
         expect(apply.text === FoamyI18n.t("studio.apply") && apply.kind === "primary" && apply.Accessible.name === apply.text, "Apply stays a labelled primary button")
         // Help opens and closes the shortcuts.
@@ -4111,6 +4142,7 @@ Item {
         // The connected screen and a reference size a quarter lower: the
         // larger media fits the screen, not the reference.
         var screen = studio.monitors[0]
+        expect(!screen.reference, "a connected screen: " + json(screen))
         studio.checker.sizes = [screen,
           {
             key: "reference:test",

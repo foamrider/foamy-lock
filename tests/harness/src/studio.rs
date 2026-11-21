@@ -21,9 +21,8 @@
 //! Saving runs for real against a stand-in: a fake `omarchy-shell` first on
 //! PATH (`FAKE_SHELL`; the harness refuses to start the app unless the
 //! fake `omarchy-shell` and `pkexec` come first), whose answer the driver
-//! sets. The
-//! app's draft, Apply and Preview go through the real helper's `studio`
-//! subcommands into the temporary HOME. The driver checks every Apply
+//! sets. The app's draft, Apply and Preview go through the real helper's
+//! `studio` subcommands into the temporary HOME. The driver checks every Apply
 //! result (the retry when the shell doesn't answer included), the restore
 //! question on open, a corrupt draft, Preview, the quit guard (shell.qml
 //! hands quitting to the driver) and screens coming and going mid-check.
@@ -114,7 +113,7 @@ case $1:$2:$# in
 esac
 not_responding() { echo 'omarchy-shell is not responding' >&2; exit 1; }
 case $mode in
-  ok|unchanged|invalid-json|locked|unsupported|no-entry|write-failed|full|too-large|unknown-preset) echo "$mode" ;;
+  ok|locked|write-failed) echo "$mode" ;;
   invalid) echo 'invalid: layout has an unknown element: x' ;;
   not-responding) not_responding ;;
   not-responding-once:*)
@@ -467,7 +466,8 @@ fn build_root(base: &Path, root: &Path, shell: &Path) -> Result<(), String> {
         .join("bin")
         .join(std::env::consts::ARCH)
         .join("foamy-lock-helper");
-    // The helper finds its plugin from its own path, as for a user.
+    // The helper finds its plugin from its own path, as for a user: no
+    // FOAMY_LOCK_PLUGIN_DIR, should the hermetic environment ever carry one.
     let child = Command::new(&helper)
         .args(["studio", "open"])
         .env_clear()
@@ -483,7 +483,7 @@ fn build_root(base: &Path, root: &Path, shell: &Path) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let failed = || {
         format!(
-            "studio open ({}): {}{}",
+            "studio open ({}): {} {}",
             output.status,
             stdout.trim(),
             String::from_utf8_lossy(&output.stderr)
@@ -502,6 +502,20 @@ fn build_root(base: &Path, root: &Path, shell: &Path) -> Result<(), String> {
     for name in ["shell.qml", "LockView.qml", "sddm", "Commons", "Ui"] {
         if fs::symlink_metadata(root.join(name)).is_err() {
             return Err(format!("{} has no {name}: {}", root.display(), failed()));
+        }
+    }
+    // The helper finds Commons and Ui through $OMARCHY_PATH/shell, and falls
+    // back to the installed shell: the root must use the shell under test.
+    for name in ["Commons", "Ui"] {
+        let linked = fs::canonicalize(root.join(name)).map_err(app::io(name))?;
+        let wanted =
+            fs::canonicalize(shell.join(name)).map_err(app::io(shell.join(name).display()))?;
+        if linked != wanted {
+            return Err(format!(
+                "the studio root's {name} is {}, not the shell under test's {} (the helper finds it through $OMARCHY_PATH/shell)",
+                linked.display(),
+                wanted.display()
+            ));
         }
     }
     // The fixtures and the patched LockView, as every suite has them.
