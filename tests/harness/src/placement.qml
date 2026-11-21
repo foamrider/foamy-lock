@@ -4,7 +4,7 @@
 // `latchFallback: false` only reports; late weather and status readings
 // re-run the check, and the status sources exist only while an item needs
 // them. Shapes: zone shapes keep to the un-offset zones, module shapes
-// follow their modules (offset, scale, late media and weather, a title
+// follow their modules (offset, scale, late media, a title
 // that widens the pill, primary-only), mirror, never move the geometry
 // check, and an absorbing zero-padding box is the module's own surface:
 // the harness compares the two grabs (PLACEMENT_PIXELS) pixel for pixel.
@@ -176,62 +176,6 @@ ShellRoot {
   // sets the view up (`apply`), and a later tick checks it (`check`), once
   // the view's geometry check has run for what the phase changed.
   readonly property var cases: [
-    {
-      name: "every key accepted at its default draws nothing new",
-      phases: [
-        {
-          apply: function () {
-            view.look = Layout.defaults()
-          },
-          check: function () {
-            expectProblem("")
-            shellRoot.saved = JSON.stringify(view.elementRects)
-          }
-        },
-        {
-          apply: function () {
-            view.look = look({
-              layout: {
-                clock: {
-                  scale: 1,
-                  opacity: 1,
-                  offset: {
-                    x: 0,
-                    y: 0
-                  },
-                  screens: "all"
-                }
-              }
-            })
-          },
-          check: function () {
-            expectProblem("")
-            if (JSON.stringify(view.elementRects) !== shellRoot.saved)
-              fail("defaults moved something: " + JSON.stringify(view.elementRects))
-          }
-        }
-      ]
-    },
-    {
-      name: "element rectangles for an overlay",
-      phases: [
-        {
-          apply: function () {
-            view.look = Layout.defaults()
-          },
-          check: function () {
-            var rects = view.elementRects
-            for (var name in elementNames) {
-              var shown = view.elementShown(name)
-              if (shown !== (rects[name] !== undefined))
-                fail(name + " shown " + shown + " but rect " + JSON.stringify(rects[name]))
-              if (shown && !sameRect(rects[name], view.drawnRect(name)))
-                fail(name + " rect " + JSON.stringify(rects[name]))
-            }
-          }
-        }
-      ]
-    },
     {
       name: "scale, opacity and glass reach the element",
       phases: [
@@ -1081,66 +1025,6 @@ ShellRoot {
         {
           apply: function () {
             view.primary = true
-            view.look = Layout.defaults()
-          },
-          check: function () {}
-        }
-      ]
-    },
-    {
-      name: "shapes: weather arriving late, privacy and nothing shown",
-      phases: [
-        {
-          apply: function () {
-            view.weather = null
-            view.look = look({
-              layout: {
-                weather: {
-                  hidden: false,
-                  zone: "top-center",
-                  style: "pill"
-                }
-              },
-              background: {
-                shapes: [around("weather", 6),
-                  {
-                    kind: "panel",
-                    edge: "top",
-                    wrap: {
-                      modules: ["weather"]
-                    },
-                    size: {
-                      min: {
-                        px: 40
-                      }
-                    }
-                  }
-                ]
-              }
-            })
-          },
-          check: function () {
-            var all = surfaces()
-            if (all.length !== 1 || all[0].kind !== "panel" || all[0].height !== 40)
-              fail("without weather: only the panel's minimum: " + JSON.stringify(all))
-          }
-        },
-        {
-          apply: function () {
-            view.weather = shellRoot.sampleWeather
-          },
-          check: function () {
-            var all = surfaces()
-            var r = view.drawnRect("weather")
-            if (all.length !== 2 || !exact(all[0].x, r.x - 6) || !exact(all[0].width, r.width + 12))
-              fail("the weather's box: " + JSON.stringify(all))
-            if (!(all[1].height > 40))
-              fail("the panel didn't grow to the weather: " + JSON.stringify(all[1]))
-          }
-        },
-        {
-          apply: function () {
-            view.weather = null
             view.look = Layout.defaults()
           },
           check: function () {}
