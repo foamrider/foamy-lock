@@ -953,14 +953,17 @@ pub mod tests {
         r.skip("y").unwrap();
         r.skip("a(sa(us))").unwrap();
         r.skip("v").unwrap();
+        let end = r.pos;
         assert_eq!(r.u32().unwrap(), 99);
-        // Truncation and runaway arrays are errors, not panics.
-        for cut in 0..w.buf.len() {
+        // A cut anywhere before the end of the three values is an error:
+        // never a panic, and never a partial read taken as complete.
+        for cut in 0..end {
             let mut r = Reader::new(&w.buf[..cut], false);
-            let _ = r
+            let skipped = r
                 .skip("y")
                 .and_then(|()| r.skip("a(sa(us))"))
                 .and_then(|()| r.skip("v"));
+            assert!(skipped.is_err(), "cut at {cut} of {end} read as complete");
         }
         let mut huge = Writer::new();
         huge.u32(u32::MAX);
@@ -1161,5 +1164,17 @@ pub mod tests {
         wire.read_message().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(80));
         assert!(matches!(wire.read_message(), Err(Error::Timeout)));
+    }
+
+    #[test]
+    fn an_auth_line_without_an_end_is_refused() {
+        // A peer that never ends its auth line is refused at MAX_LINE, not
+        // buffered until the deadline. The peer writes before the read, so
+        // the read never waits for it; the peer end stays open.
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(&[b'x'; 2 * MAX_LINE]).unwrap();
+        let mut wire = Wire::new(ours, Instant::now() + std::time::Duration::from_secs(5));
+        let line = wire.read_line();
+        assert!(matches!(line, Err(Error::Protocol(_))), "{line:?}");
     }
 }
