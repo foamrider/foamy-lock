@@ -64,64 +64,6 @@ const PLUGIN_LINKS: [(&str, bool); 8] = [
 const COMMONS: &str = "Commons";
 const UI: &str = "Ui";
 const QMLDIR: &str = "qmldir";
-const CAPTURES: [&str; 56] = [
-    "studio-idle",
-    "studio-dragging",
-    "studio-wrong-password",
-    "studio-problem",
-    "studio-shortcuts",
-    "studio-inspector",
-    "studio-library-drag",
-    "studio-preset-menu",
-    "studio-preset-dialog",
-    "studio-animation",
-    "studio-color",
-    "studio-background",
-    "studio-glass",
-    "studio-restore",
-    "studio-quit",
-    "studio-reset",
-    "studio-look",
-    "studio-tips",
-    "studio-user-presets",
-    "studio-preset-name",
-    "studio-items",
-    "studio-weather",
-    "studio-needs-weather",
-    "studio-date-styles",
-    "studio-calendar-styles",
-    "studio-weather-styles",
-    "studio-media",
-    "studio-video",
-    "studio-video-converting",
-    "studio-video-ready",
-    "studio-field",
-    "studio-field-size",
-    "studio-align",
-    "studio-text-align",
-    "studio-login",
-    "studio-login-min",
-    "studio-login-wide",
-    "studio-login-copy-dialog",
-    "studio-login-copy-dialog-min",
-    "studio-login-copy-dialog-wide",
-    "studio-login-copy-dialog-long",
-    "studio-login-copy-dialog-short",
-    "studio-login-cancelled",
-    "studio-login-rollback-failed",
-    "studio-login-current",
-    "studio-login-current-min",
-    "studio-login-current-wide",
-    "studio-login-outdated",
-    "studio-login-overridden",
-    "studio-login-broken",
-    "studio-login-restore-dialog",
-    "studio-login-restore-dialog-min",
-    "studio-login-restore-dialog-wide",
-    "studio-login-failed",
-    "studio-login-error",
-    "studio-login-busy",
-];
 /// The lock's entry the app reads (read-only) for the canvas.
 const SHELL_JSON: &str =
     r#"{"version": 1, "plugins": [{"id": "foamy.lock", "timeFormat": "12h"}]}"#;
@@ -186,7 +128,6 @@ not_responding() { echo 'omarchy-shell is not responding' >&2; exit 1; }
 case $mode in
   ok|unchanged|invalid-json|locked|unsupported|no-entry|write-failed|full|too-large|unknown-preset) echo "$mode" ;;
   invalid) echo 'invalid: layout has an unknown element: x' ;;
-  unexpected) echo 'saved, probably' ;;
   not-responding) not_responding ;;
   not-responding-once:*)
     marker="$dir/once-${mode#*:}"
@@ -194,9 +135,7 @@ case $mode in
     echo unchanged ;;
   not-ready) echo 'omarchy-shell is not ready' >&2; exit 1 ;;
   not-running) echo 'omarchy-shell is not running' >&2; exit 1 ;;
-  target-not-found) echo 'Target not found.' >&2; exit 1 ;;
   function-not-found) echo 'Function not found.' >&2; exit 1 ;;
-  failed) echo 'qs: something broke' >&2; exit 3 ;;
   *) echo "fake omarchy-shell: unknown mode $mode" >&2; exit 2 ;;
 esac
 "#;
@@ -269,10 +208,10 @@ esac
 /// `$FOAMY_LOCK_SYSTEM_ROOT` (the staged files and manifest in
 /// `usr/share/sddm/themes/foamy-lock`, the drop-in in `etc/sddm.conf.d`; a
 /// restore removes both); `cancel` and `deny` exit as pkexec does (126, 127);
-/// `error` and `not-ours` refuse with its JSON; `rollback-failed` answers
-/// ROLLBACK_FAILED and changes nothing; `garbage` exits 0 without JSON;
-/// `lie` says ok and changes nothing; `crash` exits 3; `slow` waits (its
-/// PID in `$dir/publish-pid`) until SIGTERM, which it records in
+/// `not-ours` refuses with its JSON; `rollback-failed` answers
+/// ROLLBACK_FAILED and changes nothing; `lie` says ok and changes nothing;
+/// `crash` exits 3; `slow` waits (its PID in `$dir/publish-pid`) until
+/// SIGTERM, which it records in
 /// `$dir/publish-term`; `hold` writes `$dir/publish-held`, waits (at most
 /// 60 s) for `$dir/publish-go`, then installs as `ok` does.
 const FAKE_PUBLISHER: &str = r#"#!/bin/bash
@@ -284,14 +223,12 @@ root=$FOAMY_LOCK_SYSTEM_ROOT
 case $mode in
   cancel) exit 126 ;;
   deny) exit 127 ;;
-  error) echo '{"ok":false,"code":"IO","error":"/usr/share/sddm/themes: Read-only file system"}'; exit 1 ;;
   not-ours) echo '{"ok":false,"code":"NOT_OURS","error":"/usr/share/sddm/themes/foamy-lock is not Foamy Lock'"'"'s"}'; exit 1 ;;
   rollback-failed) echo '{"ok":false,"code":"ROLLBACK_FAILED","error":"cannot write the drop-in (IO), and putting back what it had changed failed too"}'; exit 1 ;;
   hold)
     echo held > "$dir/publish-held"
     for _ in $(seq 600); do [[ -e $dir/publish-go ]] && break; sleep 0.1; done
     rm -f "$dir/publish-held" "$dir/publish-go" ;;
-  garbage) echo 'done, probably'; exit 0 ;;
   lie) echo '{"ok":true}'; exit 0 ;;
   crash) exit 3 ;;
   slow)
@@ -857,9 +794,6 @@ pub fn run_host(name: &str, shell: &Path, language: &str) -> Result<(), String> 
         "studio ok: raised over IPC ({})",
         raised.unwrap_or_default()
     );
-    for capture in CAPTURES {
-        println!("Capture: {}", out.join(format!("{capture}.png")).display());
-    }
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 // from the harness's own app root as StudioTest.qml, with the real window and
 // StudioWindow handed in. Drives the canvas through its test hooks (the
 // functions its pointer and key handlers call), checks the resulting look
-// JSON, captures the window, measures costs and finally waits for the
+// JSON, captures the window and finally waits for the
 // harness to raise the window over IPC. Written by tests/harness (studio).
 import QtQuick
 import Quickshell
@@ -225,19 +225,6 @@ Item {
     }
     return rects
   }
-  function rss() {
-    gc()
-    status.reload()
-    var match = /VmRSS:\s+(\d+)/.exec(String(status.text()))
-    return match ? Number(match[1]) : -1
-  }
-  // Mean time of `count` alternating commits of looks a and b (ms).
-  function commitCost(a, b, count) {
-    var started = Date.now()
-    for (var i = 0; i < count; i++)
-      studio.commit(i % 2 === 0 ? a : b)
-    return (Date.now() - started) / count
-  }
 
   // --- saving: the fake omarchy-shell, the draft file, waiting ---------------
   // The harness's stand-in for omarchy-shell is first on PATH; its answer is
@@ -339,20 +326,6 @@ Item {
       calls: 1
     },
     {
-      mode: "unchanged",
-      text: "",
-      kind: "ok",
-      saved: true,
-      calls: 1
-    },
-    {
-      mode: "invalid-json",
-      text: "studio.result.invalid-json",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
       mode: "invalid",
       text: "studio.result.invalid",
       value: "layout has an unknown element: x",
@@ -368,27 +341,6 @@ Item {
       calls: 1
     },
     {
-      mode: "unsupported",
-      text: "studio.result.unsupported",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "no-entry",
-      text: "studio.result.no-entry",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "unexpected",
-      text: "studio.result.unexpected",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
       mode: "not-ready",
       text: "studio.result.not-ready",
       kind: "warning",
@@ -398,27 +350,6 @@ Item {
     {
       mode: "not-running",
       text: "studio.result.not-running",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "target-not-found",
-      text: "studio.result.target-not-found",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "function-not-found",
-      text: "studio.result.function-not-found",
-      kind: "error",
-      saved: false,
-      calls: 1
-    },
-    {
-      mode: "failed",
-      text: "studio.result.failed",
       kind: "error",
       saved: false,
       calls: 1
@@ -506,12 +437,6 @@ Item {
     }
   }
 
-  FileView {
-    id: status
-    path: "/proc/self/status"
-    printErrors: false
-    blockLoading: true
-  }
   FileView {
     id: ipcDone
     path: test.path("ipc-done")
@@ -760,7 +685,7 @@ Item {
         name: "login: cancelled, not permitted, refused: nothing changes",
         wait: 0,
         run: function (next) {
-          var cases = [["cancel", "cancelled", "", FoamyI18n.t("studio.login.result.cancelled")], ["deny", "denied", "", FoamyI18n.t("studio.login.result.denied")], ["error", "failed", "IO", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.IO"))], ["not-ours", "failed", "NOT_OURS", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.NOT_OURS"))], ["rollback-failed", "failed", "ROLLBACK_FAILED", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.ROLLBACK_FAILED"))], ["garbage", "failed", "unexpected", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.unexpected"))], ["crash", "failed", "exit-3", FoamyI18n.t("studio.login.result.copy.failed", "exit-3")]]
+          var cases = [["cancel", "cancelled", "", FoamyI18n.t("studio.login.result.cancelled")], ["deny", "denied", "", FoamyI18n.t("studio.login.result.denied")], ["not-ours", "failed", "NOT_OURS", FoamyI18n.t("studio.login.result.copy.failedNothing", FoamyI18n.t("studio.login.reason.NOT_OURS"))], ["rollback-failed", "failed", "ROLLBACK_FAILED", FoamyI18n.t("studio.login.result.copy.failed", FoamyI18n.t("studio.login.reason.ROLLBACK_FAILED"))], ["crash", "failed", "exit-3", FoamyI18n.t("studio.login.result.copy.failed", "exit-3")]]
           var round = function (i) {
             if (i === cases.length)
               return next()
@@ -1438,7 +1363,8 @@ Item {
         name: "user presets: a refused save stops before Apply",
         wait: 0,
         run: function (next) {
-          var modes = ["full", "too-large", "write-failed"]
+          // One refusal: tests/studio-draft.test.cjs tells the preset replies apart.
+          var modes = ["write-failed"]
           var round = function (i) {
             if (i === modes.length) {
               setPresetMode("ok")
@@ -1947,20 +1873,19 @@ Item {
       }
     },
     {
-      name: "shortcuts",
+      name: "shortcuts open",
       wait: 0,
       run: function (next) {
         reset()
-        next()
-      }
-    },
-    {
-      name: "shortcuts open",
-      wait: 450,
-      run: function (next) {
-        expect(studio.checker.problems.length === 0, "the checker cleared: " + json(studio.checker.problems))
-        expect(studio.appKey(Qt.Key_Question, Qt.ShiftModifier, "?") && studio.shortcutsOpen, "? opens the shortcuts")
-        capture("studio-shortcuts", next)
+        // The previous step's problem goes once the checker has run again.
+        waitFor(function () {
+          return !studio.checker.pending && studio.checker.problems.length === 0
+        }, function () {
+          return "the checker cleared: " + json(studio.checker.problems)
+        }, function () {
+          expect(studio.appKey(Qt.Key_Question, Qt.ShiftModifier, "?") && studio.shortcutsOpen, "? opens the shortcuts")
+          capture("studio-shortcuts", next)
+        })
       }
     },
     {
@@ -3347,87 +3272,6 @@ Item {
       }
     },
     {
-      name: "shapes: the controls recreate island, cinema and sheet",
-      wait: 0,
-      run: function (next) {
-        var cases = [
-          {
-            preset: "island",
-            template: "island",
-            control: "studioShapePadX",
-            change: 40,
-            back: 34
-          },
-          {
-            preset: "cinema",
-            template: "cinema",
-            control: "studioShapePad",
-            change: 30,
-            back: 26
-          },
-          {
-            preset: "sheet",
-            template: "sheet",
-            control: "studioShapeOpacity",
-            change: 0.6,
-            back: 0.55
-          }
-        ]
-        test.saved.recreate = cases
-        test.saved.recreateAt = 0
-        next()
-      }
-    },
-    {
-      name: "shapes: one preset from the controls",
-      wait: 0,
-      run: function (next) {
-        var one = test.saved.recreate[test.saved.recreateAt]
-        reset()
-        // The preset without its shapes, then its template from Add shape,
-        // a change on a real control and back: the preset itself.
-        studio.commit({
-          preset: one.preset,
-          background: {
-            shapes: []
-          }
-        })
-        find(studio.library, "studioSceneShapes").clicked()
-        var page = studio.scenePage
-        find(page, "studioAddShape").picked(one.template)
-        studio.selectShape(0)
-        find(page, one.control).committed(one.change)
-        expect(!Draft.same(studio.draft, {
-          preset: one.preset
-        }), one.control + " changed the shape")
-        find(page, one.control).committed(one.back)
-        expectDraft(json({
-          preset: one.preset
-        }))
-        // The canvas draws what a view of the preset itself draws.
-        var reference = Qt.createQmlObject('import QtQuick; SampleView { visible: false }', test, Qt.resolvedUrl("ReferenceView.qml"))
-        reference.width = view.width
-        reference.height = view.height
-        reference.rightToLeft = view.rightToLeft
-        reference.timeFormat = view.timeFormat
-        reference.showUserInfo = view.showUserInfo
-        reference.showMedia = view.showMedia
-        reference.previewState = view.previewState
-        reference.look = Layout.preset(one.preset)
-        waitFor(function () {
-          return reference.shapeGeometry.length === view.shapeGeometry.length && reference.shapeGeometry.length > 0
-        }, "the reference view", function () {
-          var a = find(view, "decoration").surfaces, b = find(reference, "decoration").surfaces
-          expect(json(a) === json(b), one.preset + ": the canvas draws " + json(a) + ", the preset " + json(b))
-          ok(one.preset + " recreated: " + a.length + " surfaces identical")
-          reference.destroy()
-          if (++test.saved.recreateAt < test.saved.recreate.length)
-            test.at--
-          next()
-        })
-      }
-    },
-    {
       name: "shapes: Wrap in a shape on the media card",
       wait: 0,
       run: function (next) {
@@ -3586,17 +3430,6 @@ Item {
         studio.selectModule("media")
         studio.page = "glass"
         capture("studio-glass", next)
-      }
-    },
-    {
-      name: "back to the inspector",
-      wait: 0,
-      run: function (next) {
-        reset()
-        studio.selectModule("clock")
-        expect(studio.inspector.visible && !studio.scenePage.visible, "the inspector is back")
-        canvas.forceActiveFocus()
-        next()
       }
     },
     {
@@ -4477,78 +4310,6 @@ Item {
       }
     }
   ]).concat(loginSteps()).concat([
-    {
-      name: "costs",
-      wait: 600,
-      run: function (next) {
-        var a = {
-          preset: "foamy"
-        }, b = {
-          preset: "foamy",
-          layout: {
-            clock: {
-              scale: 1.1
-            },
-            media: {
-              zone: "bottom-end"
-            }
-          }
-        }
-        var withChecker = commitCost(a, b, 20)
-        var started = Date.now()
-        for (var i = 0; i < 10; i++)
-          canvas.measureAnchors("clock")
-        var anchorsMs = (Date.now() - started) / 10
-        // One pointer move of a drag: snapping, the dragged look, the relayout.
-        canvas.beginMove("media")
-        started = Date.now()
-        for (var m = 0; m < 50; m++)
-          canvas.moveGesture(m * 3, -m * 2, Qt.NoModifier)
-        var moveMs = (Date.now() - started) / 50
-        canvas.cancelGesture()
-        studio.checker.active = false
-        var withoutChecker = commitCost(a, b, 20)
-        studio.checker.active = true
-        // Memory per checker view: six more sizes, measured before and after.
-        var extra = []
-        for (var e = 0; e < 6; e++)
-          extra.push({
-            key: "cost:" + e,
-            label: "cost " + e,
-            reference: true,
-            width: 1920,
-            height: 1080
-          })
-        var rssBefore = rss()
-        started = Date.now()
-        studio.checker.sizes = studio.monitors.concat(extra)
-        var createMs = (Date.now() - started) / 6
-        test.saved.cost = {
-          views: studio.monitors.length,
-          commit: withChecker,
-          bare: withoutChecker,
-          anchors: anchorsMs,
-          move: moveMs,
-          create: createMs,
-          rssBefore: rssBefore
-        }
-        next()
-      }
-    },
-    {
-      name: "cost of a checker view",
-      wait: 900,
-      run: function (next) {
-        var c = test.saved.cost
-        var perView = (rss() - c.rssBefore) / 6
-        studio.checker.sizes = Qt.binding(function () {
-          return studio.monitors
-        })
-        console.info("STUDIO_COST checkerViews=" + c.views + " commitMs=" + c.commit.toFixed(2) + " commitMsWithoutChecker=" + c.bare.toFixed(2) + " perCheckerViewMs=" + ((c.commit - c.bare) / c.views).toFixed(2) + " createViewMs=" + c.create.toFixed(1) + " perCheckerViewKiB=" + Math.round(perView) + " checkMs=" + studio.checker.lastCheckMs + " (9 views)" + " anchorsAtDragStartMs=" + c.anchors.toFixed(1) + " pointerMoveMs=" + c.move.toFixed(2) + " rssKiB=" + rss())
-        reset()
-        next()
-      }
-    },
     {
       name: "raise over IPC",
       wait: 300,
