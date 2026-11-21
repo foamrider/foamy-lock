@@ -209,6 +209,11 @@ test('the snap reach follows the zoom: 8 canvas pixels', () => {
   assert.notEqual(near(1).x && near(1).x.kind, 'anchor')
   assert.equal(near(0.25).x.kind, 'anchor')
   assert.equal(near(0.25).rect.x, 1500)
+  // Zoomed in (a small reference size in a large window): 6 px from the
+  // anchor snaps at full zoom (reach 8 px), not at zoom 2 (reach 4 px).
+  const gap = zoom => Draft.snap(input({ anchors: [here, there], delta: { x: 1394, y: 0 }, radius: Draft.snapRadius(zoom) }))
+  assert.equal(gap(1).x.kind, 'anchor')
+  assert.notEqual(gap(2).x && gap(2).x.kind, 'anchor')
 })
 
 test('Shift turns snapping off; the screen still holds the module', () => {
@@ -648,6 +653,9 @@ test('the apply result names are the helper\'s', () => {
   const body = /pub fn result\(&self\) -> &'static str \{([\s\S]*?)\n {4}\}\n/.exec(apply)
   assert.ok(body, 'Answer::result in apply.rs')
   const names = [...body[1].matchAll(/=> "([a-z-]+)",/g)].map(m => m[1])
+  // An arm written another way (a block, another name form) is not skipped.
+  const arms = body[1].split('\n').filter(line => line.includes('=>')).length
+  assert.equal(arms, names.length, 'apply.rs Answer::result has an arm this test cannot read')
   assert.deepEqual(names.sort(), [...Draft.APPLY_RESULTS].sort())
 })
 

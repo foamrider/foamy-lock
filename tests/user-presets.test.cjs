@@ -71,11 +71,11 @@ test('items the lock skips still count toward 256 KiB', () => {
 })
 
 test('past the caps the rest of the list is counted, never read', () => {
-  // A million items: the 61st and later are never touched (a getter there
+  // A million items: the 51st and later are never touched (a getter there
   // would throw), so a huge list costs no more than 50 presets.
-  const huge = Array.from({length: 60}, (_, i) => preset('p' + i))
+  const huge = Array.from({length: Layout.USER_PRESET_LIMIT}, (_, i) => preset('p' + i))
   huge.length = 1000000
-  Object.defineProperty(huge, 60, {get() { throw new Error('item 60 was read') }})
+  Object.defineProperty(huge, Layout.USER_PRESET_LIMIT, {get() { throw new Error('the 51st item was read') }})
   const read = Layout.parseUserPresets({userPresets: huge})
   assert.equal(read.presets.length, Layout.USER_PRESET_LIMIT)
   assert.equal(read.invalid, 1000000 - Layout.USER_PRESET_LIMIT)

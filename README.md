@@ -1000,9 +1000,9 @@ style of every element in each column of its row at 1920 × 1080 and 800 × 1000
 in the states that can change its row: 12- and 24-hour time for the date, clock,
 status and weather, typing and idle on primary and secondary screens for the account
 and the field, primary and secondary for the media, idle on the primary screen
-otherwise. The
-field must stay on screen, uncovered, live, focused and one size; every element
-and its parts must stay in place, the avatar square, and nothing may fall back.
+otherwise. The field must stay on screen, uncovered, live, focused and one size;
+every element and its parts must stay in place, the avatar square, and nothing
+may fall back.
 It also shows every status item at once in each status style and column, and the
 weather with its widest sample (every detail, a 64-character condition and an
 80-character place). It then switches one view through every style, left-to-right
