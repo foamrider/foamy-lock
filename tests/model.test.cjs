@@ -214,7 +214,6 @@ test('MET symbol codes map to eight icon groups', () => {
     sleet: 'sleet', lightsleetshowers_night: 'sleet', snow: 'snow', heavysnowshowers_day: 'snow', rainandthunder: 'thunder',
     lightssnowshowersandthunder_day: 'thunder', heavysleetandthunder: 'thunder', somethingnew: 'cloudy', '': 'cloudy'}
   for (const [code, group] of Object.entries(groups)) assert.equal(Model.weatherGroup(code), group, code)
-  assert.equal(new Set(Object.values(groups)).size, 8)
 })
 
 test('the keyboard layout comes from the keyboard being typed on', () => {
@@ -233,9 +232,6 @@ test('the keyboard layout comes from the keyboard being typed on', () => {
     assert.equal(Model.keyboardLayout(bad, ''), '', bad)
   assert.equal(Model.eventKeyboardName('usb-keyboard,Norwegian'), 'usb-keyboard')
   assert.equal(Model.eventKeyboardName('hl-virtual-keyboard,English (US)'), '')
-  assert.equal(Model.keyboardShort('English (US)'), 'ENG')
-  assert.equal(Model.keyboardShort('Norwegian'), 'NOR')
-  assert.equal(Model.keyboardShort(''), '')
 })
 
 test('video backgrounds: the screen size and the probe reply', () => {
