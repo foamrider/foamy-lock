@@ -75,6 +75,15 @@ Item {
       expect(input.visible, "the password field is hidden")
       expect(at.x >= 0 && at.y >= 0 && at.x + input.width <= view.width && at.y + input.height <= view.height, "the password field is off the screen: " + [at.x, at.y, input.width, input.height].join(","))
     }
+    // The field shows: its chrome, and the login hint while nothing is typed.
+    const field = shot.findNamed(view, "inputField")
+    expect(field && field.chromeShown, "the password field shows nothing")
+    if (shot.settings.testFailed !== "true" && shot.settings.testTyped !== "true") {
+      const hint = shot.findNamed(view, "unlockHintText")
+      const strings = shot.snapshotKind === "good" ? JSON.parse(String(shot.settings.snapshot)).strings : {}
+      const wanted = strings["Enter password"] || "Enter password"
+      expect(hint && hint.visible && hint.text === wanted, "the hint shows " + (hint && hint.visible ? JSON.stringify(hint.text) : "nothing") + ", not " + JSON.stringify(wanted))
+    }
     // The greeter has no data for these, so they never show.
     for (const name of ["media", "status", "weather"]) {
       const item = view.elementItem(name)
@@ -94,6 +103,7 @@ Item {
     } else if (shot.snapshotKind === "broken" || shot.snapshotKind === "none") {
       expect(error !== "", "a " + shot.snapshotKind + " snapshot was read without an error")
       expect(view.effectiveLook.preset === "foamy", "a " + shot.snapshotKind + " snapshot shows " + view.effectiveLook.preset + ", not the default look")
+      expect(view.userName !== "", "a " + shot.snapshotKind + " snapshot logs in nobody")
     } else {
       found.push("theme.conf's testSnapshot is not good, broken or none: " + shot.snapshotKind)
     }
@@ -109,7 +119,13 @@ Item {
 
   function finish(view) {
     console.log("GREETER_GEOMETRY problem=" + view.geometryProblemCode + " fallback=" + view.fallbackPreset)
-    const failures = shot.problems(view).map(reason => "GREETER_FAIL " + reason + "\n").join("")
+    // A check that throws still fails the run and keeps the picture.
+    let failures
+    try {
+      failures = shot.problems(view).map(reason => "GREETER_FAIL " + reason + "\n").join("")
+    } catch (error) {
+      failures = "GREETER_FAIL the checks threw: " + error + "\n"
+    }
     const screen = loader.item as Item
     screen.grabToImage(function (result) {
       // One message, so tests/greeter.sh, which stops the greeter at the

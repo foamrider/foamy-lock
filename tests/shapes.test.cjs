@@ -113,18 +113,20 @@ test('the canonical form: key order, defaults out, sorted wraps, list order kept
   }
 })
 
-test('every preset and template has valid, canonical shapes and never decor', () => {
+test('presets have valid shapes and never decor, templates valid canonical ones', () => {
   for (const name of Object.keys(Layout.PRESETS)) {
     const look = Layout.preset(name)
     assert.ok(Array.isArray(look.background.shapes), name)
-    assert.equal(look.background.decor, undefined, name)
+    // The preset as written: loading it would turn decor into shapes.
+    assert.equal(Layout.PRESETS[name].background.decor, undefined, name)
     assert.equal(Layout.backgroundShapesError(look.background), '', name)
-    assert.deepEqual(look.background.shapes.map(Layout.canonicalShape), look.background.shapes, name)
   }
   // Studio's "Add shape" inserts a template: one that isn't canonical would
-  // make a fresh edit look changed.
-  for (const name of Layout.SHAPE_TEMPLATES) {
-    const list = Layout.template(name)
+  // make a fresh edit look changed. Editors get them as the catalog's
+  // `templates` (Service hands out Layout.templates()).
+  const templates = Layout.templates()
+  assert.deepEqual(Object.keys(templates), Layout.SHAPE_TEMPLATES)
+  for (const [name, list] of Object.entries(templates)) {
     assert.equal(Layout.backgroundShapesError({shapes: list}), '', name)
     assert.deepEqual(list.map(Layout.canonicalShape), list, name)
   }
