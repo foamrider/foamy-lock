@@ -1511,7 +1511,7 @@ Item {
   readonly property var steps: [
     {
       name: "window and focus",
-      wait: 1200,
+      wait: 0,
       run: function (next) {
         // The harness put the fake omarchy-shell first on PATH (it checks that).
         expect(test.fake !== "", "FOAMY_LOCK_STUDIO_FAKE is set")
@@ -1519,12 +1519,18 @@ Item {
         studio.Window.window.requestActivate()
         // The 1920 × 1080 reference keeps the expected numbers fixed.
         studio.monitorKey = "reference:1920x1080"
-        next()
+        // The draft and the lock's entry read, the wallpaper found, the
+        // window active and the first check done: the app as a person meets it.
+        waitFor(function () {
+          return studio.session === "ready" && studio.sources.configKnown && studio.sources.wallpaperPath !== "" && studio.monitor.width === 1920 && studio.Window.active && !studio.checker.pending
+        }, function () {
+          return "the app ready: " + json([studio.session, studio.sources.configKnown, studio.sources.wallpaperPath, studio.monitor.width, studio.Window.active, studio.checker.pending])
+        }, next)
       }
     },
     {
       name: "no input has the keyboard",
-      wait: 800,
+      wait: 0,
       run: function (next) {
         expect(studio.monitor.width === 1920 && studio.monitor.height === 1080, "monitor " + json(studio.monitor))
         var focused = studio.Window.activeFocusItem
@@ -1681,13 +1687,18 @@ Item {
     },
     {
       name: "the field's drop holds on the lock",
-      wait: 450,
+      wait: 0,
       run: function (next) {
-        expect(view.drawnRect("password").y >= 1080 / 3, "field top " + view.drawnRect("password").y)
-        var problem = view.geometryProblem()
-        expect(problem !== "password-high" && problem !== "password-offscreen", "problem " + problem)
-        ok("password dropped as " + json(studio.draft))
-        next()
+        // The view settles its geometry on a timer after the drop.
+        waitFor(function () {
+          return !view.geometryPending
+        }, "the view's geometry check", function () {
+          expect(view.drawnRect("password").y >= 1080 / 3, "field top " + view.drawnRect("password").y)
+          var problem = view.geometryProblem()
+          expect(problem !== "password-high" && problem !== "password-offscreen", "problem " + problem)
+          ok("password dropped as " + json(studio.draft))
+          next()
+        })
       }
     },
     {
@@ -1843,27 +1854,24 @@ Item {
           }
         })
         studio.selected = "status"
-        next()
-      }
-    },
-    {
-      name: "problems reported",
-      wait: 900,
-      run: function (next) {
-        var problems = studio.checker.problems
-        expect(problems.length >= 1, "problems: " + json(problems))
-        var shown = null
-        for (var i = 0; i < problems.length; i++)
-          if (problems[i].key === studio.monitor.key)
-            shown = problems[i]
-        expect(shown && shown.code === "element-overlap" && shown.names.indexOf("status") !== -1, "on the canvas: " + json(shown))
-        expect(json(canvas.problemNames) === json(shown.names), "outlined " + json(canvas.problemNames))
-        expect(studio.applyBlocked === problems.some(function (p) {
-          return !p.reference
-        }), "only a connected screen's problem blocks Apply")
-        expect(!studio.applyBlocked || !studio.canApply, "a blocking problem disables Apply")
-        ok("checker: " + studio.checker.viewCount + " views, check " + studio.checker.lastCheckMs + " ms; " + studio.problemText(shown))
-        capture("studio-problem", next)
+        waitFor(function () {
+          return !studio.checker.pending
+        }, "the checker", function () {
+          var problems = studio.checker.problems
+          expect(problems.length >= 1, "problems: " + json(problems))
+          var shown = null
+          for (var i = 0; i < problems.length; i++)
+            if (problems[i].key === studio.monitor.key)
+              shown = problems[i]
+          expect(shown && shown.code === "element-overlap" && shown.names.indexOf("status") !== -1, "on the canvas: " + json(shown))
+          expect(json(canvas.problemNames) === json(shown.names), "outlined " + json(canvas.problemNames))
+          // An overlap on every size: the connected screen's blocks Apply.
+          expect(problems.some(function (p) {
+            return !p.reference
+          }) && studio.applyBlocked && !studio.canApply && !find(studio, "studioApply").enabled, "a connected screen's problem blocks Apply")
+          ok("checker: " + studio.checker.viewCount + " views, check " + studio.checker.lastCheckMs + " ms; " + studio.problemText(shown))
+          capture("studio-problem", next)
+        })
       }
     },
     {
@@ -3317,20 +3325,17 @@ Item {
             ]
           }
         })
-        next()
-      }
-    },
-    {
-      name: "shapes: advice reported",
-      wait: 900,
-      run: function (next) {
-        var advice = studio.checker.problems.filter(function (p) {
-          return p.advice
+        waitFor(function () {
+          return !studio.checker.pending
+        }, "the checker", function () {
+          var advice = studio.checker.problems.filter(function (p) {
+            return p.advice
+          })
+          expect(advice.length >= 1 && advice[0].code === "shape-empty" && advice[0].shape === 0, "advice: " + json(studio.checker.problems))
+          expect(!studio.applyBlocked && json(canvas.problemNames) === "[]", "advice never blocks Apply nor outlines a problem")
+          expect(studio.problemText(advice[0]) === FoamyI18n.t("studio.problem.shape-empty", [1, advice[0].label]), "in words: " + studio.problemText(advice[0]))
+          next()
         })
-        expect(advice.length >= 1 && advice[0].code === "shape-empty" && advice[0].shape === 0, "advice: " + json(studio.checker.problems))
-        expect(!studio.applyBlocked && json(canvas.problemNames) === "[]", "advice never blocks Apply nor outlines a problem")
-        expect(studio.problemText(advice[0]) === FoamyI18n.t("studio.problem.shape-empty", [1, advice[0].label]), "in words: " + studio.problemText(advice[0]))
-        next()
       }
     },
     // The acceptance test: every built-in preset made from plain foamy with
