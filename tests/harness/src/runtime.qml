@@ -83,16 +83,19 @@ ShellRoot {
         blank: service.testBlank.running,
         blanked: service.displayBlanked,
         blankQueued: service.blankAfterWake,
+        wakeAfterBlank: service.wakeAfterBlank,
+        wakeQueued: service.wakeQueued,
         blankInterval: service.testIdleBlank.interval,
         blankArmed: service.testIdleBlank.running,
         inputWatched: service.testInputIdle.enabled,
         inputRespectsInhibitors: service.testInputIdle.respectInhibitors
       })
     }
-    // The compositor's input idle state, as the lock's IdleMonitor hears it.
+    // The compositor's input idle state, as the lock's IdleMonitor hears
+    // it, and the display commands right after (a wake it starts shows).
     function inputIdle(value: bool): string {
       service.testInputIdle.isIdle = value
-      return "ok"
+      return displayCommands()
     }
     // runBlank, and the display commands as it left them (one call, so the
     // wake it may wait for is still the one that was running).
@@ -154,16 +157,20 @@ ShellRoot {
       service.fingerprintAttemptPromptedAtMs -= 3000
       return "ok"
     }
+    // refreshBackground, and the wallpaper state as it left it (a probe it
+    // started shows as probing).
     function wallpaperRefresh(): string {
       service.refreshBackground()
-      return "ok"
+      return wallpaperState()
     }
     function wallpaperState(): string {
       return JSON.stringify({
         path: service.lockWallpaperPath,
         version: service.backgroundVersion,
         source: service.backgroundPath,
-        error: service.wallpaperError
+        error: service.wallpaperError,
+        probing: service.testWallpaperProbe.running,
+        probeQueued: service.backgroundProbePending
       })
     }
     function fingerprintPrompt(): string {

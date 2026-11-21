@@ -142,6 +142,7 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testAccounts: accountsIdentityProc
   property alias testFingerprintCheck: fingerprintCheckProc
   property alias testPoster: posterProc
+  property alias testWallpaperProbe: wallpaperProbeProc
   property bool testPosterUnstartable: false
   property bool testStaleLocked: false";
     let replacements = [
@@ -536,7 +537,37 @@ impl Test {
     }
 
     fn refresh_wallpaper(&self) -> R {
-        self.test("wallpaperRefresh").map(drop)
+        self.refresh_wallpaper_state().map(drop)
+    }
+
+    /// The wallpaper state right after the refresh call.
+    fn refresh_wallpaper_state(&self) -> R<Value> {
+        self.test_json("wallpaperRefresh")
+    }
+
+    /// Wait until no display command runs or waits to run again (every
+    /// re-run goes through blankQueued, wakeAfterBlank or wakeQueued), so
+    /// none can start later on its own.
+    #[track_caller]
+    fn display_settled(&self) -> R<Value> {
+        let caller = Location::caller().line();
+        let mut last = Value::Null;
+        self.wait_for(|_| {
+            last = self.test_json("displayCommands")?;
+            Ok([
+                "wake",
+                "blank",
+                "blankQueued",
+                "wakeAfterBlank",
+                "wakeQueued",
+            ]
+            .iter()
+            .all(|flag| !truthy(&last[*flag])))
+        })
+        .map_err(|error| {
+            format!("runtime.rs:{caller}: display commands never settled ({error})")
+        })?;
+        Ok(last)
     }
 
     fn submit(&self, password: &str) -> R {
@@ -1732,9 +1763,16 @@ fn wallpaper(test: &Test) -> R {
     write(&image, read(&image)?.replace("16", "32"))?;
     test.refresh_wallpaper()?;
     test.wait_for(|_| Ok(version()? > before))?;
+    // Unchanged: the probe runs and ends, and the image is not reloaded.
     let before = version()?;
-    test.refresh_wallpaper()?;
-    ms(200);
+    ensure!(
+        on(&test.refresh_wallpaper_state()?, "probing")?,
+        "a refresh probes the wallpaper"
+    );
+    test.wait_for(|_| {
+        let state = test.wallpaper()?;
+        Ok(!on(&state, "probing")? && !on(&state, "probeQueued")?)
+    })?;
     ensure!(
         version()? == before,
         "unchanged wallpaper should reuse cache"
@@ -1827,13 +1865,18 @@ fn wallpaper(test: &Test) -> R {
     test.wait_for(source_is(&second_video))?;
     test.wait_for(path_is(&second_poster))?;
     // Change the selection while extraction is still running; reject its stale output.
+    unlink(&marker)?;
     test.refresh_wallpaper()?;
-    ms(100);
+    test.wait_for(|_| Ok(marker.exists()))?;
     test.background(Some(&image))?;
     test.refresh_wallpaper()?;
     test.wait_for(source_is(&image))?;
-    ms(300);
-    ensure!(path()? == image.display().to_string());
+    test.wait_for(|_| Ok(!on(&test.test_json("posterState")?, "running")?))?;
+    ensure!(
+        path()? == image.display().to_string(),
+        "the stale poster replaced the picture: {}",
+        test.wallpaper()?
+    );
     test.background(None)?;
     test.refresh_wallpaper()?;
     test.wait_for(error_is("wallpaper-unavailable"))?;
@@ -1894,11 +1937,12 @@ fn wallpaper(test: &Test) -> R {
     ensure!(path()? == "");
     fs::remove_dir(&bin).map_err(app::io(bin.display()))?;
     link(app::plugin_root().join("bin"), &bin)?;
-    test.refresh_wallpaper()?;
-    ms(300);
-    let state = test.wallpaper()?;
+    // A started probe would show in the refresh's own reply.
+    let state = test.refresh_wallpaper_state()?;
     ensure!(
-        *at(&state, "source")? == "" && *at(&state, "error")? == "helper-unavailable",
+        !on(&state, "probing")?
+            && *at(&state, "source")? == ""
+            && *at(&state, "error")? == "helper-unavailable",
         "an unavailable helper is not started again: {state}"
     );
     ensure!(
@@ -1959,10 +2003,12 @@ fn settings_and_password(test: &Test) -> R {
     })?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| on(s, "secure"))?;
-    ms(1100);
+    // The idle countdown is the only way to a blank; null leaves it off
+    // (not at the 30 s default).
+    let display = test.test_json("displayCommands")?;
     ensure!(
-        !calls.exists(),
-        "null blank timeout should not blank the display"
+        !on(&display, "blankArmed")? && !calls.exists(),
+        "null blank timeout should not blank the display: {display}"
     );
     write(&test.config, "{invalid")?;
     let state = test.wait_for(|s| on(s, "configError"))?;
@@ -2300,10 +2346,12 @@ fn display_commands(test: &Test) -> R {
     test.wait_for(|_| Ok(wakes() == before + 1))?;
     ensure!(running("blank")?, "the wake came during the blank");
     unlink(&hold)?;
-    test.wait_for(|_| Ok(!running("blank")? && !running("wake")? && wakes() == before + 2))?;
-    ms(400);
-    ensure!(wakes() == before + 2, "one wake again, not more");
-    ensure!(!on(&test.test_json("displayCommands")?, "blanked")?);
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2 && !on(&state, "blanked")?,
+        "one wake again, not more: {} wakes, {state}",
+        wakes() - before
+    );
 
     // A blank after that wake, still during the first blank: no wake again.
     unlink(&test.path("blank-pid"))?;
@@ -2320,10 +2368,12 @@ fn display_commands(test: &Test) -> R {
         "the second blank came while the first still ran"
     );
     unlink(&hold)?;
-    test.wait_for(|_| Ok(!running("blank")?))?;
-    ms(400);
-    ensure!(wakes() == before + 1, "a later blank stands");
-    ensure!(on(&test.test_json("displayCommands")?, "blanked")?);
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1 && on(&state, "blanked")?,
+        "a later blank stands: {} wakes, {state}",
+        wakes() - before
+    );
 
     // A blank while a wake runs waits for it: the wake's keyboard restore
     // would land after the blank's keyboard off. The wake is held (its sleep
@@ -2361,20 +2411,17 @@ fn display_commands(test: &Test) -> R {
     test.test("wake")?;
     unlink(&hang)?;
     release("wake-pid")?;
-    test.wait_for(|_| Ok(!running("wake")?))?;
-    ms(400);
-    let state = test.test_json("displayCommands")?;
+    let state = test.display_settled()?;
     ensure!(
-        displays() == blanks && !on(&state, "blanked")? && !on(&state, "blankQueued")?,
+        displays() == blanks && !on(&state, "blanked")?,
         "a later wake stands: {state}"
     );
 
     // Without overlap a wake runs once.
     let before = wakes();
     test.test("wake")?;
-    test.wait_for(|_| Ok(wakes() == before + 1 && !running("wake")?))?;
-    ms(400);
-    ensure!(wakes() == before + 1);
+    test.display_settled()?;
+    ensure!(wakes() == before + 1, "{} wakes", wakes() - before);
     println!(
         "PASS: hung wake and blank stopped at their deadlines with their children, later ones still run, a wake during a blank runs again after it, a blank during a wake runs after it unless a wake came"
     );
@@ -2449,16 +2496,9 @@ fn blank_after_outside_wake(test: &Test) -> R {
     let wakes = || count("omarchy-system-wake");
     let displays = || count("omarchy-brightness-display");
     let display = || test.test_json("displayCommands");
-    let settled = || -> R {
-        test.wait_for(|_| {
-            let state = display()?;
-            Ok(!on(&state, "wake")? && !on(&state, "blank")?)
-        })
-        .map(drop)
-    };
-    let input_idle = |idle: bool| -> R {
-        test.test_args("inputIdle", &[if idle { "true" } else { "false" }])
-            .map(drop)
+    // The display commands right after the idle state changed.
+    let input_idle = |idle: bool| -> R<Value> {
+        parse(&test.test_args("inputIdle", &[if idle { "true" } else { "false" }])?)
     };
     test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
@@ -2477,12 +2517,13 @@ fn blank_after_outside_wake(test: &Test) -> R {
     // Input while lit is the lock surface's: no wake from the idle state.
     // (A wake first: a fresh 2 s countdown for the checks below.)
     test.test("wake")?;
-    settled()?;
-    let before = wakes();
+    test.display_settled()?;
     input_idle(true)?;
-    input_idle(false)?;
-    ms(400);
-    ensure!(wakes() == before, "no wake while the display is lit");
+    let state = input_idle(false)?;
+    ensure!(
+        !on(&state, "wake")? && !on(&state, "blanked")?,
+        "no wake while the display is lit: {state}"
+    );
 
     // The countdown blanks the display, and the user is idle.
     input_idle(true)?;
@@ -2510,15 +2551,12 @@ fn blank_after_outside_wake(test: &Test) -> R {
         "the input watch ends with the lock"
     );
     // After the unlock, input wakes nothing from the idle state.
-    settled()?;
-    ms(400);
-    let before = wakes();
+    test.display_settled()?;
     input_idle(true)?;
-    input_idle(false)?;
-    ms(400);
+    let state = input_idle(false)?;
     ensure!(
-        wakes() == before,
-        "no wake from the idle state after unlock"
+        !on(&state, "wake")?,
+        "no wake from the idle state after unlock: {state}"
     );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
