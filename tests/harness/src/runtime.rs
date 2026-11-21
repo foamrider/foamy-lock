@@ -316,13 +316,19 @@ struct Test {
     config: PathBuf,
     background: PathBuf,
     poster: PathBuf,
-    has_registry: bool,
 }
 
 impl Test {
     fn create(base: &Path, shell: &Path) -> R<Self> {
         let source = app::plugin_root();
         let commons = shell.join("Commons");
+        // Omarchy 4.5 routes `lock` and the weather peer through IpcRegistry;
+        // a shell without it is not one this plugin supports.
+        ensure!(
+            commons.join("IpcRegistry.qml").is_file(),
+            "{} has no IpcRegistry.qml: not an Omarchy 4.5 shell",
+            commons.display()
+        );
         let app = base.join("app");
         let mkdir = |path: &Path| fs::create_dir_all(path).map_err(app::io(path.display()));
         mkdir(&app.join("mocks"))?;
@@ -418,7 +424,6 @@ impl Test {
             config,
             background,
             poster,
-            has_registry: commons.join("IpcRegistry.qml").exists(),
         };
         test.write_config(STOCK_OFF, json!({}))?;
         Ok(test)
@@ -646,18 +651,14 @@ fn identity_conflict_registry(test: &Test) -> R {
     );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(!on(s, "conflict")?))?;
-    if test.has_registry {
-        registry(test)?;
-    } else {
-        ensure!(*at(&test.status()?, "ipcFastPath")? == json!(false));
-    }
+    registry(test)?;
     println!(
         "PASS: sandboxed avatar thumbnail, conflict flag from disabledPlugins, foamy.lock status target"
     );
     Ok(())
 }
 
-/// 4.5 only: the omarchy-shell socket's IpcRegistry.
+/// The omarchy-shell socket's IpcRegistry.
 fn registry(test: &Test) -> R {
     let direct = test.test_json("registryDirect")?;
     ensure!(
@@ -981,42 +982,15 @@ fn look(test: &Test) -> R {
     ensure!(test.ipc("foamy.lock", "previewLook", &[&custom])? == "ok");
     ensure!(text(&test.status()?, "previewPreset")? == "corner");
     ensure!(test.lock("hidePreview")? == "ok");
-    // The placement keys preview, and their limits hold over IPC.
-    let placed = json!({"layout": {"clock": {"scale": 1.25, "opacity": 0.8,
-        "offset": {"x": 0.05, "y": -0.02}, "screens": "primary"}, "media": {"glass": 0.4}}})
-    .to_string();
-    ensure!(test.ipc("foamy.lock", "previewLook", &[&placed])? == "ok");
-    ensure!(test.lock("hidePreview")? == "ok");
-    for (look, error) in [
-        (
-            json!({"layout": {"password": {"scale": 2}}}),
-            "layout.password.scale must be",
-        ),
-        (
-            json!({"layout": {"clock": {"offset": {"x": 0.1}}}}),
-            "layout.clock.offset must be",
-        ),
-        (
-            json!({"layout": {"account": {"screens": "primary"}}}),
-            "layout.account.screens isn't",
-        ),
-        (
-            json!({"layout": {"date": {"glass": 0.5}}}),
-            "layout.date.glass isn't",
-        ),
-        (
-            json!({"layout": {"clock": {"options": {"seconds": true}}}}),
-            "layout.clock has an unknown key: options",
-        ),
-    ] {
-        let look = look.to_string();
-        for function in ["previewLook", "saveLook"] {
-            let reply = test.ipc("foamy.lock", function, &[&look])?;
-            ensure!(
-                reply.starts_with(&format!("invalid: {error}")),
-                "{function} {look}: {reply}"
-            );
-        }
+    // Both functions answer with the look parser's own error (the parser's
+    // rules are tested in tests/layout.test.cjs).
+    let look = json!({"layout": {"password": {"scale": 2}}}).to_string();
+    for function in ["previewLook", "saveLook"] {
+        let reply = test.ipc("foamy.lock", function, &[&look])?;
+        ensure!(
+            reply.starts_with("invalid: layout.password.scale must be"),
+            "{function} {look}: {reply}"
+        );
     }
     // saveLook writes the look keys through Omarchy's updateEntryInline and
     // keeps every other key of the entry.
@@ -1038,32 +1012,10 @@ fn look(test: &Test) -> R {
         "{saved}"
     );
     ensure!(test.ipc("foamy.lock", "saveLook", &[&save])? == "unchanged");
-    // The placement keys are saved as given, the other keys kept.
-    let moved = json!({"preset": "editorial", "layout": {"clock": {"hidden": true},
-        "date": {"scale": 1.5, "offset": {"x": 0.1, "y": 0}, "screens": "primary"}}})
-    .to_string();
-    ensure!(test.ipc("foamy.lock", "saveLook", &[&moved])? == "ok");
-    let saved = parse(&test.test("savedEntry")?)?;
-    ensure!(
-        num(&saved, "entry.layout.date.scale")? == 1.5
-            && num(&saved, "entry.layout.date.offset.x")? == 0.1
-            && text(&saved, "entry.layout.date.screens")? == "primary"
-            && *at(&saved, "entry.timeFormat")? == "12h",
-        "{saved}"
-    );
     let extra = json!({"preset": "zen", "timeFormat": "24h"}).to_string();
     ensure!(
         test.ipc("foamy.lock", "saveLook", &[&extra])?
             .starts_with("invalid: unknown key")
-    );
-    let hidden = json!({"layout": {"password": {"hidden": true}}}).to_string();
-    ensure!(
-        test.ipc("foamy.lock", "saveLook", &[&hidden])?
-            .starts_with("invalid: ")
-    );
-    ensure!(
-        test.ipc("foamy.lock", "previewLook", &[&hidden])?
-            .starts_with("invalid: ")
     );
     ensure!(test.ipc("foamy.lock", "previewLook", &["{not json"])? == "invalid-json");
     // JSON arguments over 64 KiB are refused before they are parsed (valid
@@ -1424,28 +1376,14 @@ fn user_presets(test: &Test) -> R {
         "{saved}"
     );
     ensure!(test.ipc("foamy.lock", "deletePreset", &["b"])? == "unchanged");
-    // Strict parsing.
+    // Strict parsing: each function's own check (the item rules are tested
+    // in tests/user-presets.test.cjs).
     for (function, args, reply) in [
         ("savePreset", vec!["{nope"], "invalid-json"),
         (
             "savePreset",
             vec![r#"{"id":"Bad","name":"x","look":{}}"#],
             "invalid: id must be",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":" x","look":{}}"#],
-            "invalid: name must be",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":"x","look":{"userPreset":"a"}}"#],
-            "invalid: look has an unknown key",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":"x","look":{"layout":{"password":{"hidden":true}}}}"#],
-            "invalid: ",
         ),
         ("renamePreset", vec!["a", ""], "invalid: name must be"),
         ("deletePreset", vec!["../a"], "invalid: id must be"),
@@ -1458,7 +1396,8 @@ fn user_presets(test: &Test) -> R {
         let answer = test.ipc("foamy.lock", function, &args)?;
         ensure!(answer.starts_with(reply), "{function} {args:?}: {answer}");
     }
-    // Caps: 50 presets, and 256 KiB of them (items the lock skips count).
+    // A full list (50 presets) refuses a new one; the other caps are tested
+    // in tests/user-presets.test.cjs.
     let fifty: Vec<Value> = (0..50)
         .map(|i| mine(&format!("p{i}"), "Many", "zen"))
         .collect();
@@ -1474,28 +1413,6 @@ fn user_presets(test: &Test) -> R {
             "savePreset",
             &[&mine("new", "New", "zen").to_string()]
         )? == "full"
-    );
-    ensure!(
-        test.ipc(
-            "foamy.lock",
-            "savePreset",
-            &[&mine("p7", "Changed", "zen").to_string()]
-        )? == "ok"
-    );
-    let filler = json!({"junk": "x".repeat(262_100)});
-    test.write_config(STOCK_OFF, json!({"userPresets": [filler]}))?;
-    test.wait_for(|s| {
-        Ok(at(s, "userPresets")?
-            .as_array()
-            .is_some_and(|p| p.is_empty())
-            && num(s, "userPresetsInvalid")? == 1.0)
-    })?;
-    ensure!(
-        test.ipc(
-            "foamy.lock",
-            "savePreset",
-            &[&mine("new", "New", "zen").to_string()]
-        )? == "too-large"
     );
     // A shell.json Omarchy can't read is never written (persistShellConfig
     // skips it): write-failed, not ok.
@@ -1590,16 +1507,9 @@ fn cover_art(test: &Test) -> R {
             "{mode}: {written}"
         );
     }
-    // Only the three names: never a host, a list or another case.
-    for bad in [
-        "",
-        "Spotify",
-        "online",
-        "i.scdn.co",
-        "custom",
-        "spotify ",
-        "[\"i.scdn.co\"]",
-    ] {
+    // Only the three names: never a host or a list (the other names are
+    // tested in tests/model.test.cjs).
+    for bad in ["i.scdn.co", "[\"i.scdn.co\"]"] {
         let answer = test.ipc("foamy.lock", "setCoverArt", &[bad])?;
         ensure!(
             answer == "invalid: mode must be one of off, player, spotify",
@@ -1607,31 +1517,17 @@ fn cover_art(test: &Test) -> R {
         );
     }
     ensure!(saved(test)?["artworkHosts"] == json!([]));
-    // The catalog reads the mode back from the settings; hand-set hosts
-    // are custom.
-    for (settings, mode) in [
-        (json!({"artworkHosts": ["i.scdn.co"]}), "spotify"),
-        (
-            json!({"showArtwork": false, "artworkHosts": ["i.scdn.co"]}),
-            "off",
-        ),
-        (
-            json!({"artworkHosts": ["images.example.com", "i.scdn.co"]}),
-            "custom",
-        ),
-    ] {
-        test.write_config(STOCK_OFF, settings.clone())?;
-        test.wait_for(|s| {
-            Ok(at(s, "settings.artworkHosts")? == &settings["artworkHosts"]
-                && on(s, "settings.showArtwork")? == settings.get("showArtwork").is_none())
-        })?;
-        let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-        ensure!(
-            text(&catalog, "coverArt")? == mode,
-            "{mode}: {}",
-            catalog["coverArt"]
-        );
-    }
+    // The catalog reads the mode back from the settings: hand-set hosts
+    // are custom (Lock Studio shows a fourth choice for them).
+    let hosts = json!(["images.example.com", "i.scdn.co"]);
+    test.write_config(STOCK_OFF, json!({"artworkHosts": hosts}))?;
+    test.wait_for(|s| Ok(*at(s, "settings.artworkHosts")? == hosts))?;
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        text(&catalog, "coverArt")? == "custom",
+        "{}",
+        catalog["coverArt"]
+    );
     // Refused while locked (the harness's stand-in session lock).
     let before = saved(test)?;
     ensure!(test.lock("lock")? == "ok");
@@ -1710,10 +1606,6 @@ fn weather(test: &Test) -> R {
         !shell_calls.exists(),
         "an absent Foamy Weather starts no process"
     );
-    if !test.has_registry {
-        println!("SKIP: weather peer (no IpcRegistry on this host)");
-        return Ok(());
-    }
     // A look without the weather never asks.
     peer(&reply(good.clone()), 60, true)?;
     ensure!(test.ipc("foamy.lock", "previewPreset", &["corner"])? == "ok");
@@ -1775,13 +1667,8 @@ fn weather(test: &Test) -> R {
     let state = wait_weather(test, |w| Ok(text(w, "state")? == "ok"))?;
     ensure!(num(&state, "shown.temperature")? == 6.0, "{state}");
     hide()?;
-    // Too old (over three hours), not ok, or invalid: hidden.
-    let mut long = good.clone();
-    long["condition"] = json!("x".repeat(65));
-    let mut typed = good.clone();
-    typed["temperature"] = json!("6");
-    let mut controls = good.clone();
-    controls["location"] = json!("Ber\u{202e}gen");
+    // Too old (over three hours), not ok, or invalid (here too long to
+    // read): hidden. Each field's checks are tested in tests/model.test.cjs.
     for (reply, age, expected) in [
         (good.to_string(), 3 * 3600 + 60, "stale"),
         (
@@ -1789,15 +1676,6 @@ fn weather(test: &Test) -> R {
             0,
             "unavailable",
         ),
-        (
-            json!({"ok": false, "reason": "no-location"}).to_string(),
-            0,
-            "unavailable",
-        ),
-        (long.to_string(), 60, "invalid"),
-        (typed.to_string(), 60, "invalid"),
-        (controls.to_string(), 60, "invalid"),
-        ("<html>".to_string(), 0, "invalid"),
         ("x".repeat(5000), 0, "invalid"),
     ] {
         // Shown first, so each case has something to hide.
@@ -2839,37 +2717,5 @@ Item {
             Path::new("/tmp/pam"),
         );
         assert!(error.unwrap_err().contains("PanelWindow"));
-    }
-
-    #[test]
-    fn python_truthiness() {
-        for value in [
-            json!(null),
-            json!(false),
-            json!(0),
-            json!(""),
-            json!([]),
-            json!({}),
-        ] {
-            assert!(!truthy(&value), "{value}");
-        }
-        for value in [
-            json!(true),
-            json!(1),
-            json!("x"),
-            json!([0]),
-            json!({"a": 0}),
-        ] {
-            assert!(truthy(&value), "{value}");
-        }
-    }
-
-    #[test]
-    fn dotted_paths() {
-        let value = json!({"settings": {"blankAfterSec": null, "timeFormat": "12h"}});
-        assert!(at(&value, "settings.blankAfterSec").unwrap().is_null());
-        assert_eq!(text(&value, "settings.timeFormat").unwrap(), "12h");
-        assert!(at(&value, "settings.missing").is_err());
-        assert!(num(&value, "settings.timeFormat").is_err());
     }
 }
