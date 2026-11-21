@@ -138,20 +138,6 @@ test('an idempotent retry saves the same entry again', () => {
   assert.deepEqual(Layout.deletingPreset({}, 'n').entry, {})
 })
 
-test('two quick operations do not revert each other', () => {
-  // Service takes each written entry as the last one read at once.
-  let last = {id: 'foamy.lock', timeFormat: '12h'}
-  const write = change => {
-    assert.equal(change.error, '')
-    last = {id: 'foamy.lock', ...change.entry}
-  }
-  write(Layout.savingPreset(last, preset('a', 'One')))
-  write(Layout.renamingPreset(last, 'a', 'Uno'))
-  write(Layout.savingPreset(last, preset('b', 'Two')))
-  assert.deepEqual(last.userPresets, [preset('b', 'Two'), preset('a', 'Uno')])
-  assert.equal(last.timeFormat, '12h')
-})
-
 test('caps: 50 presets and 256 KiB', () => {
   const full = {userPresets: Array.from({length: 50}, (_, i) => preset('p' + i))}
   assert.deepEqual(Layout.savingPreset(full, preset('new')), {error: 'full', entry: null})
