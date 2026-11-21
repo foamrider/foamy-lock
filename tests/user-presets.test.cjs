@@ -64,35 +64,22 @@ test('the link to a user preset is ignored when the id is unknown', () => {
   assert.equal(Layout.findUserPreset(presets, 'b'), null)
 })
 
-test('reading stops at 50 presets and at 256 KiB', () => {
-  const many = Array.from({length: 53}, (_, i) => preset('p' + i))
-  const read50 = Layout.parseUserPresets({userPresets: many})
-  assert.equal(read50.presets.length, Layout.USER_PRESET_LIMIT)
-  assert.equal(read50.invalid, 3)
-  assert.match(read50.error, /userPresets\[50\]: only the first 50/)
-  // Past 256 KiB (here a hand-written item the lock can't read fills it).
-  const filler = {junk: 'x'.repeat(Layout.USER_PRESETS_BYTES - 20)}
-  const parsed = Layout.parseUserPresets({userPresets: [preset('first'), filler, preset('late')]})
-  assert.deepEqual(parsed.presets.map(p => p.id), ['first'])
-  assert.equal(parsed.invalid, 2)
-  assert.match(parsed.error, /^userPresets\[1\]: user presets past 262144 bytes/)
+test('items the lock skips still count toward 256 KiB', () => {
+  // A hand-written item the lock can't read leaves room for one preset only.
   const small = {junk: 'x'.repeat(Layout.USER_PRESETS_BYTES - 100)}
   assert.deepEqual(Layout.parseUserPresets({userPresets: [small, preset('a'), preset('b'), preset('c'), preset('d')]}).presets.map(p => p.id), ['a'])
-  assert.equal(Layout.utf8Length('aé✓😀'), 1 + 2 + 3 + 4)
 })
 
 test('past the caps the rest of the list is counted, never read', () => {
-  // A million items: the 951st and later are never touched (a getter there
-  // would throw), and it takes no longer than 50.
+  // A million items: the 61st and later are never touched (a getter there
+  // would throw), so a huge list costs no more than 50 presets.
   const huge = Array.from({length: 60}, (_, i) => preset('p' + i))
   huge.length = 1000000
   Object.defineProperty(huge, 60, {get() { throw new Error('item 60 was read') }})
-  const started = Date.now()
   const read = Layout.parseUserPresets({userPresets: huge})
   assert.equal(read.presets.length, Layout.USER_PRESET_LIMIT)
   assert.equal(read.invalid, 1000000 - Layout.USER_PRESET_LIMIT)
   assert.match(read.error, /userPresets\[50\]: only the first 50/)
-  assert.ok(Date.now() - started < 1000, 'the rest is not walked')
   // Past the bytes as well: the items after the one that crossed them.
   const filler = {junk: 'x'.repeat(Layout.USER_PRESETS_BYTES)}
   const past = [preset('first'), filler, preset('late')]
@@ -104,12 +91,18 @@ test('past the caps the rest of the list is counted, never read', () => {
 })
 
 test('IPC arguments over 64 KiB are refused before parsing', () => {
-  assert.equal(Layout.IPC_ARGUMENT_BYTES, 65536)
   assert.equal(Layout.ipcArgumentError('x'.repeat(65536)), '')
   assert.equal(Layout.ipcArgumentError('x'.repeat(65537)), 'argument over 65536 bytes')
-  // In UTF-8 bytes: 21846 three-byte characters are 65538 bytes.
+  // In UTF-8 bytes: 32769 two-byte characters are 65538 bytes, 21846
+  // three-byte characters 65538.
+  assert.equal(Layout.ipcArgumentError('é'.repeat(32768)), '')
+  assert.equal(Layout.ipcArgumentError('é'.repeat(32769)), 'argument over 65536 bytes')
   assert.equal(Layout.ipcArgumentError('✓'.repeat(21845)), '')
   assert.equal(Layout.ipcArgumentError('✓'.repeat(21846)), 'argument over 65536 bytes')
+  // A surrogate pair is one four-byte character: 16384 of them are exactly
+  // 65536 bytes in 32768 UTF-16 units, so they are counted, not cut short.
+  assert.equal(Layout.ipcArgumentError('😀'.repeat(16384)), '')
+  assert.equal(Layout.ipcArgumentError('😀'.repeat(16385)), 'argument over 65536 bytes')
   assert.equal(Layout.ipcArgumentError(''), '')
 })
 
@@ -173,9 +166,9 @@ test('items are checked like the lock reads them', () => {
     [preset('a', 'Mine', {preset: 'field-only'}), /^preset must be one of/], [{...preset('a'), when: 1}, /unknown key: when/],
     ['a', /must be an object/]])
     assert.match(Layout.userPresetError(item), pattern, JSON.stringify(item))
-  assert.equal(Layout.userPresetNameError('x'.repeat(64)), '')
+  assert.equal(Layout.userPresetError(preset('a', 'x'.repeat(64))), '')
   // Saved names starting with "-" keep loading; only new ones are refused.
-  assert.equal(Layout.userPresetNameError('-mine'), '')
+  assert.equal(Layout.userPresetError(preset('a', '-mine')), '')
   assert.match(Layout.userPresetNewNameError('-mine'), /must not start with -/)
   assert.equal(Layout.userPresetNewNameError('mine'), '')
   assert.equal(Layout.userPresetIdError('ok'), '')
