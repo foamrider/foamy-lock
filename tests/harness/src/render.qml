@@ -132,6 +132,11 @@ ShellRoot {
     TestEvent {
       id: ev
     }
+    // Takes the keys before the media click, so the click must give them
+    // back to the field.
+    Item {
+      id: elsewhere
+    }
     // Every animation's still frame (the software renderer paints it once,
     // with no shader): the backdrop alone, each twice (the second after
     // switching away and back) for render.rs to compare byte for byte.
@@ -292,8 +297,9 @@ ShellRoot {
             shell.fail("Screenshot save failed")
           step.index++
           if (step.index === 1) {
-            // A click on the next button reaches the player and leaves the
-            // keys in the field; a button the player can't use does nothing.
+            // A click on the next button reaches the player and gives the
+            // keys back to the field; a button the player can't use does
+            // nothing.
             var input = findNamed(view, "passwordInput")
             var nextButton = findNamed(view, "mediaControls").children[2]
             var click = function () {
@@ -301,11 +307,14 @@ ShellRoot {
               ev.mouseMove(window.contentItem, point.x, point.y, -1, Qt.NoButton, Qt.NoModifier)
               ev.mouseClick(window.contentItem, point.x, point.y, Qt.LeftButton, Qt.NoModifier, -1)
             }
+            elsewhere.forceActiveFocus()
+            if (input.activeFocus)
+              shell.fail("The field kept the keys after another item took them")
             click()
             if (JSON.stringify(player.calls) !== JSON.stringify(["next"]))
               shell.fail("A click on next didn't reach the player: " + JSON.stringify(player.calls))
             if (!input.activeFocus)
-              shell.fail("A media click took the keys from the field")
+              shell.fail("A media click didn't give the keys back to the field")
             player.canGoNext = false
             click()
             if (JSON.stringify(player.calls) !== JSON.stringify(["next"]))
@@ -386,7 +395,7 @@ ShellRoot {
             if (shell.failedArtwork.length !== 1)
               shell.fail("Broken artwork reported again: " + JSON.stringify(shell.failedArtwork))
             console.log("PASS: right-to-left mirroring with fixed transport order")
-            console.log("PASS: wide/narrow artwork, empty/error icon fallback, broken artwork reported, media click, failure, busy, hidden identity, no media/battery")
+            console.log("PASS: wide/narrow artwork, empty/error icon fallback, broken artwork reported, media click, failure, busy")
             // The preview banner reads in the shell's language: its title whole
             // on one line, the hint drawn, both inside the screen.
             banner.visible = true

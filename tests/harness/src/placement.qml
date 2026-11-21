@@ -609,7 +609,7 @@ ShellRoot {
       ]
     },
     {
-      name: "a centred scaled element stops at the screen's margins",
+      name: "a centred scaled element stays on the screen",
       phases: [
         {
           apply: function () {
@@ -1611,7 +1611,7 @@ ShellRoot {
         },
         {
           apply: function () {
-            view.displayAwake = true
+            // The look first: waking with uptime still listed would start a read.
             view.look = look({
               layout: {
                 status: {
@@ -1619,6 +1619,7 @@ ShellRoot {
                 }
               }
             })
+            view.displayAwake = true
           },
           check: function () {
             if (view.systemUptime !== -1)
@@ -1742,6 +1743,17 @@ ShellRoot {
         },
         {
           apply: function () {
+            view.reduceMotion = true
+          },
+          check: function () {
+            var media = findNamed(view, "mediaRow")
+            if (discAnimator(media).running || findNamed(media, "albumArt").rotation !== 0)
+              fail("the disc turns with reduced motion: " + findNamed(media, "albumArt").rotation)
+          }
+        },
+        {
+          apply: function () {
+            view.reduceMotion = false
             player.isPlaying = false
           },
           check: function () {
