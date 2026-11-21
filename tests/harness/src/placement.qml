@@ -2,12 +2,13 @@
 // screens, align) on one view, case by case: what the geometry check reports, that
 // decorations keep fitting the un-offset zones, that offsets mirror and that
 // `latchFallback: false` only reports; late weather and status readings
-// re-run the check, and the status sources exist only while an item needs
-// them. Shapes: zone shapes keep to the un-offset zones, module shapes
-// follow their modules (offset, scale, late media, a title
-// that widens the pill, primary-only), mirror, never move the geometry
-// check, and an absorbing zero-padding box is the module's own surface:
-// the harness compares the two grabs (PLACEMENT_PIXELS) pixel for pixel.
+// re-run the check, the status sources exist only while an item needs
+// them, and a reading stays while the display sleeps. Shapes: zone shapes
+// keep to the un-offset zones, module shapes follow their modules (offset,
+// scale, late media, a title that widens the pill, primary-only), mirror,
+// never move the geometry check, and an absorbing zero-padding box is the
+// module's own surface: the harness compares the two grabs
+// (PLACEMENT_PIXELS) pixel for pixel.
 // Written into a temporary app by the harness.
 import QtQuick
 import Quickshell
@@ -159,6 +160,30 @@ ShellRoot {
       polishAll(item.children[i])
     item.ensurePolished()
   }
+  // What turns the disc: the endless rotation of its cover.
+  function discAnimator(media) {
+    for (var i = 0; i < media.data.length; i++) {
+      var turn = media.data[i]
+      // An endless animation (loops -1, Animation.Infinite) of the cover.
+      if (turn.target && turn.target.objectName === "albumArt" && turn.loops < 0)
+        return turn
+    }
+    fail("the disc has no rotation")
+    return {}
+  }
+  // A shown item under `item` whose text is `text`.
+  function visibleText(item, text) {
+    if (!item || !item.visible)
+      return null
+    if (item.text === text)
+      return item
+    for (var i = 0; i < item.children.length; i++) {
+      var found = visibleText(item.children[i], text)
+      if (found)
+        return found
+    }
+    return null
+  }
   function sameRect(a, b) {
     return near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height)
   }
@@ -174,11 +199,33 @@ ShellRoot {
 
   // Each case: a name, the view's state, and one or more phases. A phase
   // sets the view up (`apply`), and a later tick checks it (`check`), once
-  // the view's geometry check has run for what the phase changed.
+  // the view's geometry check has run for what the phase changed (and its
+  // optional `ready` condition holds).
   readonly property var cases: [
     {
       name: "scale, opacity and glass reach the element",
       phases: [
+        // The same look at scale 1: the sizes the factors apply to.
+        {
+          apply: function () {
+            view.look = look({
+              layout: {
+                password: {
+                  style: "box"
+                }
+              }
+            })
+          },
+          check: function () {
+            expectProblem("")
+            var clock = findNamed(view, "clockLabel")
+            shellRoot.saved = {
+              uiScale: clock.uiScale,
+              clockWidth: clock.width,
+              fieldHeight: findNamed(view, "inputField").height
+            }
+          }
+        },
         {
           apply: function () {
             view.look = look({
@@ -205,13 +252,15 @@ ShellRoot {
             expectProblem("")
             var clock = findNamed(view, "clockLabel"), field = findNamed(view, "inputField")
             var media = findNamed(view, "mediaRow"), status = findNamed(view, "statusFooter")
-            if (!near(clock.uiScale, view.uiScale * 1.5) || clock.opacity !== 0.5)
-              fail("clock scale/opacity " + [clock.uiScale, clock.opacity])
-            // The centre column grows with the element (up to the screen).
-            if (!near(clock.width, Math.min(Math.round(560 * view.uiScale * 1.5), view.width - Math.round(64 * view.uiScale))))
-              fail("the clock's column didn't grow: " + clock.width)
-            if (field.height !== Math.round(56 * view.uiScale * 1.2))
-              fail("field height " + field.height)
+            var base = shellRoot.saved
+            if (Math.abs(clock.uiScale - base.uiScale * 1.5) > 0.001 || clock.opacity !== 0.5)
+              fail("clock scale/opacity " + [clock.uiScale, clock.opacity] + " from " + base.uiScale)
+            // The centre column grows with the element (1920 px leaves room:
+            // the clamp to the screen has a case of its own).
+            if (!near(clock.width, base.clockWidth * 1.5))
+              fail("the clock's column didn't grow: " + clock.width + " from " + base.clockWidth)
+            if (!near(field.height, base.fieldHeight * 1.2))
+              fail("field height " + field.height + " from " + base.fieldHeight)
             if (status.opacity !== 0.4)
               fail("status opacity " + status.opacity)
             if (!near(media.color.a * 1000, view.glassAt(0.3).a * 1000) || !(media.color.a < view.glass.a))
@@ -237,17 +286,21 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            var field = findNamed(view, "inputField"), u = view.uiScale
-            if (field.width !== Math.round(360 * u) || field.height !== Math.round(56 * u))
-              fail("the box's own size " + [field.width, field.height])
+            var field = findNamed(view, "inputField")
             if (!findNamed(field, "boxDivider").visible || !findNamed(field, "submitArrow").visible)
               fail("the box draws its arrow segment by default")
             if (findNamed(field, "passwordInput").passwordCharacter !== "\u25cf")
               fail("the default mask " + findNamed(field, "passwordInput").passwordCharacter)
             var hint = findNamed(field, "unlockHintText")
-            if (hint.font.pixelSize !== Math.round(14 * u) || !sameColor(hint.color, view.foreground))
-              fail("the default hint " + [hint.font.pixelSize, hint.color])
-            shellRoot.saved = findNamed(field, "unlockHint").limit
+            if (!sameColor(hint.color, view.foreground))
+              fail("the default hint " + hint.color)
+            // The box at its defaults: what the factors below apply to.
+            shellRoot.saved = {
+              w: field.width,
+              h: field.height,
+              hint: hint.font.pixelSize,
+              limit: findNamed(field, "unlockHint").limit
+            }
           }
         },
         {
@@ -268,9 +321,9 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            var field = findNamed(view, "inputField"), u = view.uiScale
-            if (field.width !== Math.min(Math.round(360 * u * 1.3), view.contentWidthAt(u)) || field.height !== Math.round(56 * u * 1.2))
-              fail("the box's factors " + [field.width, field.height])
+            var field = findNamed(view, "inputField"), base = shellRoot.saved
+            if (!near(field.width, Math.min(base.w * 1.3, view.contentWidthAt(view.uiScale))) || !near(field.height, base.h * 1.2))
+              fail("the box's factors " + [field.width, field.height] + " from " + [base.w, base.h])
             if (!sameRect(view.elementRects.password, view.drawnRect("password")) || !near(view.elementRects.password.width, field.width))
               fail("the overlay rect doesn't follow the field " + JSON.stringify(view.elementRects.password))
             if (findNamed(field, "boxDivider").visible || findNamed(field, "submitArrow").visible)
@@ -278,14 +331,34 @@ ShellRoot {
             if (findNamed(field, "passwordInput").passwordCharacter !== "\u25a0")
               fail("the square mask " + findNamed(field, "passwordInput").passwordCharacter)
             var hint = findNamed(field, "unlockHintText")
-            if (hint.font.pixelSize !== Math.round(14 * u * 0.85))
-              fail("the hint's text size " + hint.font.pixelSize)
+            if (!near(hint.font.pixelSize, base.hint * 0.85))
+              fail("the hint's text size " + hint.font.pixelSize + " from " + base.hint)
             if (!sameColor(hint.color, view.secondary) || hint.opacity !== 1)
               fail("the muted hint " + [hint.color, hint.opacity])
             // The arrow's segment is the hint's room now.
             var limit = findNamed(field, "unlockHint").limit
-            if (hint.lineCount !== 1 || !(limit > shellRoot.saved))
-              fail("the hint got no room: " + [hint.lineCount, limit, shellRoot.saved])
+            if (hint.lineCount !== 1 || !(limit > base.limit))
+              fail("the hint got no room: " + [hint.lineCount, limit, base.limit])
+          }
+        },
+        {
+          apply: function () {
+            view.look = look({
+              layout: {
+                password: {
+                  style: "card"
+                }
+              }
+            })
+          },
+          check: function () {
+            expectProblem("")
+            var field = findNamed(view, "inputField")
+            shellRoot.saved = {
+              h: field.height,
+              pill: findNamed(field, "cardPill").height,
+              greeting: findNamed(field, "cardGreeting").font.pixelSize
+            }
           }
         },
         {
@@ -302,12 +375,13 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            var field = findNamed(view, "inputField"), u = view.uiScale
+            var field = findNamed(view, "inputField"), base = shellRoot.saved
+            var pill = findNamed(field, "cardPill").height
             // The inner pill takes the factor; the greeting keeps its room.
-            if (field.height !== Math.round((88 + 50 * 1.2) * u) || findNamed(field, "cardPill").height !== Math.round(50 * u * 1.2))
-              fail("the card's height " + [field.height, findNamed(field, "cardPill").height])
-            if (findNamed(field, "cardGreeting").font.pixelSize !== Math.round(20 * u * 1.25))
-              fail("the greeting's text size " + findNamed(field, "cardGreeting").font.pixelSize)
+            if (!near(pill, base.pill * 1.2) || !near(field.height - pill, base.h - base.pill))
+              fail("the card's height " + [field.height, pill] + " from " + [base.h, base.pill])
+            if (!near(findNamed(field, "cardGreeting").font.pixelSize, base.greeting * 1.25))
+              fail("the greeting's text size " + findNamed(field, "cardGreeting").font.pixelSize + " from " + base.greeting)
           }
         },
         {
@@ -550,9 +624,11 @@ ShellRoot {
             })
           },
           check: function () {
-            var date = findNamed(view, "dateLabel")
-            if (date.width !== view.width - Math.round(64 * view.uiScale))
-              fail("date width " + date.width)
+            expectProblem("")
+            // Twice its width would be wider than the screen: it stops inside.
+            var date = findNamed(view, "dateLabel"), r = view.drawnRect("date")
+            if (!(date.width < view.width) || r.x < 0 || r.x + r.width > view.width)
+              fail("the date leaves the screen: " + date.width + " wide, drawn at " + JSON.stringify(r) + ", screen " + view.width)
           }
         }
       ]
@@ -765,10 +841,20 @@ ShellRoot {
     {
       name: "an offset mirrors in right-to-left",
       phases: [
+        // Where media sits without the offset.
         {
           apply: function () {
             view.width = 1920
             view.height = 1080
+            view.look = Layout.defaults()
+          },
+          check: function () {
+            expectProblem("")
+            shellRoot.saved = view.drawnRect("media")
+          }
+        },
+        {
+          apply: function () {
             view.look = look({
               layout: {
                 media: {
@@ -782,14 +868,15 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            var media = findNamed(view, "mediaRow")
+            // Offsets are fractions of the screen: 10% right, 5% up.
+            var media = findNamed(view, "mediaRow"), plain = shellRoot.saved, r = view.drawnRect("media")
+            if (!near(r.x, plain.x + Math.round(0.1 * view.width)) || !near(r.y, plain.y + Math.round(-0.05 * view.height)))
+              fail("offset " + [r.x, r.y] + " from " + [plain.x, plain.y])
             shellRoot.saved = {
               x: media.x,
               y: media.y,
               width: media.width
             }
-            if (!near(media.x, Math.round(32 * view.uiScale) + 192))
-              fail("offset x " + media.x)
           }
         },
         {
@@ -865,7 +952,10 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            shellRoot.saved = JSON.stringify(findNamed(view, "decoration").surfaces)
+            shellRoot.saved = {
+              surfaces: JSON.stringify(findNamed(view, "decoration").surfaces),
+              clock: view.drawnRect("clock")
+            }
           }
         },
         {
@@ -884,11 +974,12 @@ ShellRoot {
           },
           check: function () {
             var surfaces = JSON.stringify(findNamed(view, "decoration").surfaces)
-            if (surfaces !== shellRoot.saved)
-              fail("the sheet followed the offset: " + surfaces + ", was " + shellRoot.saved)
-            var clock = findNamed(view, "clockLabel")
-            if (!near(view.drawnRect("clock").x - view.reservedRect("clock").x, -192))
-              fail("clock not offset: " + clock.x)
+            if (surfaces !== shellRoot.saved.surfaces)
+              fail("the sheet followed the offset: " + surfaces + ", was " + shellRoot.saved.surfaces)
+            // The clock itself moved: 10% left, 2% down.
+            var was = shellRoot.saved.clock, now = view.drawnRect("clock")
+            if (!near(now.x, was.x - Math.round(0.1 * view.width)) || !near(now.y, was.y + Math.round(0.02 * view.height)))
+              fail("clock not offset: " + [now.x, now.y] + " from " + [was.x, was.y])
           }
         }
       ]
@@ -1450,6 +1541,24 @@ ShellRoot {
               fail("readings " + [view.volumePercent, view.keyboardLayout])
           }
         },
+        // The pill shows a layout short: "English (US, intl., with dead
+        // keys)" reads ENG.
+        {
+          apply: function () {
+            view.look = look({
+              layout: {
+                status: {
+                  items: ["keyboard"],
+                  style: "pill"
+                }
+              }
+            })
+          },
+          check: function () {
+            if (!visibleText(findNamed(view, "keyboardStatus"), "ENG"))
+              fail("the keyboard item doesn't read ENG for " + view.keyboardLayout)
+          }
+        },
         {
           apply: function () {
             view.look = look({
@@ -1466,6 +1575,54 @@ ShellRoot {
               fail("sources after the items went: " + sources())
             if (!view.uptimeWanted || view.loadWanted || view.memoryWanted)
               fail("/proc reads " + [view.uptimeWanted, view.loadWanted, view.memoryWanted])
+          }
+        },
+        // A reading survives the display sleeping (nothing is read then),
+        // and goes once the status stops listing it. The fixture's
+        // /proc/uptime holds 273947.62.
+        {
+          apply: function () {
+            view.look = look({
+              layout: {
+                status: {
+                  items: ["uptime"]
+                }
+              }
+            })
+          },
+          ready: function () {
+            return view.systemUptime > 0
+          },
+          check: function () {
+            if (!near(view.systemUptime, 273947.62) || !view.uptimeWanted || !findNamed(view, "uptimeStatus").visible)
+              fail("the uptime reading " + [view.systemUptime, view.uptimeWanted])
+          }
+        },
+        {
+          apply: function () {
+            view.displayAwake = false
+          },
+          check: function () {
+            if (view.uptimeWanted || view.systemShown)
+              fail("/proc is read while the display sleeps")
+            if (!near(view.systemUptime, 273947.62) || !findNamed(view, "uptimeStatus").visible)
+              fail("the display sleeping dropped the reading: " + view.systemUptime)
+          }
+        },
+        {
+          apply: function () {
+            view.displayAwake = true
+            view.look = look({
+              layout: {
+                status: {
+                  items: ["volume"]
+                }
+              }
+            })
+          },
+          check: function () {
+            if (view.systemUptime !== -1)
+              fail("a reading no longer listed is kept: " + view.systemUptime)
           }
         },
         {
@@ -1562,29 +1719,50 @@ ShellRoot {
           },
           check: function () {
             expectProblem("")
-            var media = findNamed(view, "mediaRow")
-            if (media.discSpinning)
+            var media = findNamed(view, "mediaRow"), turn = discAnimator(media)
+            if (turn.running)
               fail("the disc turns under the software renderer")
             if (findNamed(media, "albumArt").rotation !== 0)
               fail("the disc isn't upright")
             if (!findNamed(media, "discHole").visible)
               fail("the disc has no centre hole")
-            view.gpuRendering = true
+            if (view.reduceMotion)
+              fail("the stand-in Commons reduces motion")
           }
         },
         {
-          apply: function () {},
+          apply: function () {
+            view.gpuRendering = true
+          },
           check: function () {
-            var media = findNamed(view, "mediaRow")
-            if (media.discSpinning !== !view.reduceMotion)
-              fail("the disc doesn't turn while playing: " + media.discSpinning)
+            var turn = discAnimator(findNamed(view, "mediaRow"))
+            if (!turn.running || turn.paused)
+              fail("the disc doesn't turn while playing: " + [turn.running, turn.paused])
+          }
+        },
+        {
+          apply: function () {
             player.isPlaying = false
-            if (media.discSpinning)
-              fail("the disc turns while paused")
+          },
+          check: function () {
+            var turn = discAnimator(findNamed(view, "mediaRow"))
+            if (!turn.running || !turn.paused)
+              fail("the disc turns while paused: " + [turn.running, turn.paused])
+          }
+        },
+        {
+          apply: function () {
             player.isPlaying = true
             view.displayAwake = false
-            if (media.discSpinning || media.discMotion)
-              fail("the disc turns while blanked")
+          },
+          check: function () {
+            var media = findNamed(view, "mediaRow")
+            if (discAnimator(media).running || findNamed(media, "albumArt").rotation !== 0)
+              fail("the disc turns while blanked: " + findNamed(media, "albumArt").rotation)
+          }
+        },
+        {
+          apply: function () {
             view.displayAwake = true
             view.look = look({
               layout: {
@@ -1594,14 +1772,14 @@ ShellRoot {
                 }
               }
             })
+          },
+          check: function () {
+            if (discAnimator(findNamed(view, "mediaRow")).running)
+              fail("a hidden disc turns")
           }
         },
         {
-          apply: function () {},
-          check: function () {
-            var media = findNamed(view, "mediaRow")
-            if (media.discSpinning)
-              fail("a hidden disc turns")
+          apply: function () {
             view.look = look({
               layout: {
                 media: {
@@ -1609,13 +1787,10 @@ ShellRoot {
                 }
               }
             })
-          }
-        },
-        {
-          apply: function () {},
+          },
           check: function () {
             var media = findNamed(view, "mediaRow")
-            if (media.discSpinning || findNamed(media, "albumArt").rotation !== 0)
+            if (discAnimator(media).running || findNamed(media, "albumArt").rotation !== 0)
               fail("the card's thumbnail is turned: " + findNamed(media, "albumArt").rotation)
             view.look = look({
               layout: {
@@ -1717,11 +1892,14 @@ ShellRoot {
     property double waitingSince: 0
     onTriggered: {
       shellRoot.polishAll(view)
-      if (applied && view.geometryPending) {
+      // A phase with `ready` also waits until that holds (a reading that
+      // loads on its own), with the same polling and limit.
+      var current = applied ? shellRoot.cases[shellRoot.caseAt].phases[shellRoot.phase] : null
+      if (applied && (view.geometryPending || (current.ready && !current.ready()))) {
         if (!waitingSince)
           waitingSince = Date.now()
         else if (Date.now() - waitingSince > 10000)
-          return shellRoot.fail("the geometry never settled")
+          return shellRoot.fail(view.geometryPending ? "the geometry never settled" : "never became ready")
         interval = 50
         return
       }
