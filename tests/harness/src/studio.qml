@@ -4104,26 +4104,43 @@ Item {
     },
   ]).concat(userPresetSteps()).concat([
     {
-      name: "apply needs a change and no problem on a screen",
+      name: "a problem only at a reference size warns and keeps Apply",
       wait: 0,
       run: function (next) {
         reset()
-        expect(!studio.canApply && !find(studio, "studioApply").enabled, "nothing to apply")
+        // The connected screen and a reference size a quarter lower: the
+        // larger media fits the screen, not the reference.
+        var screen = studio.monitors[0]
+        studio.checker.sizes = [screen, {
+            key: "reference:test",
+            label: "test",
+            reference: true,
+            width: screen.width,
+            height: Math.round(screen.height * 0.75)
+          }]
         studio.commit({
           preset: "foamy",
           layout: {
-            status: {
-              offset: {
-                x: -0.4,
-                y: 0.07
-              }
+            media: {
+              scale: 2
             }
           }
         })
         waitFor(function () {
           return !studio.checker.pending
         }, "the checker", function () {
-          expect(studio.applyBlocked && !studio.canApply, "a problem on a connected screen blocks it")
+          var problems = studio.checker.problems
+          expect(problems.length > 0 && problems.every(function (p) {
+            return p.reference && p.key === "reference:test"
+          }), "a problem at the reference size only: " + json(problems))
+          expect(!studio.applyBlocked && studio.canApply && find(studio, "studioApply").enabled, "Apply stays: " + [studio.applyBlocked, studio.canApply])
+          // It shows, in the warning colour.
+          var bar = find(studio, "studioProblems")
+          expect(bar.visible && Qt.colorEqual(bar.border.color, FoamyPalette.warning) && bar.Accessible.name === studio.problemText(problems[0]), "the warning shows: " + [bar.visible, bar.border.color, bar.Accessible.name])
+          studio.checker.sizes = Qt.binding(function () {
+            return studio.monitors
+          })
+          reset()
           next()
         })
       }
