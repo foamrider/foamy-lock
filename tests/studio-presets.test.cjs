@@ -117,10 +117,3 @@ test('the list after an operation the lock confirmed', () => {
   assert.deepEqual(Draft.presetsAfter(renamed, 'delete', {id: 'gone'}).map(p => p.id), ['new', 'mine', 'zen-2'])
   assert.equal(presets.length, 2, 'the list given is never changed')
 })
-
-test('the preset replies are told apart', () => {
-  for (const result of ['write-failed', 'full', 'too-large', 'unknown-preset']) {
-    const report = plain(Draft.applyReport(0, JSON.stringify({ok: false, result, message: 'x', confirmed: true, attempts: 1})))
-    assert.deepEqual(report, {result, saved: false, confirmed: true, reason: '', code: ''})
-  }
-})

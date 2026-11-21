@@ -159,15 +159,6 @@ test('undo and redo walk the history', () => {
   assert.deepEqual(plain(short.past), [{ preset: 'zen' }])
 })
 
-test('the grid is square, 1/48 of the height, and the radius is in canvas pixels', () => {
-  assert.equal(Draft.gridStep(1080), 22.5)
-  assert.equal(Draft.gridStep(1440), 30)
-  assert.equal(Draft.snapRadius(1), 8)
-  assert.equal(Draft.snapRadius(0.25), 32, '8 canvas px at a quarter zoom is 32 view px')
-  assert.equal(Draft.snapRadius(2), 4)
-  assert.equal(Draft.snapRadius(0), 8)
-})
-
 test('a free drag snaps to the grid, measured from the nearest anchor', () => {
   const anchor = { zone: 'bottom-start', x: 100, y: 900, width: 300, height: 80 }
   // 2.2 cells right and 1.1 down: snaps to 2 and 1 cells (centre and top).

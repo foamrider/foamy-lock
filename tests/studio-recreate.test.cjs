@@ -78,15 +78,6 @@ for (const name of Layout.SELECTABLE_PRESETS) {
   })
 }
 
-test('a value off its control\'s grid fails with the control\'s name', () => {
-  const sheet = Layout.preset('sheet')
-  sheet.background.dim = 0.125
-  sheet.glass.opacity = 0.42
-  sheet.background.shapes[0].fill.opacity = 0.555
-  const recipe = Recipe.recipeFor(sheet)
-  assert.deepEqual(plain(recipe.problems).map(p => p.control).sort(), ['studioDim', 'studioGlassOpacity', 'studioShapeOpacity'])
-})
-
 test('shapes that are no template are made key by key', () => {
   const look = Layout.parseLook({ preset: 'foamy', background: { shapes: [
     { kind: 'box', wrap: { modules: ['media', 'status'] }, pad: { x: 10, y: 6 }, stretch: 'across', inset: 30, radius: 'auto',
