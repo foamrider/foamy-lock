@@ -3,14 +3,15 @@
 //! wl-paste stand-in on PATH. The editor stays read-only (Qt never reads the
 //! clipboard on a change), typing and editing keys, Ctrl+V, Shift+Insert
 //! and middle-click paste, an endless clipboard, a reply that arrives after
-//! an edit or Escape, and authentication starting mid-read (the reply never
-//! lands). The kit's own tests cover its 2 s deadline and that a cancelled
-//! read's wl-paste is gone.
+//! an edit or Escape, authentication starting mid-read (the reply never
+//! lands), and a cancelled read whose wl-paste ignores TERM: kit/clipboard.sh
+//! must kill the whole read, so that wl-paste is gone. The kit's own tests
+//! cover its 2 s deadline.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{app, host};
 
@@ -18,7 +19,7 @@ const SHELL: &str = include_str!("password.qml");
 
 /// wl-paste and clipboard-fixture in one script (bash builtins only, so it
 /// starts fast): `clipboard-fixture MODE` sets what the next paste does;
-/// each paste writes its argv next to the mode file.
+/// each paste writes its argv and pid next to the mode file.
 const STAND_IN: &str = r#"#!/bin/bash
 state=$TEST_CLIPBOARD_STATE
 if [[ ${0##*/} == clipboard-fixture ]]; then
@@ -27,8 +28,10 @@ if [[ ${0##*/} == clipboard-fixture ]]; then
 fi
 mode=$(<"$state")
 printf '%s ' "$@" >"$state.args"
+printf '%s' "$$" >"$state.pid"
 case $mode in
   stream) while :; do printf '%4096s' ''; done ;;
+  ignore) trap '' TERM; sleep 1.5; : >"$state.late"; exec sleep 30 ;;
   delayed) sleep 0.4; printf late ;;
   emoji) printf 'a\xf0\x9f\x98\x80b' ;;
   *) printf s3cret ;;
@@ -59,6 +62,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("password failed on host {}", failed.join(", ")))
+    }
+}
+
+/// True once `pid` is gone or a zombie, within two seconds.
+fn gone(pid: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let state = fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')')
+                    .map(|(_, rest)| rest.trim().to_string())
+            });
+        match state {
+            None => return true,
+            Some(rest) if rest.starts_with('Z') => return true,
+            Some(_) if Instant::now() >= deadline => return false,
+            Some(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
     }
 }
 
@@ -112,6 +134,32 @@ fn run_host(name: &str, shell: &Path) -> Result<(), String> {
         return Err(format!(
             "password failed ({name} {}); log: {}",
             shell.display(),
+            base.display()
+        ));
+    }
+    // The cancelled read's wl-paste ignores TERM: only a kill of the whole
+    // read ends it before its 30 s sleep. Left running, it writes
+    // clipboard-mode.late after 1.5 s, before the kit's 2 s deadline.
+    if state.with_extension("late").exists() {
+        return Err(format!(
+            "the cancelled paste's read kept running past the cancel; log: {}",
+            base.display()
+        ));
+    }
+    let pids: Vec<&str> = output
+        .lines()
+        .filter_map(|line| {
+            line.split_once("FOAMY PASTE PID ")
+                .map(|(_, pid)| pid.trim())
+        })
+        .collect();
+    if pids.len() != 1
+        || pids[0].is_empty()
+        || !pids[0].bytes().all(|b| b.is_ascii_digit())
+        || !gone(pids[0])
+    {
+        return Err(format!(
+            "the cancelled paste's wl-paste is still running ({pids:?}); log: {}",
             base.display()
         ));
     }

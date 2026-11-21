@@ -18,6 +18,7 @@ ShellRoot {
   property var submitted: []
   property int stage: 0
   property double since: 0
+  property string cancelledPid: ""
   readonly property string state: Quickshell.env("TEST_CLIPBOARD_STATE")
 
   function check(ok, label) {
@@ -333,21 +334,44 @@ ShellRoot {
       check(reader.busy, "the paste before authentication starts a bounded read")
       view.authenticatingPassword = true
       check(!input.enabled, "authentication disables the editor")
-      next()
-      return
-    case 16:
-      // A fast failed check: the field is live again before the read answers.
+      // A fast failed check, in the same tick: the field is live again long
+      // before the read answers, so only the cancel can keep the reply out.
       view.authenticatingPassword = false
       view.forcePasswordFocus()
       next()
       return
-    case 17:
+    case 16:
       if (reader.busy || !input.activeFocus)
         return
       check(view.passwordText === "" && !notice.visible, "a paste started before authentication never lands after it: " + JSON.stringify(view.passwordText))
+      // A wl-paste that ignores TERM: the cancel must still end it
+      // (kit/clipboard.sh kills the whole read; password.rs checks the pid).
+      shell.cancelledPid = readFile(state + ".pid")
+      setMode("ignore")
+      next()
+      return
+    case 17:
+      if (!fixture.done)
+        return
+      paste()
       next()
       return
     case 18:
+      // Cancel once this paste's wl-paste runs (it wrote its pid).
+      var pid = readFile(state + ".pid")
+      if (pid === shell.cancelledPid)
+        return
+      key(Qt.Key_Escape)
+      console.log("FOAMY PASTE PID " + pid)
+      next()
+      return
+    case 19:
+      if (reader.busy)
+        return
+      check(view.passwordText === "" && !notice.visible, "a cancelled paste whose wl-paste ignores TERM never lands: " + JSON.stringify(view.passwordText))
+      next()
+      return
+    case 20:
       if (!input.activeFocus)
         return
       type("open")

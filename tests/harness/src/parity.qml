@@ -190,6 +190,17 @@ ShellRoot {
       polishAll(item.children[i])
     item.ensurePolished()
   }
+  // An image still loading changes what its view shows once it is done
+  // (MediaElement shows artwork or its fallback by Image.status).
+  function imageLoading(item) {
+    if (item.fillMode !== undefined && item.status === Image.Loading)
+      return true
+    for (var i = 0; i < item.children.length; i++) {
+      if (imageLoading(item.children[i]))
+        return true
+    }
+    return false
+  }
   function differences(a, b) {
     var found = []
     for (var name in b) {
@@ -247,7 +258,7 @@ ShellRoot {
       var baselineShot = shellRoot.snapshot(reference)
       var diff = shellRoot.differences(shot, baselineShot)
       var both = JSON.stringify([shot, baselineShot])
-      if (current.geometryPending || both !== last) {
+      if (current.geometryPending || both !== last || shellRoot.imageLoading(current) || shellRoot.imageLoading(reference)) {
         last = both
         if (Date.now() - settleSince > 10000) {
           console.error("PARITY_FAIL [" + state.name + "] never settled; current vs baseline:\n  " + diff.join("\n  "))
