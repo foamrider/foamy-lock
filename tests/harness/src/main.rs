@@ -78,12 +78,12 @@
 //! backgrounds show their still frame. `FOAMY_RENDER_OUT` keeps full-size
 //! captures too.
 //!
-//! `studio` runs Lock Studio (studio/) as the app, offscreen, from a root
-//! built like `foamy-lock-helper studio open` builds it, in a temporary HOME:
+//! `studio` runs Lock Studio (studio/) as the app, offscreen, from the root
+//! the bundled `foamy-lock-helper studio open` builds, in a temporary HOME:
 //! the window, focus, drawing, scripted drags (snapping, Shift, Alt, the
 //! password field's limits), resizes and keys compared as look JSON, the
-//! problem checker, captures (paths printed), costs, and `studio raise` over
-//! IPC.
+//! problem checker, captures (each logged as STUDIO_CAPTURE), and
+//! `studio raise` over IPC.
 //!
 //! Host: Omarchy 4.5, the only supported one: `FOAMY_HOST_45`, else
 //! `$OMARCHY_TEST_ROOT/shell`, else `/usr/share/omarchy/shell`.
@@ -118,7 +118,7 @@ fn main() -> ExitCode {
         Some("studio") => studio::run(&args[1..]),
         Some("video") => video::run(&args[1..]),
         _ => Err(format!(
-            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]",
+            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]\n       foamy-lock-harness video [--host {hosts}]",
             hosts = host::CHOICES.join("|")
         )),
     };
