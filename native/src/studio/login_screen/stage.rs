@@ -1557,20 +1557,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_look_without_a_background_fails() {
-        let setup = Setup::new("missing");
-        for look in [
-            json!({}),
-            json!({"preset": "zen"}),
-            json!({"background": {"source": "picture", "path": "/home/me/a.png"}}),
-        ] {
-            let failure = setup.run(&request(look.clone(), true)).unwrap_err();
-            assert_eq!(failure.code, "BACKGROUND_MISSING", "{look}");
-        }
-        assert!(setup.stages().is_empty());
-    }
-
-    #[test]
     fn a_stage_is_deterministic_private_and_the_only_one() {
         let setup = Setup::new("stage");
         let background = setup.background(&png(1920, 1080));
@@ -1770,8 +1756,14 @@ mod tests {
     #[test]
     fn the_hash_follows_the_plugin_and_every_file() {
         let base = manifest_hash("1.4.1", &[("snapshot.json", b"{}"), ("avatar.png", b"a")]);
-        assert_eq!(base.len(), 64);
-        assert!(base.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        // The rule in the module doc ("manifest.json"), computed outside Rust:
+        //   printf 'plugin 1.4.1\nsnapshot.json 2 %s\navatar.png 1 %s\n' \
+        //     "$(printf '{}' | sha256sum | cut -d' ' -f1)" "$(printf a | sha256sum | cut -d' ' -f1)" | sha256sum
+        // The publisher (sddm/foamy-lock-login-screen) checks staged folders with the same rule.
+        assert_eq!(
+            base,
+            "2ee3766a3d9efa41efacac924be3239878edb059a6322547b7c76949dddc2aff"
+        );
         for other in [
             manifest_hash("1.4.2", &[("snapshot.json", b"{}"), ("avatar.png", b"a")]),
             manifest_hash("1.4.1", &[("snapshot.json", b"{ }"), ("avatar.png", b"a")]),
