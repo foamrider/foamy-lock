@@ -149,10 +149,16 @@ test('undo and redo walk the history', () => {
   h = Draft.push(h, Draft.setPreset(h.present, 'zen'))
   assert.equal(Draft.canRedo(h), false)
   assert.equal(Draft.redo(h), h)
-  // The oldest steps go past the limit.
+  // Past the limit the oldest steps go: of 120 edits (each a different
+  // offset), the 100 newest stay; the first kept step is the 20th edit and
+  // the 120th is the present. The helper keeps 100 when it saves the draft.
+  const edit = i => Draft.setOffset({ preset: 'foamy' }, 'clock', { x: i / 1000, y: 0 })
   let long = Draft.history({ preset: 'foamy' })
-  for (let i = 1; i <= 120; i++) long = Draft.push(long, Draft.setOrder({ preset: 'foamy' }, 'clock', (i % 99) + 1 === 0 ? 1 : (i % 99) + 1))
-  assert.ok(long.past.length <= Draft.HISTORY_LIMIT)
+  for (let i = 1; i <= 120; i++) long = Draft.push(long, edit(i))
+  assert.equal(long.past.length, Draft.HISTORY_LIMIT)
+  assert.deepEqual(plain(long.past[0]), plain(edit(20)))
+  assert.deepEqual(plain(long.past.at(-1)), plain(edit(119)))
+  assert.deepEqual(plain(long.present), plain(edit(120)))
   const short = Draft.push(Draft.push(Draft.history({ preset: 'foamy' }), { preset: 'zen' }, 1), { preset: 'dock' }, 1)
   assert.deepEqual(plain(short.past), [{ preset: 'zen' }])
 })
@@ -450,7 +456,11 @@ test('comparisons ignore key order; saving restores the lock\'s order', () => {
     { layout: { media: { order: 1, zone: 'bottom-end' } }, preset: 'foamy' }))
   assert.ok(!Draft.same({ preset: 'foamy' }, { preset: 'zen' }))
   assert.ok(!Draft.same([1, 2], [2, 1]), 'arrays keep their order')
-  assert.equal(Draft.stable({ b: 1, a: { d: [1, { f: 2, e: 3 }], c: null }, u: undefined }), '{"a":{"c":null,"d":[1,{"e":3,"f":2}]},"b":1}')
+  // Nested keys in any order and an undefined key are still the same; a
+  // null is not a 0.
+  assert.ok(Draft.same({ b: 1, a: { d: [1, { f: 2, e: 3 }], c: null }, u: undefined }, { a: { c: null, d: [1, { e: 3, f: 2 }] }, b: 1 }))
+  assert.ok(!Draft.same({ a: { c: null } }, { a: { c: 0 } }))
+  assert.ok(!Draft.same({ a: { d: [1, { e: 3 }] } }, { a: { d: [1, { e: 4 }] } }))
   const h = Draft.push(Draft.history({ preset: 'foamy', glass: { tint: 'solid' } }), { glass: { tint: 'solid' }, preset: 'foamy' })
   assert.equal(h.past.length, 0, 'a reordered entry is no change')
   assert.deepEqual(Object.keys(Draft.ordered({ glass: {}, layout: {}, preset: 'zen', background: {} })), ['preset', 'layout', 'background', 'glass'])
