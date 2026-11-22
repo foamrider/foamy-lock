@@ -474,10 +474,6 @@
   "studio.tint.none": "Clear",
   "studio.tint.accent": "Accent",
   "studio.tint.solid": "Solid",
-  "studio.presetCount": {
-    "one": "%1 preset",
-    "other": "%1 presets"
-  },
   "studio.presetAsk": "Switch to %1?",
   "studio.presetAskBody": {
     "one": "You have %1 change. Keep it on %2, or replace it with the preset as it comes? Either can be undone.",

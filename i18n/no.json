@@ -474,10 +474,6 @@
   "studio.tint.none": "Klart",
   "studio.tint.accent": "Aksent",
   "studio.tint.solid": "Heldekkende",
-  "studio.presetCount": {
-    "one": "%1 forhåndsvalg",
-    "other": "%1 forhåndsvalg"
-  },
   "studio.presetAsk": "Bytte til %1?",
   "studio.presetAskBody": {
     "one": "Du har %1 endring. Vil du beholde den på %2, eller erstatte den med forhåndsvalget slik det er? Begge kan angres.",
