@@ -2871,6 +2871,30 @@ Item {
       }
     },
     {
+      name: "background: a colour typed but not entered is kept when a module is picked on the canvas",
+      wait: 0,
+      run: function (next) {
+        reset()
+        find(studio.library, "studioSceneBackground").clicked()
+        var page = studio.scenePage
+        find(page, "studioSource-color").clicked()
+        var hex = find(page, "studioColorHex")
+        hex.field.focusInput()
+        var typed = [Qt.Key_F, Qt.Key_F, Qt.Key_0, Qt.Key_0, Qt.Key_0, Qt.Key_0]
+        for (var t = 0; t < typed.length; t++)
+          key(typed[t])
+        expect(hex.field.text === "ff0000" && hex.editing, "typed: " + json(hex.field.text))
+        // A press on a module picks it: the background page hides, which
+        // ends the field's edit while the look still uses a colour.
+        expect(canvas.beginMove("media"), "beginMove media")
+        canvas.cancelGesture()
+        Qt.callLater(function () {
+          expectDraft('{"preset":"foamy","background":{"source":"color","color":"#ff0000"}}')
+          next()
+        })
+      }
+    },
+    {
       name: "every text field's menu is in the app's language",
       wait: 0,
       run: function (next) {
