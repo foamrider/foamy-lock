@@ -58,7 +58,7 @@
 //! `$FOAMY_LOCK_SYSTEM_ROOT` (for tests; relative or empty is ignored).
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -324,24 +324,11 @@ pub enum Collation {
 
 /// The daemon's collation. systemd gives services the locale in
 /// `/etc/locale.conf` (`LC_COLLATE`, else `LANG`); without one they run in
-/// the C locale.
+/// the C locale. One that isn't a regular file (a folder) counts as none:
+/// systemd fails to read it and ignores the failure.
 fn collation(root: &Path) -> Result<Collation, Failure> {
-    let path = root.join(LOCALE_CONF);
-    let bytes = match File::open(&path) {
-        Err(error) if absent(&error) => return Ok(Collation::Bytes),
-        file => {
-            let file = file.map_err(io_error(&path))?;
-            foamy_helper::io::read_limited(file, MAX_CONFIG_FILE).map_err(|error| {
-                if foamy_helper::io::is_over_limit(&error) {
-                    Failure::coded(
-                        "IO",
-                        format!("{} is larger than {MAX_CONFIG_FILE} bytes", path.display()),
-                    )
-                } else {
-                    io_error(&path)(error)
-                }
-            })?
-        }
+    let Some(bytes) = read_config(&root.join(LOCALE_CONF))? else {
+        return Ok(Collation::Bytes);
     };
     Ok(collation_of(&String::from_utf8_lossy(&bytes)))
 }
@@ -411,28 +398,50 @@ pub fn compare_names(collation: Collation, a: &[u8], b: &[u8]) -> std::cmp::Orde
 fn effective_config(root: &Path) -> Result<Config, Failure> {
     let mut config = Config::default();
     for rel in config_files(root)? {
-        let path = root.join(&rel);
         // SDDM follows symlinks here and reads only regular files.
-        match fs::metadata(&path) {
-            Err(error) if absent(&error) => continue,
-            Err(error) => return Err(io_error(&path)(error)),
-            Ok(meta) if !meta.is_file() => continue,
-            Ok(_) => {}
-        }
-        let file = File::open(&path).map_err(io_error(&path))?;
-        let bytes = foamy_helper::io::read_limited(file, MAX_CONFIG_FILE).map_err(|error| {
+        let Some(bytes) = read_config(&root.join(&rel))? else {
+            continue;
+        };
+        apply_config(&mut config, &bytes, &format!("/{}", rel.display()));
+    }
+    Ok(config)
+}
+
+/// The bytes of the config file at `path`, symlinks followed, or None when
+/// nothing is there or it isn't a regular file. The type is checked by
+/// path first, so a socket or device is never opened, and again on the
+/// opened file, so a FIFO or folder swapped in between isn't read; the
+/// open doesn't block, so such a FIFO can't hang it.
+fn read_config(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
+    match fs::metadata(path) {
+        Err(error) if absent(&error) => return Ok(None),
+        Err(error) => return Err(io_error(path)(error)),
+        Ok(meta) if !meta.is_file() => return Ok(None),
+        Ok(_) => {}
+    }
+    let opened = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path);
+    let file = match opened {
+        Err(error) if absent(&error) => return Ok(None),
+        file => file.map_err(io_error(path))?,
+    };
+    if !file.metadata().map_err(io_error(path))?.is_file() {
+        return Ok(None);
+    }
+    foamy_helper::io::read_limited(file, MAX_CONFIG_FILE)
+        .map(Some)
+        .map_err(|error| {
             if foamy_helper::io::is_over_limit(&error) {
                 Failure::coded(
                     "IO",
                     format!("{} is larger than {MAX_CONFIG_FILE} bytes", path.display()),
                 )
             } else {
-                io_error(&path)(error)
+                io_error(path)(error)
             }
-        })?;
-        apply_config(&mut config, &bytes, &format!("/{}", rel.display()));
-    }
-    Ok(config)
+        })
 }
 
 /// The installed theme folder.
@@ -1176,6 +1185,65 @@ mod tests {
             let reply = status(&scratch.0).unwrap();
             assert_eq!(reply["state"], state, "{locale}");
             assert_eq!(reply["theme"], effective, "{locale}");
+        }
+    }
+
+    /// A FIFO at `rel` under the scratch root.
+    fn fifo(scratch: &Scratch, rel: &str) {
+        let path = scratch.path(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &path,
+            FileType::Fifo,
+            Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn config_files_that_arent_regular_files_are_skipped_without_blocking() {
+        // A locale.conf that is a folder or a FIFO counts as none (the C
+        // locale), and a FIFO among the drop-ins isn't read.
+        type Setup = fn(&Scratch);
+        let setups: [(&str, Setup); 3] = [
+            ("a folder locale.conf", |s| {
+                fs::create_dir_all(s.path(LOCALE_CONF)).unwrap();
+            }),
+            ("a FIFO locale.conf", |s| fifo(s, LOCALE_CONF)),
+            ("a FIFO drop-in", |s| {
+                s.file(LOCALE_CONF, "LANG=C.UTF-8\n");
+                fifo(s, "etc/sddm.conf.d/60-fifo.conf");
+            }),
+        ];
+        for (name, setup) in setups {
+            let scratch = Scratch::new("login-status-special");
+            sddm(&scratch);
+            theme(&scratch);
+            select(&scratch, "etc/sddm.conf.d/50-foamy-lock.conf", THEME);
+            select(&scratch, "etc/sddm.conf.d/50_override.conf", "omarchy");
+            setup(&scratch);
+            let root = scratch.0.clone();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(status(&root));
+            });
+            let reply = match receiver.recv_timeout(std::time::Duration::from_secs(10)) {
+                Ok(reply) => reply.unwrap_or_else(|failure| panic!("{name}: {failure}")),
+                Err(_) => {
+                    // Let a read blocked on a FIFO return before failing.
+                    for rel in [LOCALE_CONF, "etc/sddm.conf.d/60-fifo.conf"] {
+                        let _ = fs::OpenOptions::new()
+                            .write(true)
+                            .custom_flags(libc::O_NONBLOCK)
+                            .open(scratch.path(rel));
+                    }
+                    panic!("{name}: status blocked");
+                }
+            };
+            assert_eq!(reply["state"], "overridden", "{name}: {reply}");
+            assert_eq!(reply["theme"], "omarchy", "{name}: {reply}");
         }
     }
 

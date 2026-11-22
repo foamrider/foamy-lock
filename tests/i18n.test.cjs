@@ -34,61 +34,74 @@ test('every literal studio key the Studio QML uses is in the catalogs', () => {
   }
 });
 
+// Keys the app builds from the lock's names (modules, zones, styles,
+// presets, sources).
+const built = [...Layout.ELEMENTS.map(n => 'module.' + n), ...Layout.ZONES.map(z => 'zone.' + z),
+  ...[...new Set(Object.values(Layout.STYLES).flat())].map(s => 'style.' + s), ...Layout.SELECTABLE_PRESETS.map(p => 'preset.' + p),
+  ...Layout.BACKGROUND_SOURCES.map(s => 'source.' + s), ...Layout.SCREENS.map(s => 'screens.' + s),
+  // The background page's choices (Draft.SOURCE_CHOICES) and colour swatches (ScenePage.qml).
+  ...['omarchy', 'picture', 'color', 'animation'].map(s => 'source.' + s), ...Layout.THEME_COLORS.map(c => 'color.' + c),
+  ...['move', 'nudge', 'zone', 'scale', 'hide', 'show', 'select', 'free', 'axis', 'undo', 'redo', 'panes', 'help', 'quit'].flatMap(k => ['key.' + k, 'key.' + k + '.keys']),
+  ...['password-overlap', 'password-covered', 'password-offscreen', 'password-high', 'password-missing', 'element-offscreen', 'element-overlap'].map(c => 'problem.' + c),
+  ...Layout.SHAPE_TEMPLATES.map(d => 'decor.' + d), ...Layout.GLASS_TINTS.map(t => 'tint.' + t),
+  ...['NO_SESSION_BUS', 'PORTAL_UNAVAILABLE', 'PORTAL_FAILED', 'UNSUPPORTED'].map(c => 'pick.' + c),
+  // Apply and Preview results (StudioWindow.resultText).
+  ...['invalid-json', 'unsupported', 'no-entry', 'unexpected', 'not-ready', 'not-running', 'target-not-found', 'function-not-found',
+    'no-omarchy-shell', 'failed', 'locked.apply', 'locked.preview', 'write-failed', 'full', 'too-large', 'unknown-preset',
+    'not-responding.preset'].map(r => 'result.' + r),
+  // The tips (Tips.qml).
+  ...['mugshot', 'drag', 'keys'].map(t => 'tip.' + t),
+  // Each element's own keys (Inspector.qml): their values, and the status items.
+  ...Layout.ELEMENT_OPTIONS.password.reveal.values.map(v => 'reveal.' + v),
+  ...Layout.ELEMENT_OPTIONS.password.mask.values.map(v => 'mask.' + v),
+  ...Layout.ELEMENT_OPTIONS.password.hint.values.map(v => 'hintTone.' + v),
+  ...Layout.ELEMENT_OPTIONS.password.textAlign.values.map(v => 'textAlign.' + v),
+  ...['zone', ...Layout.ALIGNS].map(a => 'align.' + a),
+  ...['width', 'height', 'textSize'].map(k => 'field.' + k),
+  ...Layout.ELEMENT_OPTIONS.weather.details.values.map(v => 'details.' + v),
+  ...Layout.STATUS_ITEMS.map(i => 'item.' + i),
+  // Cover art (Inspector.qml): each mode's name and note.
+  ...[...require('../Model.js').COVER_ART_MODES, 'custom'].flatMap(m => ['coverArt.' + m, 'coverArt.note.' + m]),
+  // The video card (ScenePage.qml): the motions, the limits, problems and failures it names.
+  ...Layout.MOTIONS.map(m => 'motion.' + m),
+  ...['input-too-large', 'input-too-wide'].map(c => 'video.limit.' + c),
+  ...['decode-failed', 'unsupported-format', 'video-missing', 'decoder-unavailable'].map(c => 'video.problem.' + c),
+  ...['busy', 'job-timeout', 'output-too-large'].map(c => 'video.failed.' + c),
+  // The login screen (LoginSection.qml, StudioWindow.loginCopyBody): states, reasons, results, what is left out.
+  ...['checking', 'error', 'not-installed', 'current', 'outdated', 'installed', 'overridden', 'broken'].flatMap(s => ['login.detail.' + s, ...(s === 'overridden' ? [] : ['login.state.' + s])]),
+  ...['timeout', 'start-failed', 'unexpected', 'not-possible', 'BACKGROUND_MISSING', 'NOT_OURS', 'BUNDLE_INVALID',
+    'NO_RUNTIME_DIR', 'BUSY', 'TIMEOUT', 'IO', 'INVALID_REQUEST', 'ROLLBACK_FAILED', 'lock-status'].map(c => 'login.reason.' + c),
+  ...['copy', 'restore'].flatMap(a => ['done', 'unconfirmed', 'failed', 'failedNothing'].map(r => `login.result.${a}.${r}`)),
+  ...['cancelled', 'denied'].map(r => 'login.result.' + r),
+  ...['media', 'weather', 'status', 'system', 'video', 'fingerprint'].map(k => 'login.leftOut.' + k)];
+
 test('every studio key built from the lock\'s tables is in the catalogs', () => {
-  // Keys the app builds from the lock's names (modules, zones, styles,
-  // presets, sources).
-  const built = [...Layout.ELEMENTS.map(n => 'module.' + n), ...Layout.ZONES.map(z => 'zone.' + z),
-    ...[...new Set(Object.values(Layout.STYLES).flat())].map(s => 'style.' + s), ...Layout.SELECTABLE_PRESETS.map(p => 'preset.' + p),
-    ...Layout.BACKGROUND_SOURCES.map(s => 'source.' + s), ...Layout.SCREENS.map(s => 'screens.' + s),
-    // The background page's choices (Draft.SOURCE_CHOICES) and colour swatches (ScenePage.qml).
-    ...['omarchy', 'picture', 'color', 'animation'].map(s => 'source.' + s), ...Layout.THEME_COLORS.map(c => 'color.' + c),
-    ...['move', 'nudge', 'zone', 'scale', 'hide', 'show', 'select', 'free', 'axis', 'undo', 'redo', 'panes', 'help', 'quit'].flatMap(k => ['key.' + k, 'key.' + k + '.keys']),
-    ...['password-overlap', 'password-covered', 'password-offscreen', 'password-high', 'password-missing', 'element-offscreen', 'element-overlap'].map(c => 'problem.' + c),
-    ...Layout.SHAPE_TEMPLATES.map(d => 'decor.' + d), ...Layout.GLASS_TINTS.map(t => 'tint.' + t),
-    ...['NO_SESSION_BUS', 'PORTAL_UNAVAILABLE', 'PORTAL_FAILED', 'UNSUPPORTED'].map(c => 'pick.' + c),
-    // Apply and Preview results (StudioWindow.resultText).
-    ...['invalid-json', 'unsupported', 'no-entry', 'unexpected', 'not-ready', 'not-running', 'target-not-found', 'function-not-found',
-      'no-omarchy-shell', 'failed', 'locked.apply', 'locked.preview', 'write-failed', 'full', 'too-large', 'unknown-preset',
-      'not-responding.preset'].map(r => 'result.' + r),
-    // The tips (Tips.qml).
-    ...['mugshot', 'drag', 'keys'].map(t => 'tip.' + t),
-    // Each element's own keys (Inspector.qml): their values, and the status items.
-    ...Layout.ELEMENT_OPTIONS.password.reveal.values.map(v => 'reveal.' + v),
-    ...Layout.ELEMENT_OPTIONS.password.mask.values.map(v => 'mask.' + v),
-    ...Layout.ELEMENT_OPTIONS.password.hint.values.map(v => 'hintTone.' + v),
-    ...Layout.ELEMENT_OPTIONS.password.textAlign.values.map(v => 'textAlign.' + v),
-    ...['zone', ...Layout.ALIGNS].map(a => 'align.' + a),
-    ...['width', 'height', 'textSize'].map(k => 'field.' + k),
-    ...Layout.ELEMENT_OPTIONS.weather.details.values.map(v => 'details.' + v),
-    ...Layout.STATUS_ITEMS.map(i => 'item.' + i),
-    // Cover art (Inspector.qml): each mode's name and note.
-    ...[...require('../Model.js').COVER_ART_MODES, 'custom'].flatMap(m => ['coverArt.' + m, 'coverArt.note.' + m]),
-    // The video card (ScenePage.qml): the motions, the limits, problems and failures it names.
-    ...Layout.MOTIONS.map(m => 'motion.' + m),
-    ...['input-too-large', 'input-too-wide'].map(c => 'video.limit.' + c),
-    ...['decode-failed', 'unsupported-format', 'video-missing', 'decoder-unavailable'].map(c => 'video.problem.' + c),
-    ...['busy', 'job-timeout', 'output-too-large'].map(c => 'video.failed.' + c),
-    // The login screen (LoginSection.qml, StudioWindow.loginCopyBody): states, reasons, results, what is left out.
-    ...['checking', 'error', 'not-installed', 'current', 'outdated', 'installed', 'overridden', 'broken'].flatMap(s => ['login.detail.' + s, ...(s === 'overridden' ? [] : ['login.state.' + s])]),
-    ...['timeout', 'start-failed', 'unexpected', 'not-possible', 'BACKGROUND_MISSING', 'NOT_OURS', 'BUNDLE_INVALID',
-      'NO_RUNTIME_DIR', 'BUSY', 'TIMEOUT', 'IO', 'INVALID_REQUEST', 'ROLLBACK_FAILED', 'lock-status'].map(c => 'login.reason.' + c),
-    ...['copy', 'restore'].flatMap(a => ['done', 'unconfirmed', 'failed', 'failedNothing'].map(r => `login.result.${a}.${r}`)),
-    ...['cancelled', 'denied'].map(r => 'login.result.' + r),
-    ...['media', 'weather', 'status', 'system', 'video', 'fingerprint'].map(k => 'login.leftOut.' + k)];
   for (const key of built) assert.ok(Object.hasOwn(I.en, 'studio.' + key), `studio.${key}`);
 });
 
+// The shapes page (ScenePage.qml) and the shapes' advice (StudioWindow.problemText).
+const shapeKeys = [...['around', 'aroundModule'].map(d => 'decor.' + d), ...Layout.SHAPE_KINDS.map(k => 'shape.kind.' + k),
+  ...Layout.FRAME_STYLES.map(s => 'shape.style.' + s), ...Layout.SHAPE_EDGES.map(e => 'shape.edge.' + e),
+  ...['zones', 'modules', 'none'].map(m => 'shape.wrap.' + m), ...Layout.SHAPE_FILLS.map(f => 'shape.fill.' + f),
+  ...['none', ...Layout.SHAPE_BORDERS].map(b => 'shape.border.' + b), ...['min', 'max', 'fillPast'].map(b => 'shape.' + b),
+  ...['shape-straddles', 'shape-outside-frame', 'frost-overlap', 'shape-empty'].map(c => 'problem.' + c)];
+
 test('every shape key is in the catalogs', () => {
-  // The shapes page (ScenePage.qml) and the shapes' advice (StudioWindow.problemText).
-  const shapeKeys = [...['around', 'aroundModule'].map(d => 'decor.' + d), ...Layout.SHAPE_KINDS.map(k => 'shape.kind.' + k),
-    ...Layout.FRAME_STYLES.map(s => 'shape.style.' + s), ...Layout.SHAPE_EDGES.map(e => 'shape.edge.' + e),
-    ...['zones', 'modules', 'none'].map(m => 'shape.wrap.' + m), ...Layout.SHAPE_FILLS.map(f => 'shape.fill.' + f),
-    ...['none', ...Layout.SHAPE_BORDERS].map(b => 'shape.border.' + b), ...['min', 'max', 'fillPast'].map(b => 'shape.' + b),
-    ...['shape-straddles', 'shape-outside-frame', 'frost-overlap', 'shape-empty'].map(c => 'problem.' + c)];
   for (const key of shapeKeys) assert.ok(Object.hasOwn(I.en, 'studio.' + key), `studio.${key}`);
 });
 
-test('every string the lock\'s QML asks for is in both catalogs', () => {
+test('every studio key in the catalogs is one Lock Studio asks for', () => {
+  // A key is asked for when a Studio source names it in full, or when one of
+  // the lists above builds it.
+  const asked = new Set([...built, ...shapeKeys].map(key => 'studio.' + key));
+  const sources = fs.readdirSync(path.join(root, 'studio')).filter(name => /\.(qml|js)$/.test(name)).map(name => path.join('studio', name));
+  for (const file of sources) {
+    for (const match of read(file).matchAll(/["'`](studio\.[\w.-]+)["'`]/g)) asked.add(match[1]);
+  }
+  for (const key of Object.keys(I.en).filter(key => key.startsWith('studio.'))) assert.ok(asked.has(key), `no Lock Studio source asks for: ${key}`);
+});
+
+test('the lock\'s catalog texts are exactly the ones its QML asks for', () => {
   const elements = path.join(root, 'elements');
   const files = ['Service.qml', 'LockView.qml', 'Artwork.qml', ...qmlFiles('elements'),
     ...fs.readdirSync(elements, { withFileTypes: true }).filter(entry => entry.isDirectory()).flatMap(entry => qmlFiles(path.join('elements', entry.name))),
@@ -126,6 +139,8 @@ test('every string the lock\'s QML asks for is in both catalogs', () => {
     assert.ok(Object.hasOwn(I.en, key), `${file}: not in en.json: ${key}`);
     assert.ok(Object.hasOwn(I.no, key), `${file}: not in no.json: ${key}`);
   }
+  // The other direction: a lock key that nothing above asks for is stale.
+  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key), `no lock QML asks for: ${key}`);
 });
 
 test('a key named like an Object member is not a translation', () => {

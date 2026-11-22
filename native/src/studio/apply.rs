@@ -19,8 +19,10 @@
 //!
 //! **stdout** (exit 0 whatever the lock said): `{"ok": <saved>, "result":
 //! <result>, "message": "<English>", "confirmed": <bool>, "attempts": 1 |
-//! 2}`, plus `"reason"` for `invalid` and `"detail"` (the raw text) for
-//! `unexpected` and `failed`. `ok` is true for `ok` and `unchanged`.
+//! 2}`, plus `"reason"` for `invalid` and `"detail"` (the first line of
+//! the raw text) for `unexpected` and `failed`. Each answer is read from
+//! its first line, as Draft.previewReport does. `ok` is true for `ok` and
+//! `unchanged`.
 //! `confirmed` is true when the outcome is certain: the look is saved, or it
 //! certainly wasn't (a refusal from the lock, or a failure that comes
 //! before anything runs). After a retry only `ok`, `unchanged` and the
@@ -176,10 +178,12 @@ impl Answer {
     }
 }
 
+/// The first line of the trimmed output, trimmed, as Draft.previewReport
+/// reads it.
 fn first_line(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
-    let text = text.trim();
-    text.chars().take(500).collect()
+    let line = text.trim().split('\n').next().unwrap_or_default().trim();
+    line.chars().take(500).collect()
 }
 
 /// Classifies one `omarchy-shell` run.
@@ -399,6 +403,14 @@ mod tests {
             (Some("unexpected"), Some("something new"))
         );
         assert_eq!(reply["confirmed"], false);
+        // Only the first line is the answer, as Studio reads it.
+        let (reply, _) = run(&["printf '\\nok\\nnote: written\\n'"]);
+        assert_eq!(
+            (reply["result"].as_str(), reply["confirmed"].as_bool()),
+            (Some("ok"), Some(true))
+        );
+        let (reply, _) = run(&["printf 'something new\\nmore\\n'"]);
+        assert_eq!(reply["detail"], "something new");
     }
 
     #[test]
@@ -440,6 +452,11 @@ mod tests {
         }
         let (reply, _) = run(&["echo 'OMARCHY_PATH is not set' >&2; exit 1"]);
         assert_eq!(reply["detail"], "OMARCHY_PATH is not set");
+        let (reply, _) = run(&["printf 'Target not found.\\nhint\\n' >&2; exit 1"]);
+        assert_eq!(
+            (reply["result"].as_str(), reply["confirmed"].as_bool()),
+            (Some("target-not-found"), Some(true))
+        );
     }
 
     #[test]
