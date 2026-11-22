@@ -126,6 +126,8 @@ test('every string the lock\'s QML asks for is in both catalogs', () => {
     assert.ok(Object.hasOwn(I.en, key), `${file}: not in en.json: ${key}`);
     assert.ok(Object.hasOwn(I.no, key), `${file}: not in no.json: ${key}`);
   }
+  // The other direction: a lock key that nothing above asks for is stale.
+  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key), `no lock QML asks for: ${key}`);
 });
 
 test('a key named like an Object member is not a translation', () => {
