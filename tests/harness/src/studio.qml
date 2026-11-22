@@ -5,6 +5,7 @@
 // JSON, captures the window and finally waits for the
 // harness to raise the window over IPC. Written by tests/harness (studio).
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
@@ -2867,6 +2868,27 @@ Item {
           expectDraft('{"preset":"foamy","background":{"source":"color","color":"#ff0000"}}')
           next()
         })
+      }
+    },
+    {
+      name: "every text field's menu is in the app's language",
+      wait: 0,
+      run: function (next) {
+        var expected = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"].map(function (text) {
+          return FoamyI18n.t(text)
+        })
+        // The number fields (offsets, a shape's sizes), the custom colour
+        // and the preset name.
+        var editors = findAll(studio, "safeEditor")
+        expect(editors.length >= 4, editors.length + " text fields")
+        for (var i = 0; i < editors.length; i++) {
+          var menu = editors[i].Controls.ContextMenu.menu, labels = []
+          for (var m = 0; m < menu.count; m++)
+            if (menu.itemAt(m).text)
+              labels.push(menu.itemAt(m).text)
+          expect(json(labels) === json(expected), "the menu of " + editors[i].Accessible.name + ": " + json(labels))
+        }
+        next()
       }
     },
     {

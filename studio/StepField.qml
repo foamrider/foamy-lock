@@ -92,6 +92,7 @@ FocusScope {
       rightPadding: FoamyStyle.gapSmall
       horizontalAlignment: Text.AlignHCenter
       maximumLength: 7
+      translate: FoamyI18n.t
       foreground: FoamyPalette.text
       accent: FoamyPalette.accent
       Accessible.name: field.name
