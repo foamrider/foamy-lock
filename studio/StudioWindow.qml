@@ -627,10 +627,13 @@ FocusScope {
       }
     }
     function onCoverArtDone(report, mode) {
+      var text = studio.resultText(report, "coverArt")
       studio.notice = {
         kind: studio.resultKind(report),
-        text: studio.resultText(report, "coverArt")
+        text: text
       }
+      if (text !== "")
+        inspectorPage.coverArtFailed()
     }
     // A save that Apply waits for goes on to Apply (the draft is then based
     // on that preset); a refusal stops there, and the draft stays.

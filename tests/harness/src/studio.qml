@@ -2200,15 +2200,19 @@ Item {
               calls = fakeCalls()
               cover.changed("custom")
               expect(fakeCalls() === calls && !studio.sources.coverArtBusy, "custom writes nothing")
+              // A refused pick shows the lock's setting again at once.
               writeFile(fake + "/cover-mode", "locked\n")
-              cover.changed("off")
+              cover.select("off")
+              expect(cover.shownValue === "off", "the pick shows while it saves: " + cover.shownValue)
               waitFor(savingDone, "setCoverArt locked", function () {
                 expect(fakeCall(calls + 1).join(" ") === "foamy.lock setCoverArt off", "the call: " + fakeCall(calls + 1))
                 expect(studio.notice.kind === "warning" && studio.notice.text === FoamyI18n.t("studio.result.locked.apply"), "locked: " + json(studio.notice))
+                expect(cover.value === "custom" && cover.shownValue === "custom", "locked: the setting shows: " + cover.shownValue)
                 writeFile(fake + "/cover-mode", "function-not-found\n")
-                cover.changed("off")
+                cover.select("off")
                 waitFor(savingDone, "an older lock", function () {
                   expect(studio.notice.kind === "error" && studio.notice.text === FoamyI18n.t("studio.coverArt.older"), "older: " + json(studio.notice))
+                  expect(cover.value === "custom" && cover.shownValue === "custom", "older: the setting shows: " + cover.shownValue)
                   writeFile(fake + "/cover-mode", "ok\n")
                   writeEntry({})
                   waitFor(function () {
