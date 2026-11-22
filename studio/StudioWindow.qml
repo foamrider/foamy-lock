@@ -315,7 +315,9 @@ FocusScope {
     nameTarget = preset ? preset.id : ""
     nameDefault = preset ? preset.name : Draft.uniqueName(FoamyI18n.t("studio.presetName.default", basisLabel), userPresets)
     nameAsked = mode
-    nameField.show()
+    // Also drops the error of the last question's name (an Enter on an
+    // invalid one, or the edit that closing the question ended).
+    nameField.cancelEdit()
     nameField.field.selectAll()
     nameField.field.focusInput()
   }

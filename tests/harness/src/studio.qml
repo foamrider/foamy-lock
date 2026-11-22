@@ -1296,6 +1296,41 @@ Item {
         }
       },
       {
+        name: "user presets: the name question opens again without an old error",
+        wait: 0,
+        run: function (next) {
+          reset()
+          studio.commit({
+            preset: "corner",
+            background: {
+              dim: 0.5
+            }
+          })
+          waitFor(settled, "the checker", function () {
+            var field = nameField(), save = find(studio, "studioNameSave")
+            var expected = FoamyI18n.t("studio.presetName.default", studio.presetLabel("corner"))
+            // Typed keys: the selected name goes, and the field is edited.
+            studio.apply()
+            key(Qt.Key_Backspace)
+            expect(field.field.text === "" && field.editing && !save.enabled, "the name cleared: " + json(field.field.text))
+            find(studio, "studioNameCancel").clicked()
+            expect(studio.nameAsked === "", "cancelled")
+            studio.apply()
+            expect(studio.nameAsked === "new" && field.field.text === expected && field.error === "" && save.enabled, "asked again after Cancel: " + [json(field.field.text), json(field.error), save.enabled])
+            // Enter on an empty name shows why; the question stays.
+            key(Qt.Key_Backspace)
+            key(Qt.Key_Return)
+            expect(studio.nameAsked === "new" && field.error === FoamyI18n.t("studio.presetName.invalid"), "Enter on an empty name: " + json(field.error))
+            find(studio, "studioNameCancel").clicked()
+            studio.apply()
+            expect(field.field.text === expected && field.error === "" && save.enabled, "asked again after a refused Enter: " + [json(field.field.text), json(field.error), save.enabled])
+            find(studio, "studioNameCancel").clicked()
+            expectDraft('{"preset":"corner","background":{"dim":0.5}}')
+            next()
+          })
+        }
+      },
+      {
         name: "user presets: Apply on a built-in preset with changes asks for a name",
         wait: 0,
         run: function (next) {
