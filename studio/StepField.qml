@@ -98,32 +98,38 @@ FocusScope {
       accent: FoamyPalette.accent
       Accessible.name: field.name
 
-      // Shows the value whenever it isn't being typed in, and typing starts
-      // from it: Qt's default restore mode would put back the text the field
-      // had when it last lost the keys (an older value).
+      // A number typed since the field last showed its value.
+      property bool dirty: false
+
+      // Shows the value until a number is typed, also while the field has
+      // the keys: a value that changes meanwhile (an Undo after Enter) shows,
+      // so leaving the field never sends an older one back. Qt's default
+      // restore mode would put back an older text when typing starts.
       Binding on text {
         value: field.format(field.value)
-        when: !input.inputActiveFocus
+        when: !input.dirty
         restoreMode: Binding.RestoreNone
       }
+      onTextEdited: dirty = true
       onInputActiveFocusChanged: if (inputActiveFocus)
         selectAll()
       onEditingFinished: {
         var steps = field.parse(text)
         if (!isNaN(steps) && steps !== field.value)
           field.committed(steps)
-        else
-          text = field.format(field.value)
+        // The value shows again: a refused or unchanged number goes.
+        dirty = false
       }
       onKeyPressed: function (event) {
         if (event.key === Qt.Key_Escape) {
-          text = field.format(field.value)
+          dirty = false
           selectAll()
           event.accepted = true
         } else if (field.keyStep(event)) {
           event.accepted = true
           // After the caller has taken the new value.
           Qt.callLater(function () {
+            input.dirty = false
             input.text = field.format(field.value)
             input.selectAll()
           })

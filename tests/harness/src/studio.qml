@@ -506,6 +506,12 @@ Item {
       keyEvents = Qt.createQmlObject("import QtTest\nTestEvent {}", studio, "keyEvents")
     expect(keyEvents.keyClick(code, modifiers === undefined ? Qt.NoModifier : modifiers, -1), "key " + code + " delivered")
   }
+  // A real left click in the middle of `item`, through the window.
+  function click(item) {
+    if (!keyEvents)
+      keyEvents = Qt.createQmlObject("import QtTest\nTestEvent {}", studio, "keyEvents")
+    expect(keyEvents.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1), "click on " + item.objectName + " delivered")
+  }
   // The shown item under `item` whose text is `text`, or null.
   function shownText(item, text) {
     if (!item || !item.visible)
@@ -2198,6 +2204,30 @@ Item {
             next()
           })
         }, 5000)
+      }
+    },
+    {
+      name: "inspector: an Undo clicked after Enter stays when the number field loses the keys",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        editor.forceActiveFocus()
+        key(Qt.Key_2)
+        key(Qt.Key_Return)
+        expect(x.value === 2 && editor.activeFocus, "entered, the keys still in the field: " + x.value)
+        // A click on the toolbar's Undo leaves the keys in the field.
+        click(find(studio, "studioUndo"))
+        expect(x.value === 0 && editor.activeFocus, "undone, the keys still in the field: " + x.value)
+        expect(editor.text === x.format(0), "the field shows the undone value: " + json(editor.text))
+        key(Qt.Key_Tab)
+        expect(!editor.activeFocus, "Tab takes the keys out of the field")
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the Undo stays, Redo kept: " + json(studio.history.present))
+        expectDraft('{"preset":"foamy"}')
+        canvas.forceActiveFocus()
+        next()
       }
     },
     {
