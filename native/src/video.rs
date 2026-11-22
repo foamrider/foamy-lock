@@ -929,7 +929,8 @@ fn prune_clips(dir: &Path, keep: usize, spare: &str) -> Result<(), Fail> {
 
 /// Removes staging directories left by killed jobs: `.job-*` (only under
 /// the conversion lock, which every conversion holds), `.probe-*` once a
-/// minute old.
+/// minute old. One that cannot be removed is named on stderr and the job
+/// goes on (`store::remove_abandoned`).
 fn reclaim(dir: &Path, jobs: bool) -> Result<(), Fail> {
     for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
@@ -945,7 +946,7 @@ fn reclaim(dir: &Path, jobs: bool) -> Result<(), Fail> {
         if (jobs && store::matches_staging(&name, ".job-"))
             || (old && store::matches_staging(&name, ".probe-"))
         {
-            let _ = fs::remove_dir_all(entry.path());
+            store::remove_abandoned(&entry.path());
         }
     }
     Ok(())

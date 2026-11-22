@@ -63,15 +63,22 @@ impl Dir {
 
     /// Every stdout line, parsed; the last is the reply.
     fn run(&self, kind: &str, request: &Value) -> Vec<Value> {
-        let mut child = self.command(kind).spawn().unwrap();
+        self.run_logged(kind, request).0
+    }
+
+    /// `run`, and what the helper wrote to stderr.
+    fn run_logged(&self, kind: &str, request: &Value) -> (Vec<Value>, String) {
+        let mut command = self.command(kind);
+        let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
         writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(0));
-        String::from_utf8(output.stdout)
+        let lines = String::from_utf8(output.stdout)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+            .collect();
+        (lines, String::from_utf8(output.stderr).unwrap())
     }
 
     fn reply(&self, kind: &str, path: &Path, size: (u32, u32)) -> Value {
@@ -586,4 +593,76 @@ fn at_most_three_clips_are_kept() {
     for clip in &clips[1..] {
         assert!(Path::new(clip).exists(), "{clip}");
     }
+}
+
+/// Gives directories their write permission back when dropped, before the
+/// test's `Dir` removes everything.
+struct Writable(Vec<PathBuf>);
+
+impl Drop for Writable {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
+/// `stderr` has one line for each of `leftovers`, naming it.
+fn assert_named(stderr: &str, leftovers: &[&PathBuf]) {
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), leftovers.len(), "stderr: {stderr:?}");
+    for leftover in leftovers {
+        let name = leftover.to_str().unwrap();
+        assert_eq!(
+            lines.iter().filter(|line| line.contains(name)).count(),
+            1,
+            "{name} in stderr: {stderr:?}"
+        );
+    }
+}
+
+#[test]
+fn a_leftover_that_cannot_be_removed_is_named_on_stderr() {
+    if !usable() {
+        return;
+    }
+    let dir = Dir::new("stuck");
+    let source = dir.make(
+        "clip.mp4",
+        &lavfi("testsrc2=size=32x18:rate=10:duration=0.5"),
+        &H264,
+    );
+    // What a killed conversion and a killed probe left, emptied by no one:
+    // their mode lets this user list them but not delete what is inside (a
+    // mode changed by hand or an I/O error does that). The probe's is older
+    // than the minute after which it counts as abandoned.
+    fs::create_dir_all(dir.video()).unwrap();
+    fs::set_permissions(dir.video(), fs::Permissions::from_mode(0o700)).unwrap();
+    let job = dir.video().join(".job-abcdefgh");
+    let probe = dir.video().join(".probe-abcdefgh");
+    let _writable = Writable(vec![job.clone(), probe.clone()]);
+    for leftover in [&job, &probe] {
+        fs::create_dir(leftover).unwrap();
+        fs::write(leftover.join("poster.png"), b"partial").unwrap();
+        fs::set_permissions(leftover, fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    fs::File::open(&probe)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(120))
+        .unwrap();
+
+    // A probe still makes its poster; it reclaims only `.probe-*`.
+    let (lines, stderr) = dir.run_logged("video-probe", &request(&source, (32, 18)));
+    let reply = lines.last().unwrap();
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert!(Path::new(reply["poster"].as_str().unwrap()).is_file());
+    assert_named(&stderr, &[&probe]);
+    // A conversion still makes its clip and names both.
+    let (lines, stderr) = dir.run_logged("video-convert", &request(&source, (32, 18)));
+    let reply = lines.last().unwrap();
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert!(Path::new(reply["clip"].as_str().unwrap()).is_file());
+    assert_named(&stderr, &[&job, &probe]);
+    // Both stay for the next job to try again.
+    assert!(job.is_dir() && probe.is_dir());
 }
