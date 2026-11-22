@@ -3905,7 +3905,16 @@ Item {
         expect(find(studio, "studioResetPreset").text === FoamyI18n.t("studio.reset.preset", FoamyI18n.t("studio.preset.corner")), "the preset's choice names it")
         expect(find(studio, "studioResetSaved").activeFocus, "Last saved look has the keyboard")
         expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, ""), "keys behind it do nothing")
-        capture("studio-reset", next)
+        // The canvas loads the corner preset's wallpaper in the background:
+        // the picture waits for it, so every run shows the same canvas.
+        var wallpaper = find(view, "lockWallpaper")
+        waitFor(function () {
+          return wallpaper.status === Image.Ready
+        }, function () {
+          return "the canvas's wallpaper (status " + wallpaper.status + ", " + wallpaper.source + ")"
+        }, function () {
+          capture("studio-reset", next)
+        })
       }
     },
     {
