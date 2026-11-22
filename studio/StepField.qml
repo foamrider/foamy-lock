@@ -7,7 +7,8 @@ import "kit"
 // one decimal); committed(steps) asks for a change. Typing a number and
 // Enter (or leaving the field) commits it; Esc puts the value back.
 // Up/Down step by one, Page Up/Down by five, on the field and on the
-// buttons alike. Never takes the keyboard by itself.
+// buttons alike. Never takes the keyboard by itself. A refused paste says
+// why under the row until the next edit.
 FocusScope {
   id: field
 
@@ -20,7 +21,7 @@ FocusScope {
 
   signal committed(real value)
 
-  implicitHeight: FoamyStyle.controlHeight - 6
+  implicitHeight: row.height + (pasteError.visible ? pasteError.anchors.topMargin + pasteError.implicitHeight : 0)
   implicitWidth: row.implicitWidth
 
   Accessible.role: Accessible.SpinBox
@@ -59,7 +60,7 @@ FocusScope {
 
   Row {
     id: row
-    height: parent.height
+    height: FoamyStyle.controlHeight - 6
     spacing: FoamyStyle.gapTiny
 
     Text {
@@ -146,6 +147,26 @@ FocusScope {
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.bodySmall
     }
+  }
+
+  // Too large, timed out or not plain text: the kit's field reports it and
+  // leaves showing it to the caller. Its text changes clear it.
+  Text {
+    id: pasteError
+    readonly property string message: input.pasteError !== "" ? FoamyI18n.t(input.pasteError) : ""
+    visible: message !== ""
+    anchors.top: row.bottom
+    anchors.topMargin: FoamyStyle.gapTiny
+    width: row.width
+    text: message
+    textFormat: Text.PlainText
+    horizontalAlignment: Text.AlignLeft
+    wrapMode: Text.WordWrap
+    color: FoamyPalette.onSurface(FoamyPalette.error)
+    font.family: FoamyStyle.fontFamily
+    font.pixelSize: FoamyStyle.font.caption
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: message
   }
 
   component StepButton: Rectangle {

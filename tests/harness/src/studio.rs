@@ -20,8 +20,9 @@
 //!
 //! Saving runs for real against a stand-in: a fake `omarchy-shell` first on
 //! PATH (`FAKE_SHELL`; the harness refuses to start the app unless the
-//! fake `omarchy-shell` and `pkexec` come first), whose answer the driver
-//! sets. The app's draft, Apply and Preview go through the real helper's
+//! fake `omarchy-shell`, `pkexec` and `wl-paste` come first), whose answer
+//! the driver sets. The fake `wl-paste` holds more text than a paste may
+//! take, so a paste is refused. The app's draft, Apply and Preview go through the real helper's
 //! `studio` subcommands into the temporary HOME. The driver checks every Apply
 //! result (the retry when the shell doesn't answer included), the restore
 //! question on open, a corrupt draft, Preview, the quit guard (shell.qml
@@ -262,6 +263,11 @@ printf '%s\n' "$*" >> "$dir/pkexec-calls"
 exit 127
 "#;
 
+/// First on PATH: the clipboard, never the user's. It holds 16 KiB and one
+/// byte of text, one byte more than kit/clipboard.sh lets a paste take, so
+/// every paste in Lock Studio is refused as too large.
+const FAKE_WL_PASTE: &str = "#!/bin/bash\nhead -c 16385 /dev/zero | tr '\\0' x\n";
+
 /// The SDDM system the login screen's `status` reads
 /// (`$FOAMY_LOCK_SYSTEM_ROOT`): SDDM as the display manager with its Qt 6
 /// greeter, Omarchy's theme selected, autologin on.
@@ -305,10 +311,11 @@ fn fake_shell(base: &Path) -> Result<PathBuf, String> {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
         .map_err(app::io("omarchy-shell"))?;
     fs::write(dir.join("mode"), "ok\n").map_err(app::io("mode"))?;
-    let pkexec = bin.join("pkexec");
-    fs::write(&pkexec, FAKE_PKEXEC).map_err(app::io("pkexec"))?;
-    fs::set_permissions(&pkexec, fs::Permissions::from_mode(0o755))
-        .map_err(app::io("pkexec"))?;
+    for (name, body) in [("pkexec", FAKE_PKEXEC), ("wl-paste", FAKE_WL_PASTE)] {
+        let script = bin.join(name);
+        fs::write(&script, body).map_err(app::io(name))?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).map_err(app::io(name))?;
+    }
     let plugin = app::plugin_root()
         .canonicalize()
         .map_err(app::io("plugin"))?;
@@ -740,9 +747,9 @@ pub fn run_host(name: &str, shell: &Path, language: &str) -> Result<(), String> 
         fake.join("bin").display(),
         host::get(&app::quickshell_env(&base, shell), "PATH")
     );
-    // Never the real shell or a real password prompt: the app and the
-    // helper find the fakes first, or nothing starts.
-    for name in ["omarchy-shell", "pkexec"] {
+    // Never the real shell, a real password prompt or the user's clipboard:
+    // the app and the helper find the fakes first, or nothing starts.
+    for name in ["omarchy-shell", "pkexec", "wl-paste"] {
         let fake_bin = fake.join("bin").join(name);
         let found = first_on_path(&path, name);
         if found.as_deref() != Some(fake_bin.as_path()) {

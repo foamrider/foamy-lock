@@ -501,10 +501,24 @@ Item {
   // parents as typed keys do (QtTest's TestEvent; its QObject parent
   // names the window, as this driver is outside it).
   property var keyEvents: null
-  function key(code) {
+  function key(code, modifiers) {
     if (!keyEvents)
       keyEvents = Qt.createQmlObject("import QtTest\nTestEvent {}", studio, "keyEvents")
-    expect(keyEvents.keyClick(code, Qt.NoModifier, -1), "key " + code + " delivered")
+    expect(keyEvents.keyClick(code, modifiers === undefined ? Qt.NoModifier : modifiers, -1), "key " + code + " delivered")
+  }
+  // The shown item under `item` whose text is `text`, or null.
+  function shownText(item, text) {
+    if (!item || !item.visible)
+      return null
+    if (item.text === text)
+      return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = shownText(children[i], text)
+      if (found)
+        return found
+    }
+    return null
   }
   function publishCalls() {
     return readFile(fake + "/publish-calls").split("\n").filter(function (l) {
@@ -2151,6 +2165,39 @@ Item {
         expect(x.value === 1, "a new number replaces it: " + json(editor.text))
         canvas.forceActiveFocus()
         next()
+      }
+    },
+    {
+      name: "inspector: a refused paste into a number field says why until the next edit",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        var why = FoamyI18n.t("Clipboard text is too large or contains invalid characters.")
+        expect(shownText(studio.inspector, why) === null, "nothing said before a paste")
+        // The harness's clipboard holds more than a paste may take.
+        editor.forceActiveFocus()
+        key(Qt.Key_V, Qt.ControlModifier)
+        waitFor(function () {
+          return shownText(x, why) !== null
+        }, "the number field to say why the paste was refused", function () {
+          var said = shownText(x, why)
+          var place = said.mapToItem(studio.inspector, 0, 0)
+          expect(said.Accessible.role === Accessible.AlertMessage && place.y >= editor.mapToItem(studio.inspector, 0, editor.height).y, "an alert under the field")
+          expect(place.x >= 0 && place.x + said.width <= studio.inspector.width && said.width > 0 && !said.truncated, "inside the inspector: " + json([place.x, said.width, studio.inspector.width]))
+          expect(editor.text === x.format(0) && editor.activeFocus, "the field keeps its text: " + json(editor.text))
+          expectDraft('{"preset":"foamy"}')
+          capture("studio-paste-refused", function () {
+            key(Qt.Key_1)
+            expect(shownText(x, why) === null, "gone at the next edit")
+            key(Qt.Key_Escape)
+            canvas.forceActiveFocus()
+            expectDraft('{"preset":"foamy"}')
+            next()
+          })
+        }, 5000)
       }
     },
     {
