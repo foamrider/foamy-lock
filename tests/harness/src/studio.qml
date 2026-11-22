@@ -2833,6 +2833,39 @@ Item {
       }
     },
     {
+      name: "background: Undo drops a colour typed but not entered",
+      wait: 0,
+      run: function (next) {
+        reset()
+        find(studio.library, "studioSceneBackground").clicked()
+        var page = studio.scenePage
+        find(page, "studioSource-color").clicked()
+        var hex = find(page, "studioColorHex")
+        hex.field.focusInput()
+        var typed = [Qt.Key_F, Qt.Key_F, Qt.Key_0, Qt.Key_0, Qt.Key_0, Qt.Key_0]
+        for (var t = 0; t < typed.length; t++)
+          key(typed[t])
+        expect(hex.field.text === "ff0000" && hex.editing, "typed: " + json(hex.field.text))
+        expectDraft('{"preset":"foamy","background":{"source":"color"}}')
+        // Undo hides the colour section, which ends the field's edit.
+        find(studio, "studioUndo").clicked()
+        expectDraft('{"preset":"foamy"}')
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history) && !Draft.canUndo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+        Qt.callLater(function () {
+          find(studio, "studioRedo").clicked()
+          expectDraft('{"preset":"foamy","background":{"source":"color"}}')
+          expect(hex.visible && hex.field.text === "" && !hex.editing, "shown again without the dropped colour: " + json(hex.field.text))
+          // The same colour typed again and entered is taken.
+          hex.field.focusInput()
+          for (var again = 0; again < typed.length; again++)
+            key(typed[again])
+          key(Qt.Key_Return)
+          expectDraft('{"preset":"foamy","background":{"source":"color","color":"#ff0000"}}')
+          next()
+        })
+      }
+    },
+    {
       name: "background page",
       wait: 0,
       run: function (next) {
