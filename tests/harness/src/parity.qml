@@ -184,11 +184,31 @@ ShellRoot {
     }
     return out
   }
+  // Every pending positioner layout, children first (as placement.qml).
+  function polishAll(item) {
+    for (var i = 0; i < item.children.length; i++)
+      polishAll(item.children[i])
+    item.ensurePolished()
+  }
+  // An image still loading changes what its view shows once it is done
+  // (MediaElement shows artwork or its fallback by Image.status).
+  function imageLoading(item) {
+    if (item.fillMode !== undefined && item.status === Image.Loading)
+      return true
+    for (var i = 0; i < item.children.length; i++) {
+      if (imageLoading(item.children[i]))
+        return true
+    }
+    return false
+  }
   function differences(a, b) {
     var found = []
     for (var name in b) {
       if (!a[name] || !b[name]) {
-        if (a[name] !== b[name])
+        // A name neither view has would compare nothing.
+        if (a[name] === b[name])
+          found.push(name + ": missing in both views")
+        else
           found.push(name + ": present " + !!a[name] + " vs " + !!b[name])
         continue
       }
@@ -202,15 +222,22 @@ ShellRoot {
     return found
   }
 
+  // A state is compared once both views have settled: the current view's
+  // 300 ms geometry check has run (a fallback would move the layout; its
+  // timer restarts on each change and fires late on a loaded machine), and
+  // neither view changed since the previous tick. At most 10 s per state.
   Timer {
     property int index: 0
     property bool applied: false
-    interval: 600
+    property double settleSince: 0
+    property string last: ""
+    interval: 50
     repeat: true
     running: true
     onTriggered: {
       if (index >= shellRoot.states.length) {
         console.log("PARITY_PASS: " + shellRoot.states.length + " states, " + shellRoot.names.length + " items each")
+        running = false
         Qt.quit()
         return
       }
@@ -221,15 +248,32 @@ ShellRoot {
         state.apply(current)
         state.apply(reference)
         applied = true
+        settleSince = Date.now()
+        last = ""
         return
       }
-      var diff = shellRoot.differences(shellRoot.snapshot(current), shellRoot.snapshot(reference))
+      shellRoot.polishAll(current)
+      shellRoot.polishAll(reference)
+      var shot = shellRoot.snapshot(current)
+      var baselineShot = shellRoot.snapshot(reference)
+      var diff = shellRoot.differences(shot, baselineShot)
+      var both = JSON.stringify([shot, baselineShot])
+      if (current.geometryPending || both !== last || shellRoot.imageLoading(current) || shellRoot.imageLoading(reference)) {
+        last = both
+        if (Date.now() - settleSince > 10000) {
+          console.error("PARITY_FAIL [" + state.name + "] never settled; current vs baseline:\n  " + diff.join("\n  "))
+          running = false
+          Qt.exit(1)
+        }
+        return
+      }
       if (diff.length > 0) {
         console.error("PARITY_FAIL [" + state.name + "] current vs baseline:\n  " + diff.join("\n  "))
+        running = false
         Qt.exit(1)
         return
       }
-      console.log("parity ok: " + state.name)
+      console.log("parity ok: " + state.name + " (settled after " + (Date.now() - settleSince) + " ms)")
       applied = false
       index++
     }

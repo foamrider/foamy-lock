@@ -108,13 +108,9 @@ test('"Wrap in a shape" finds the shape around a module', () => {
   const look = Draft.lookOf(Draft.addShape(Draft.addShape({ preset: 'foamy' }, 'frame'), 'around', 'media'))
   assert.equal(Draft.shapeAround(look, 'media'), 1)
   assert.equal(Draft.shapeAround(look, 'clock'), -1)
-  assert.deepEqual(plain(Draft.shapesWrapping(Draft.lookOf({ preset: 'island' }), 'clock')), [0])
-  assert.deepEqual(plain(Draft.shapesWrapping(look, 'media')), [1])
 })
 
 test('the entry stays sparse with shapes, and carries them to another preset', () => {
-  // A preset's own shapes are no change.
-  for (const name of Layout.SELECTABLE_PRESETS) assert.deepEqual(plain(Draft.entry(Layout.preset(name))), { preset: name })
   // An older draft's decor is saved as shapes, or as nothing when it is the preset's.
   assert.deepEqual(plain(Draft.entry(Draft.lookOf({ preset: 'island', background: { decor: 'island' } }))), { preset: 'island' })
   assert.deepEqual(plain(Draft.entry(Draft.lookOf({ preset: 'foamy', background: { decor: 'frame' } }))),

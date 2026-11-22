@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -506,6 +506,52 @@ fn a_conversion_can_be_cancelled_and_one_runs_at_a_time() {
 }
 
 #[test]
+fn a_file_changed_during_a_conversion_leaves_nothing() {
+    if !usable() {
+        return;
+    }
+    let dir = Dir::new("changed");
+    let source = dir.make(
+        "long.mp4",
+        &lavfi("testsrc2=size=640x360:rate=30:duration=20"),
+        &H264,
+    );
+    let mut child = dir.command("video-convert").spawn().unwrap();
+    // Upscaled to 1280x720, the encode runs about a second after the
+    // first progress line: far longer than the test needs to touch the
+    // file.
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        request(&source, (1280, 720))
+    )
+    .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    // The first progress line comes after the file was hashed, while the
+    // stages still run. A new mtime now must keep the clip, made from the
+    // old content, out of the cache.
+    let first: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(first["progress"]["total"], json!(600), "{first}");
+    fs::File::open(&source)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut stdout, &mut rest).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let last: Value = serde_json::from_str(rest.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last,
+        json!({"ok": false, "error": "source-changed"}),
+        "the check after the stages is gone, or the conversion ended before the file was touched"
+    );
+    // No clip and no job directory.
+    assert_eq!(dir.entries(), [".convert", ".lock"]);
+}
+
+#[test]
 fn at_most_three_clips_are_kept() {
     if !usable() {
         return;
@@ -520,9 +566,15 @@ fn at_most_three_clips_are_kept() {
         );
         let reply = dir.reply("video-convert", &source, (32, 18));
         assert_eq!(reply["ok"], json!(true), "{i}: {reply}");
-        clips.push(reply["clip"].as_str().unwrap().to_string());
-        // mtimes apart
-        std::thread::sleep(Duration::from_millis(20));
+        let clip = reply["clip"].as_str().unwrap().to_string();
+        // The cache evicts by mtime. Each clip is set older than the next
+        // one, so the file system's timestamp resolution decides nothing.
+        let age = Duration::from_secs(60 * (4 - i as u64));
+        fs::File::open(&clip)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+        clips.push(clip);
     }
     let kept: Vec<String> = dir
         .entries()
@@ -530,7 +582,7 @@ fn at_most_three_clips_are_kept() {
         .filter(|name| name.ends_with(".mp4"))
         .collect();
     assert_eq!(kept.len(), 3, "{kept:?}");
-    assert!(!Path::new(&clips[0]).exists());
+    assert!(!Path::new(&clips[0]).exists(), "oldest kept: {kept:?}");
     for clip in &clips[1..] {
         assert!(Path::new(clip).exists(), "{clip}");
     }

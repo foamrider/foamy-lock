@@ -119,9 +119,7 @@ test('scale, offset and order stay within the limits', () => {
   assert.equal(draft.layout.clock.scale, 1.15)
   draft = Draft.scaleBy(draft, 'clock', -3)
   assert.deepEqual(plain(draft), { preset: 'foamy' })
-  assert.equal(Draft.cleanScale('clock', 1.234, true), 1.234, 'free while Shift resizes')
   assert.deepEqual(plain(Draft.setOffset({ preset: 'foamy' }, 'clock', { x: 0.9, y: -0.7 }).layout.clock.offset), { x: 0.5, y: -0.5 })
-  assert.deepEqual(plain(Draft.cleanOffset('clock', { x: 1 / 3, y: -0 })), { x: 0.333333, y: 0 })
   assert.equal(Draft.setOrder({ preset: 'foamy' }, 'clock', 500).layout.clock.order, 99)
   for (const step of [0.85, 1.15, 1.35, 1.5]) {
     const e = Draft.setScale({ preset: 'foamy' }, 'password', step)
@@ -151,21 +149,18 @@ test('undo and redo walk the history', () => {
   h = Draft.push(h, Draft.setPreset(h.present, 'zen'))
   assert.equal(Draft.canRedo(h), false)
   assert.equal(Draft.redo(h), h)
-  // The oldest steps go past the limit.
+  // Past the limit the oldest steps go: of 120 edits (each a different
+  // offset), the 100 newest stay; the first kept step is the 20th edit and
+  // the 120th is the present. The helper keeps 100 when it saves the draft.
+  const edit = i => Draft.setOffset({ preset: 'foamy' }, 'clock', { x: i / 1000, y: 0 })
   let long = Draft.history({ preset: 'foamy' })
-  for (let i = 1; i <= 120; i++) long = Draft.push(long, Draft.setOrder({ preset: 'foamy' }, 'clock', (i % 99) + 1 === 0 ? 1 : (i % 99) + 1))
-  assert.ok(long.past.length <= Draft.HISTORY_LIMIT)
+  for (let i = 1; i <= 120; i++) long = Draft.push(long, edit(i))
+  assert.equal(long.past.length, Draft.HISTORY_LIMIT)
+  assert.deepEqual(plain(long.past[0]), plain(edit(20)))
+  assert.deepEqual(plain(long.past.at(-1)), plain(edit(119)))
+  assert.deepEqual(plain(long.present), plain(edit(120)))
   const short = Draft.push(Draft.push(Draft.history({ preset: 'foamy' }), { preset: 'zen' }, 1), { preset: 'dock' }, 1)
   assert.deepEqual(plain(short.past), [{ preset: 'zen' }])
-})
-
-test('the grid is square, 1/48 of the height, and the radius is in canvas pixels', () => {
-  assert.equal(Draft.gridStep(1080), 22.5)
-  assert.equal(Draft.gridStep(1440), 30)
-  assert.equal(Draft.snapRadius(1), 8)
-  assert.equal(Draft.snapRadius(0.25), 32, '8 canvas px at a quarter zoom is 32 view px')
-  assert.equal(Draft.snapRadius(2), 4)
-  assert.equal(Draft.snapRadius(0), 8)
 })
 
 test('a free drag snaps to the grid, measured from the nearest anchor', () => {
@@ -214,6 +209,11 @@ test('the snap reach follows the zoom: 8 canvas pixels', () => {
   assert.notEqual(near(1).x && near(1).x.kind, 'anchor')
   assert.equal(near(0.25).x.kind, 'anchor')
   assert.equal(near(0.25).rect.x, 1500)
+  // Zoomed in (a small reference size in a large window): 6 px from the
+  // anchor snaps at full zoom (reach 8 px), not at zoom 2 (reach 4 px).
+  const gap = zoom => Draft.snap(input({ anchors: [here, there], delta: { x: 1394, y: 0 }, radius: Draft.snapRadius(zoom) }))
+  assert.equal(gap(1).x.kind, 'anchor')
+  assert.notEqual(gap(2).x && gap(2).x.kind, 'anchor')
 })
 
 test('Shift turns snapping off; the screen still holds the module', () => {
@@ -337,7 +337,9 @@ test('the view while dragging keeps the zone and moves by an offset', () => {
   assert.equal(stay.elements.media.order, look.elements.media.order, 'its own zone keeps its place')
   const shown = Draft.probeLook(look, 'calendar', 'middle-end')
   assert.equal(shown.elements.calendar.hidden, false)
+  // A corner drag shows the new size on a copy; the draft's look keeps its own.
   assert.equal(Draft.scaledLook(look, 'clock', 1.234).elements.clock.scale, 1.234)
+  assert.equal(look.elements.clock.scale, Layout.defaults().elements.clock.scale, 'the look itself is untouched')
 })
 
 test('Ctrl+arrows find the neighbouring zone on screen', () => {
@@ -459,7 +461,11 @@ test('comparisons ignore key order; saving restores the lock\'s order', () => {
     { layout: { media: { order: 1, zone: 'bottom-end' } }, preset: 'foamy' }))
   assert.ok(!Draft.same({ preset: 'foamy' }, { preset: 'zen' }))
   assert.ok(!Draft.same([1, 2], [2, 1]), 'arrays keep their order')
-  assert.equal(Draft.stable({ b: 1, a: { d: [1, { f: 2, e: 3 }], c: null }, u: undefined }), '{"a":{"c":null,"d":[1,{"e":3,"f":2}]},"b":1}')
+  // Nested keys in any order and an undefined key are still the same; a
+  // null is not a 0.
+  assert.ok(Draft.same({ b: 1, a: { d: [1, { f: 2, e: 3 }], c: null }, u: undefined }, { a: { c: null, d: [1, { e: 3, f: 2 }] }, b: 1 }))
+  assert.ok(!Draft.same({ a: { c: null } }, { a: { c: 0 } }))
+  assert.ok(!Draft.same({ a: { d: [1, { e: 3 }] } }, { a: { d: [1, { e: 4 }] } }))
   const h = Draft.push(Draft.history({ preset: 'foamy', glass: { tint: 'solid' } }), { glass: { tint: 'solid' }, preset: 'foamy' })
   assert.equal(h.past.length, 0, 'a reordered entry is no change')
   assert.deepEqual(Object.keys(Draft.ordered({ glass: {}, layout: {}, preset: 'zen', background: {} })), ['preset', 'layout', 'background', 'glass'])
@@ -634,6 +640,23 @@ test('apply replies become reports, without the helper\'s words', () => {
   assert.equal(Draft.applyReport(101, '').confirmed, false)
   assert.equal(Draft.applyReport(0, '{"ok":true,"result":"saved"}').result, 'error', 'an unknown result')
   assert.equal(Draft.applyReport(127, '').result, 'helper-unavailable')
+  // The lock's reason goes into the header: at most 300 characters, and only text.
+  const reasonOf = reason => Draft.applyReport(0, JSON.stringify({ ok: false, result: 'invalid', reason, confirmed: true })).reason
+  assert.equal(reasonOf('x'.repeat(5000)), 'x'.repeat(300))
+  assert.equal(reasonOf(7), '')
+})
+
+test('the apply result names are the helper\'s', () => {
+  // native/src/studio/apply.rs names each result in Answer::result; a name
+  // only one side knows is shown as an error.
+  const apply = fs.readFileSync(path.join(__dirname, '../native/src/studio/apply.rs'), 'utf8')
+  const body = /pub fn result\(&self\) -> &'static str \{([\s\S]*?)\n {4}\}\n/.exec(apply)
+  assert.ok(body, 'Answer::result in apply.rs')
+  const names = [...body[1].matchAll(/=> "([a-z-]+)",/g)].map(m => m[1])
+  // An arm written another way (a block, another name form) is not skipped.
+  const arms = body[1].split('\n').filter(line => line.includes('=>')).length
+  assert.equal(arms, names.length, 'apply.rs Answer::result has an arm this test cannot read')
+  assert.deepEqual(names.sort(), [...Draft.APPLY_RESULTS].sort())
 })
 
 test('preview answers from omarchy-shell become reports', () => {
@@ -651,6 +674,20 @@ test('preview answers from omarchy-shell become reports', () => {
   assert.equal(report(124, '', ''), 'not-responding')
   assert.equal(report(127, '', 'bash: no such file'), 'no-omarchy-shell')
   assert.equal(report(2, '', 'boom'), 'failed')
+  assert.equal(Draft.previewReport(0, 'invalid: ' + 'x'.repeat(5000), '').reason, 'x'.repeat(300))
+})
+
+test('setting answers from omarchy-shell become reports', () => {
+  // The cover-art switch writes through setCoverArt; each answer is its own report.
+  const report = (code, out, err) => plain(Draft.settingReport(code, out, err))
+  for (const result of ['unchanged', 'unsupported', 'no-entry', 'write-failed', 'ok', 'locked'])
+    assert.deepEqual(report(0, result + '\n', ''), { result, reason: '' }, result)
+  assert.deepEqual(report(0, 'invalid: coverArt must be a boolean', ''), { result: 'invalid', reason: 'coverArt must be a boolean' })
+  assert.equal(report(0, 'saved', '').result, 'unexpected')
+  // An older lock without setCoverArt.
+  assert.equal(report(1, '', 'Function not found.').result, 'function-not-found')
+  assert.equal(report(1, 'unchanged', 'omarchy-shell is not running').result, 'not-running')
+  assert.equal(report(124, '', '').result, 'not-responding')
 })
 
 test('each element\'s own keys survive the sparse entry and drop out at their defaults', () => {

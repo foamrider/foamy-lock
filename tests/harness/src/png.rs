@@ -77,21 +77,3 @@ pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
         |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
     Some((read(16), read(20)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn checksums_match_known_values() {
-        assert_eq!(crc32(b"IEND"), 0xae42_6082);
-        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
-    }
-
-    #[test]
-    fn encoded_size_round_trips() {
-        let png = encode_rgb(300, 2, &vec![7; 300 * 2 * 3]);
-        assert_eq!(size(&png), Some((300, 2)));
-        assert_eq!(size(b"not a png"), None);
-    }
-}

@@ -61,23 +61,55 @@ pub fn temp_dir(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// What patch_view replaces in LockView.qml, in order.
+const VIEW_PATCHES: [(&str, &str); 9] = [
+    ("\"elements/sources/", "\"fixtures/sources/"),
+    (
+        "import Quickshell.Networking",
+        "import \"fixtures\" as Fixture",
+    ),
+    ("import Quickshell.Services.UPower\n", ""),
+    ("Networking.", "Fixture.Networking."),
+    ("NetworkConnectivity.", "Fixture.Networking."),
+    ("DeviceType.", "Fixture.Networking."),
+    ("UPower.", "Fixture.Power."),
+    ("UPowerDeviceState.", "Fixture.Power."),
+    ("lockClock.date", FIXED_DATE),
+];
+/// What prepare points at the fixed readings in fixtures/proc.
+const PROC_ROOT: &str = "property string procRoot: \"/proc\"";
+
 /// Point a LockView source at the fixtures instead of Networking, UPower,
 /// PipeWire, Bluetooth, Hyprland and the wall clock. LockView owns those data
 /// sources (the last three in elements/sources, which it loads by path);
-/// elements/ don't touch them, so only this file needs patching.
+/// elements/ don't touch them, so only this file needs patching. A missing
+/// text is left alone: parity also patches an older LockView.qml.
 pub fn patch_view(view: &str) -> String {
-    view.replace("\"elements/sources/", "\"fixtures/sources/")
-        .replace(
-            "import Quickshell.Networking",
-            "import \"fixtures\" as Fixture",
-        )
-        .replace("import Quickshell.Services.UPower\n", "")
-        .replace("Networking.", "Fixture.Networking.")
-        .replace("NetworkConnectivity.", "Fixture.Networking.")
-        .replace("DeviceType.", "Fixture.Networking.")
-        .replace("UPower.", "Fixture.Power.")
-        .replace("UPowerDeviceState.", "Fixture.Power.")
-        .replace("lockClock.date", FIXED_DATE)
+    VIEW_PATCHES
+        .iter()
+        .fold(view.to_string(), |view, (from, to)| view.replace(from, to))
+}
+
+/// The current LockView.qml must still contain every text the harness
+/// replaces, outside comments. Without one, the view would read the host's
+/// services, /proc or the wall clock, and suites that check only that
+/// readings exist would still pass.
+fn check_view(view: &str) -> Result<(), String> {
+    let code: String = view
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let anchors = VIEW_PATCHES.iter().map(|(from, _)| *from);
+    match anchors
+        .chain([PROC_ROOT])
+        .find(|anchor| !code.contains(anchor))
+    {
+        Some(anchor) => Err(format!(
+            "LockView.qml no longer contains {anchor:?}: update tests/harness/src/app.rs"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Fill `app` with the plugin's current view, its kit, catalogs and
@@ -96,13 +128,14 @@ pub fn prepare(app: &Path, host_shell: &Path) -> Result<(), String> {
         write(app.join(script), &text)?;
     }
     let view = fs::read_to_string(root.join("LockView.qml")).map_err(io("LockView.qml"))?;
+    check_view(&view)?;
     let proc = app.join("fixtures/proc");
     fs::create_dir_all(&proc).map_err(io(proc.display()))?;
     for (name, text) in PROC {
         write(proc.join(name), text)?;
     }
     let view = patch_view(&view).replace(
-        "property string procRoot: \"/proc\"",
+        PROC_ROOT,
         &format!("property string procRoot: \"{}\"", proc.display()),
     );
     write(app.join("LockView.qml"), &view)?;
@@ -327,7 +360,7 @@ pub fn copy_captures(app: &Path, out: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_presets;
+    use super::{check_view, parse_presets, plugin_root};
 
     #[test]
     fn presets_come_from_layout_js() {
@@ -335,9 +368,15 @@ mod tests {
         assert_eq!(parse_presets(layout).unwrap(), ["foamy", "corner", "dock"]);
         assert!(parse_presets("var SELECTABLE_PRESETS = []").is_none());
         assert!(parse_presets("").is_none());
-        let real = super::selectable_presets().unwrap();
-        assert_eq!(&real[..4], ["foamy", "corner", "editorial", "zen"]);
-        let drawn = super::drawn_sources().unwrap();
-        assert_eq!(&drawn[..3], ["aurora", "rain", "stars"]);
+    }
+
+    #[test]
+    fn the_view_still_has_what_the_harness_replaces() {
+        let view = std::fs::read_to_string(plugin_root().join("LockView.qml")).unwrap();
+        check_view(&view).unwrap();
+        // Only the binding is renamed; the comment above it keeps the old name.
+        let renamed = view.replace("now: lockClock.date", "now: lockClock.time");
+        let error = check_view(&renamed).unwrap_err();
+        assert!(error.contains("\"lockClock.date\""), "{error}");
     }
 }

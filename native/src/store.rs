@@ -750,6 +750,32 @@ mod tests {
     }
 
     #[test]
+    fn a_background_png_is_stripped_before_the_decoder() {
+        // image::run walks the PNG chunks before the format check and the
+        // sandbox, so a broken chunk list is invalid-png on every host.
+        // Without that walk the request would reach the decoder
+        // (decode-failed) or find no bubblewrap (decoder-unavailable), and
+        // a PNG full of zTXt text would reach libpng again.
+        let dir = scratch();
+        let plain = image::encode_rgb(2, 2, &[0; 12]).unwrap();
+        let source = dir.join("cut.png");
+        fs::write(&source, &plain[..plain.len() - 1]).unwrap();
+        let body =
+            request(json!({"path": path_text(&source), "width": 64, "height": 36, "blur": 0}));
+        assert_eq!(
+            prepare_background_in(&dir, &body).unwrap_err().0,
+            "invalid-png"
+        );
+        // The failed job's staging directory is gone: only the lock is left.
+        let left: Vec<OsString> = fs::read_dir(dir.join("background"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [OsString::from(".lock")]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn prune_keeps_the_newest() {
         let dir = scratch();
         let names: Vec<String> = (0..6)
@@ -833,10 +859,9 @@ mod tests {
         // The decoder sees the image alone (image.rs checks the bytes it is
         // given), inside its 256 MiB, and the pixels are the same.
         assert_eq!(decode(&bomb, true).unwrap(), expected);
-        // The text is valid zTXt: unstripped, this libpng and ImageMagick
-        // read it and still give the image (whether they keep the inflated
-        // text depends on their versions and limits, which the strip makes
-        // irrelevant).
+        // Unstripped, this libpng and ImageMagick still give the image
+        // (whether they inflate or skip the text depends on their versions
+        // and limits, which the strip makes irrelevant).
         let (_, one) = image::text_bomb::png(1, 1525);
         assert_eq!(decode(&one, false).unwrap(), expected);
         fs::remove_dir_all(&dir).unwrap();

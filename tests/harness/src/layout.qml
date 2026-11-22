@@ -173,12 +173,28 @@ ShellRoot {
     property int index: 0
     property bool applied: false
     property string label: ""
-    // Above the view's 300 ms geometry debounce.
+    property double waitingSince: 0
+    // Lets a frame pass after each change. The view's 300 ms geometry
+    // debounce restarts on every change and fires late on a loaded machine,
+    // so a check also waits while view.geometryPending (polled every 50 ms,
+    // for at most 10 s). The fallback check also waits until the chain has
+    // reached field-only: each stage is a new layout and a new debounce.
     interval: 700
     repeat: true
     running: true
     onTriggered: {
       shellRoot.polishAll(view)
+      var chainRunning = label === "fallback" && view.fallbackPreset !== "field-only"
+      if (applied && (view.geometryPending || chainRunning)) {
+        if (!waitingSince)
+          waitingSince = Date.now()
+        else if (Date.now() - waitingSince > 10000)
+          return shellRoot.fail(view.geometryPending ? "the geometry never settled" : "expected field-only, got " + JSON.stringify(view.fallbackPreset))
+        interval = 50
+        return
+      }
+      waitingSince = 0
+      interval = 700
       if (index < shellRoot.states.length) {
         var state = shellRoot.states[index]
         if (!applied) {
@@ -268,11 +284,8 @@ ShellRoot {
         view.width = 320
         view.height = 240
         applied = true
-        interval = 1600
         return
       }
-      if (view.fallbackPreset !== "field-only")
-        shellRoot.fail("expected field-only, got " + JSON.stringify(view.fallbackPreset))
       if (shellRoot.fellBack !== 2 || shellRoot.fellBackTo[0].indexOf("foamy:") !== 0)
         shellRoot.fail("expected corner -> foamy -> field-only, got " + JSON.stringify(shellRoot.fellBackTo))
       if (!view.layoutError)

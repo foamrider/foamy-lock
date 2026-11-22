@@ -1,6 +1,6 @@
 // Style sweep: every style of every element, in each column of its row, on
-// one view through two sizes, 12- and 24-hour time, typing and idle, primary
-// and secondary; then every style switched on the same view and back to the
+// one view at two sizes, in the states that can change that element's row
+// (statesFor); then every style switched on the same view and back to the
 // default, which must restore the geometry exactly; then password.reveal
 // "always" and "typing" on every field style, typed into on primary and
 // secondary screens. The status runs with every item and the weather with its widest
@@ -165,13 +165,21 @@ ShellRoot {
     }
     return out
   }
-  // Each state: [size index, 12h, typing, primary].
-  readonly property var states: {
+  // Each state: [size index, 12h, typing, primary], both sizes for every
+  // element. Only what can change the element's row varies: 12-hour time
+  // widens the clock (the top row, or the middle when the system panel moves
+  // the date and clock there); typing changes the field; a secondary screen
+  // drops the account and the field's chrome from the bottom row. Idle on the
+  // primary screen is the fullest view, so the rest stay there.
+  function statesFor(element) {
+    var clock = ["date", "clock", "status", "weather"].indexOf(element) !== -1
+    var field = element === "account" || element === "password"
+    var bottom = field || element === "media"
     var out = []
     for (var z = 0; z < sizes.length; z++)
-      for (var h = 0; h < 2; h++)
-        for (var t = 0; t < 2; t++)
-          for (var p = 1; p >= 0; p--)
+      for (var h = 0; h < (clock ? 2 : 1); h++)
+        for (var t = 0; t < (field ? 2 : 1); t++)
+          for (var p = 1; p >= (bottom ? 0 : 1); p--)
             out.push([z, h === 1, t === 1, p === 1])
     return out
   }
@@ -687,7 +695,8 @@ ShellRoot {
       shellRoot.polishAll(view)
       if (shellRoot.caseAt < shellRoot.cases.length) {
         var item = shellRoot.cases[shellRoot.caseAt]
-        var state = shellRoot.states[shellRoot.stateAt]
+        var states = shellRoot.statesFor(item.element)
+        var state = states[shellRoot.stateAt]
         var parsed = Layout.parseLook({
           layout: item.layout
         })
@@ -701,10 +710,10 @@ ShellRoot {
         }
         shellRoot.applied = false
         shellRoot.check(state, shellRoot.caseAt + "@" + state[0])
-        // Two captures per case: wide idle 24h and narrow typing 12h.
-        if (state[3] && ((state[0] === 0 && !state[1] && !state[2]) || (state[0] === 1 && state[1] && state[2])))
+        // Two captures per case: the first state of each size.
+        if (shellRoot.stateAt === 0 || states[shellRoot.stateAt - 1][0] !== state[0])
           shellRoot.grab([item.element, item.style, item.column, state[0] === 0 ? "wide" : "narrow"].join("-"))
-        if (++shellRoot.stateAt === shellRoot.states.length) {
+        if (++shellRoot.stateAt === states.length) {
           console.log("styles ok: " + item.element + " " + item.style + " " + item.column)
           shellRoot.stateAt = 0
           shellRoot.caseAt++

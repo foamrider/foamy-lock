@@ -2,12 +2,14 @@
 // clips the harness generated (never a user's file). The renderer here is
 // software, so the tests set `gpuRendering` to reach the GPU path. Cases:
 // what loads the clip (motion, a clip, GPU, the source), the poster shown
-// until the first frame, what pauses it (blanked, hidden, on battery with
-// and without pauseOnBattery), giving up after an error or a stall (once,
-// poster back, never again for that view) and a hidden preview trying again.
-// Written into a temporary app by the harness.
+// until the first frame, what pauses the player (blanked, reduced motion,
+// hidden, on battery with and without pauseOnBattery), giving up after an
+// error or a stall (once, poster back, never again for that view) and a
+// hidden preview trying again. Written into a temporary app by the harness.
 import QtQuick
+import QtMultimedia
 import Quickshell
+import qs.Commons as Commons
 import "Layout.js" as Layout
 
 ShellRoot {
@@ -76,6 +78,13 @@ ShellRoot {
   function loaded() {
     return player() !== null
   }
+  // The player's state for a message: its name, or "unloaded" without one.
+  function stateOf(item) {
+    if (!item)
+      return "unloaded"
+    var state = item.playbackState
+    return state === MediaPlayer.PlayingState ? "playing" : state === MediaPlayer.PausedState ? "paused" : state === MediaPlayer.StoppedState ? "stopped" : String(state)
+  }
   function wallpaper() {
     return findNamed(view, "lockWallpaper")
   }
@@ -89,6 +98,11 @@ ShellRoot {
       background[key] = extra[key]
     return look(background)
   }
+  // Before the first frame only the poster may draw: the clip's item stays
+  // hidden, so the screen never shows an empty (black) video.
+  function expectPosterOnly() {
+    expect(!player().visible && wallpaper().visible && !view.videoShown, "before the first frame the poster shows and the clip draws nothing")
+  }
   function reset() {
     view.videoPath = ""
     view.look = Layout.defaults()
@@ -98,6 +112,7 @@ ShellRoot {
     view.gpuRendering = true
     view.loadBackground = true
     view.videoGaveUp = false
+    Commons.Style.reduceMotion = false
     failures = 0
     lastFailure = ""
   }
@@ -161,17 +176,21 @@ ShellRoot {
           reset()
           view.look = playLook()
           view.videoPath = clip
-          return false
-        }
-        if (p === 1) {
+          // The loader is synchronous: the clip's item exists at once, and
+          // no frame can have arrived yet.
           expect(loaded(), "the clip loads")
-          expect(wallpaper().source.toString() !== "", "the poster is set")
+          expectPosterOnly()
           return false
         }
+        if (p === 1)
+          expect(wallpaper().source.toString() !== "", "the poster is set")
         // Up to a few steps for the first frame.
         expect(loaded(), "still loaded (failures " + failures + ": " + lastFailure + ")")
-        if (!player().frameSeen && p < 16)
-          return false
+        if (!player().frameSeen) {
+          expectPosterOnly()
+          if (p < 16)
+            return false
+        }
         expect(player().frameSeen, "a frame arrived from the clip (offscreen software playback)")
         expect(view.videoShown && !wallpaper().visible && player().visible, "the clip covers the poster once it has a frame")
         expect(player().playing, "it plays")
@@ -188,36 +207,49 @@ ShellRoot {
           return false
         }
         if (p === 1) {
-          expect(loaded() && !item.playing && !view.videoPlaying, "blanked: paused, still loaded")
+          expect(loaded() && item && !item.playing && !view.videoPlaying, "blanked: paused, still loaded")
           saved = item.frames
           return false
         }
         if (p === 2) {
-          expect(item.frames - saved <= 1, "no new frames while paused: " + (item.frames - saved))
+          expect(item && item.frames - saved <= 1, "no new frames while paused: " + (item ? item.frames - saved : "unloaded"))
           expect(view.videoShown, "the last frame stays")
           view.displayAwake = true
           return false
         }
+        // From here each step reads the player itself one step after the
+        // change: the input alone would pass with a player that ignores it.
         if (p === 3) {
-          expect(item.playing, "awake: plays again")
-          view.visible = false
+          expect(item && item.playing && item.playbackState === MediaPlayer.PlayingState, "awake: the player plays again (" + stateOf(item) + ")")
+          Commons.Style.reduceMotion = true
           return false
         }
         if (p === 4) {
-          expect(!item.playing, "hidden: paused")
+          expect(loaded() && view.videoShown, "reduced motion: the clip stays loaded with its last frame")
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "reduced motion: the player is paused (" + stateOf(item) + ")")
+          Commons.Style.reduceMotion = false
+          return false
+        }
+        if (p === 5) {
+          expect(item && item.playing && item.playbackState === MediaPlayer.PlayingState, "reduced motion off: the player plays again (" + stateOf(item) + ")")
+          view.visible = false
+          return false
+        }
+        if (p === 6) {
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "hidden: the player is paused (" + stateOf(item) + ")")
           view.visible = true
           view.onBattery = true
           return false
         }
-        if (p === 5) {
-          expect(!item.playing, "on battery: paused (pauseOnBattery by default)")
+        if (p === 7) {
+          expect(item && !item.playing && item.playbackState === MediaPlayer.PausedState, "on battery: the player is paused, pauseOnBattery by default (" + stateOf(item) + ")")
           view.look = playLook({
             pauseOnBattery: false
           })
           return false
         }
-        if (p === 6) {
-          expect(player() && player().playing, "on battery with pauseOnBattery false: plays")
+        if (p === 8) {
+          expect(player() && player().playing && player().playbackState === MediaPlayer.PlayingState, "on battery with pauseOnBattery false: the player plays (" + stateOf(player()) + ")")
           view.onBattery = false
           view.look = playLook({
             motion: "still"

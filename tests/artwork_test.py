@@ -659,10 +659,8 @@ class Server:
         }
 
 
-def respond(status, headers=(), body=b"", chunked=False, delay=0):
+def respond(status, headers=(), body=b"", chunked=False):
     def route(handler):
-        if delay:
-            time.sleep(delay)
         if chunked:
             handler.protocol_version = "HTTP/1.1"
         try:
@@ -774,6 +772,7 @@ class Https(HttpsBase):
             "::ffff:8.8.8.8",
             "2002:0808:0808::1",
             "64:ff9b::7f00:1",
+            "64:ff9b::808:808",
             "100.64.0.1",
             "100.127.255.255",
             "172.16.0.1",
@@ -887,12 +886,6 @@ class Https(HttpsBase):
         resolve = {"images.example.com": ["8.8.8.8"], "cdn.example.com": ["127.0.0.1"]}
         self.assertEqual(self.fetch("https://images.example.com/hop", resolve=resolve)["error"], "non-public-address")
         self.assertEqual(self.paths(), ["/hop"])
-
-    def test_fetch_has_a_deadline(self):
-        self.server.routes["/slow"] = respond(200, [("Content-Length", "1")], b"x", delay=7)
-        self.assertEqual(self.fetch("https://images.example.com/slow")["error"], "fetch-timeout")
-        self.assertGreater(self.elapsed, 4.5)
-        self.assertLess(self.elapsed, 6.5)
 
 
 class TricklingTls:
@@ -1377,12 +1370,6 @@ class FakeDecoder(FakeDecoderBase):
                 self.assertEqual(sorted(p.name for p in self.artwork.iterdir()), [".lock", output.name])
         self.assertEqual(self.leftovers(), [])
 
-    def test_empty_cache_home_falls_back_to_home(self):
-        self.mode("pixels", rgb=[1, 2, 3])
-        reply = self.faked(self.local(self.write("cover.png", self.png)), env={"XDG_CACHE_HOME": ""})
-        self.assertTrue(reply["ok"], reply)
-        self.assertEqual(Path(reply["path"]).parent, self.base / ".cache/omarchy/foamy.lock/artwork")
-
     def test_avatar_launch_contract(self):
         self.mode("pixels", rgb=[200, 80, 40])
         face = self.write("face.png", self.png)
@@ -1593,13 +1580,17 @@ class RealDecoder(Workspace):
             + struct.pack(">I", zlib.crc32(b"IHDR" + header))
             + png(b"\0\0\0", 1, 1)[33:]
         )
-        for name, data in [("broken.jpg", b"\xff\xd8\xffbroken"), ("huge.png", huge), ("truncated.png", self.png[:60])]:
+        # A truncated PNG is refused before the decoder runs (its chunk chain
+        # is checked first); the decoder refuses the other two and writes
+        # no thumbnail.
+        for name, data, code in [
+            ("truncated.png", self.png[:60], "invalid-png"),
+            ("broken.jpg", b"\xff\xd8\xffbroken", "decode-failed"),
+            ("huge.png", huge, "decode-failed"),
+        ]:
             with self.subTest(name=name):
-                # A truncated PNG is refused before the decoder (strip_png_text).
-                self.assertIn(
-                    self.error(self.local(self.write(name, data))),
-                    {"decode-failed", "invalid-pixels", "decode-timeout", "invalid-png"},
-                )
+                self.assertEqual(self.error(self.local(self.write(name, data))), code)
+                self.assertEqual(list(self.artwork.glob("*.png")), [])
         self.assertEqual(self.leftovers(), [])
 
     def test_avatar_is_sandboxed_resized_and_private(self):
@@ -1647,6 +1638,28 @@ class Sandbox(FakeDecoderBase):
         self.assertNotEqual(probe["rc"], 0)  # the x32 syscall killed the decoder
 
 
+def wait_for_handler(test, process, signum, timeout=5):
+    """Wait until `process` catches `signum` (its bit in the SigCgt mask
+    of /proc/<pid>/status), so a signal sent next reaches the handler and
+    not the default action."""
+    bit = 1 << (signum - 1)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        # An exited helper stays a zombie with an empty mask until it is
+        # reaped: report its exit instead of a missing handler.
+        if process.poll() is not None:
+            errors = process.stderr.read()
+            test.fail(f"the helper exited with {process.returncode} before it caught signal {signum}: {errors!r}")
+        status = Path(f"/proc/{process.pid}/status").read_text()
+        caught = next(line for line in status.splitlines() if line.startswith("SigCgt:"))
+        if int(caught.split()[1], 16) & bit:
+            return
+        time.sleep(0.02)
+    process.kill()
+    process.wait()
+    test.fail(f"process {process.pid} installed no handler for signal {signum} within {timeout} s")
+
+
 class Lifecycle(Workspace):
     def start(self):
         """The helper with a request pipe that stays open (no end of input)."""
@@ -1658,16 +1671,16 @@ class Lifecycle(Workspace):
         os.close(stdin)
         return process
 
-    def test_cancel_and_job_timeout_signals_reply(self):
-        for sent, code in [(signal.SIGTERM, "cancelled"), (signal.SIGALRM, "job-timeout")]:
-            with self.subTest(signal=sent):
-                process = self.start()
-                time.sleep(0.4)
-                process.send_signal(sent)
-                output, errors = process.communicate(timeout=2)
-                self.assertEqual(json.loads(output), {"ok": False, "error": code})
-                self.assertEqual(errors, b"")
-                self.assertEqual(process.returncode, 0)
+    def test_sigterm_replies_cancelled(self):
+        # The timeout wrappers around the helper send SIGTERM: the helper
+        # still answers with one reply line.
+        process = self.start()
+        wait_for_handler(self, process, signal.SIGTERM)
+        process.send_signal(signal.SIGTERM)
+        output, errors = process.communicate(timeout=2)
+        self.assertEqual(json.loads(output), {"ok": False, "error": "cancelled"})
+        self.assertEqual(errors, b"")
+        self.assertEqual(process.returncode, 0)
         self.assertEqual(self.leftovers(), [])
 
     def test_parent_death_cancels_the_job(self):

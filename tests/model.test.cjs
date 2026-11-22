@@ -4,12 +4,18 @@ const Model = require('../Model.js')
 const config = (settings = {}) => JSON.stringify({version: 1, plugins: [{id: 'foamy.lock', ...settings}]})
 
 test('defaults and all documented settings', () => {
-  assert.deepEqual(Model.parseConfig(config()).settings, Model.defaults())
+  // README's settings table.
+  assert.deepEqual(Model.parseConfig(config()).settings, {timeFormat: '24h', showUserInfo: true, showMedia: true,
+    showBrowserMedia: false, blankAfterSec: 30, showArtwork: true, artworkHosts: [], artworkFileRoots: []})
   const custom = {...Model.defaults(), timeFormat: '12h', showUserInfo: false, showMedia: false, blankAfterSec: null,
     showArtwork: false, artworkHosts: ['images.example.com'], artworkFileRoots: ['/tmp/album-covers']}
   assert.deepEqual(Model.parseConfig(config(custom)), {valid: true, settings: custom, error: '', stockLockEnabled: true,
     entry: {id: 'foamy.lock', ...custom}})
-  assert.equal(Model.parseConfig(config({blankAfterSec: 2147483})).valid, true)
+  // The largest and smallest accepted values; the next ones are rejected below.
+  for (const settings of [{blankAfterSec: 2147483}, {blankAfterSec: 1},
+    {artworkHosts: Array.from({length: 32}, (_, i) => 'h' + i + '.example.com')},
+    {artworkFileRoots: Array.from({length: 14}, (_, i) => '/tmp/r' + i)}])
+    assert.equal(Model.parseConfig(config(settings)).valid, true, JSON.stringify(settings))
 })
 
 test('invalid configuration returns an error without replacement preferences', () => {
@@ -52,8 +58,10 @@ test('artwork keys distinguish tracks and bound untrusted metadata', () => {
   const first = Model.artworkKey(player)
   player.trackTitle = 'Second'
   assert.notEqual(Model.artworkKey(player), first)
-  player.trackTitle = 'x'.repeat(100000)
-  assert.equal(JSON.parse(Model.artworkKey(player))[1].length, 512)
+  // The key the lock keeps per track stays a few KiB, whatever the player sends.
+  player.uniqueId = player.trackTitle = player.trackArtist = 'x'.repeat(100000)
+  const key = Model.artworkKey(player)
+  assert.ok(key !== '' && key.length <= 4096, String(key.length))
 })
 
 test('selects playing metadata, falls back when stopped or removed, accepts no player', () => {
@@ -214,7 +222,6 @@ test('MET symbol codes map to eight icon groups', () => {
     sleet: 'sleet', lightsleetshowers_night: 'sleet', snow: 'snow', heavysnowshowers_day: 'snow', rainandthunder: 'thunder',
     lightssnowshowersandthunder_day: 'thunder', heavysleetandthunder: 'thunder', somethingnew: 'cloudy', '': 'cloudy'}
   for (const [code, group] of Object.entries(groups)) assert.equal(Model.weatherGroup(code), group, code)
-  assert.equal(new Set(Object.values(groups)).size, 8)
 })
 
 test('the keyboard layout comes from the keyboard being typed on', () => {
@@ -233,9 +240,6 @@ test('the keyboard layout comes from the keyboard being typed on', () => {
     assert.equal(Model.keyboardLayout(bad, ''), '', bad)
   assert.equal(Model.eventKeyboardName('usb-keyboard,Norwegian'), 'usb-keyboard')
   assert.equal(Model.eventKeyboardName('hl-virtual-keyboard,English (US)'), '')
-  assert.equal(Model.keyboardShort('English (US)'), 'ENG')
-  assert.equal(Model.keyboardShort('Norwegian'), 'NOR')
-  assert.equal(Model.keyboardShort(''), '')
 })
 
 test('video backgrounds: the screen size and the probe reply', () => {

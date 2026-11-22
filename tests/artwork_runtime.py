@@ -31,13 +31,17 @@ cache = base / "cache"
 cache.mkdir()
 shutil.copy(source / "Model.js", app)
 # The worker's command, switchable to one that can't start (no exited(),
-# only `running` going false), and a count of started jobs (the helper's own
-# record misses a job cancelled before the helper read its request).
+# only `running` going false), a count of started jobs (the helper's own
+# record misses a job cancelled before the helper read its request), and
+# whether a job is waiting in the debounce: no job starts without one or a
+# busy worker, so "not busy, nothing pending, starts unchanged" proves that
+# none will start, without waiting for one.
 controller = (source / "Artwork.qml").read_text()
 for before, after in [
     (
         "  property bool busy: false\n",
-        "  property bool busy: false\n  property bool testUnstartable: false\n  property int testStarts: 0\n",
+        "  property bool busy: false\n  property bool testUnstartable: false\n  property int testStarts: 0\n"
+        "  readonly property bool testPending: debounce.running\n",
     ),
     ("    lastStarted = Date.now()\n", "    lastStarted = Date.now()\n    testStarts += 1\n"),
     (
@@ -53,7 +57,9 @@ for before, after in [
 # execs the real helper. The slow case ignores SIGTERM and answers only once
 # the test creates $HOME/release-slow (or after 20 s), so the test cancels it
 # while it surely runs and proves that generation checks reject the late
-# result of a cancelled job.
+# result of a cancelled job. The hostile cases answer what a broken or
+# compromised helper could: a path outside the cache, a path that climbs
+# out of it, a line that is not JSON, and an error that carries a URL.
 (app / "kit").symlink_to(source / "kit", target_is_directory=True)
 machine = platform.machine()
 helper = app / "bin" / machine / "foamy-lock-helper"
@@ -73,6 +79,17 @@ if request["url"].endswith("slow.png"):
     while not os.path.exists(release) and time.monotonic() < deadline:
         time.sleep(0.02)
     print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artwork/" + "a" * 64 + ".png"}))
+elif request["url"].endswith("hostile.png"):
+    print(json.dumps({"ok": True, "path": "/tmp/" + "a" * 64 + ".png"}))
+elif request["url"].endswith("sibling.png"):
+    # As long as a real cache path, so only the directory check can refuse it.
+    print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artworx/" + "a" * 64 + ".png"}))
+elif request["url"].endswith("dotdot.png"):
+    print(json.dumps({"ok": True, "path": os.environ["XDG_CACHE_HOME"] + "/omarchy/foamy.lock/artwork/../" + "a" * 64 + ".png"}))
+elif request["url"].endswith("garbage.png"):
+    print("not json")
+elif request["url"].endswith("leaky.png"):
+    print(json.dumps({"ok": False, "error": "https://secret.example/token"}))
 else:
     read, write = os.pipe()
     os.write(write, line)
@@ -117,7 +134,9 @@ ShellRoot {
     function unstartable(value: bool): string { artwork.testUnstartable = value; return "ok" }
     function status(): string {
       return JSON.stringify({state: artwork.state, error: artwork.error, path: artwork.path,
-        busy: artwork.busy, entries: artwork.entries.length, starts: artwork.testStarts})
+        busy: artwork.busy, pending: artwork.testPending, entries: artwork.entries.length,
+        starts: artwork.testStarts,
+        hold: (artwork.cached(artwork.requestKey) || {}).retryAt - Date.now()})
     }
   }
 }
@@ -187,25 +206,49 @@ with log_path.open("w") as log:
         assert len(jobs()) == 1
         ipc("lock", "true")
         assert status()["path"] == first_path
+        starts = status()["starts"]
         ipc("track", second, "Second")
-        assert status()["state"] == "locked-miss" and not status()["path"]
-        time.sleep(0.5)
-        assert len(jobs()) == 1, "a cache miss while locked started a helper"
+        missed = status()
+        assert missed["state"] == "locked-miss" and not missed["path"], missed
+        assert not missed["busy"] and not missed["pending"] and missed["starts"] == starts, (
+            "a cache miss while locked started or queued a helper: " + repr(missed)
+        )
+        assert len(jobs()) == 1
         ipc("track", first, "First")
         assert status()["path"] == first_path
         ipc("lock", "false")
-        before = len(jobs())
+        before, starts = len(jobs()), status()["starts"]
         ipc("track", "https://images.example.com/cover.png", "Remote")
         denied = wait_for(lambda s: s["state"] == "fallback" and not s["busy"])
         assert denied["error"] == "host-not-allowed"
-        ipc("track", "https://images.example.com/other.png", "Remote 2")
-        time.sleep(0.6)
-        assert len(jobs()) == before, "a host outside artworkHosts must not start the helper"
+        assert not denied["pending"] and denied["starts"] == starts and len(jobs()) == before, (
+            "a host outside artworkHosts started or queued a helper: " + repr(denied)
+        )
+        # A failed thumbnail is held for 60 s: going back to its track, or
+        # locking and unlocking, shows the failure again without a new job.
+        (cache / "broken.png").write_bytes(b"not an image")
+        broken = (cache / "broken.png").as_uri()
         count = len(jobs())
-        ipc("lock", "true")
-        ipc("lock", "false")
-        time.sleep(0.6)
-        assert len(jobs()) == count, "failed artwork was retried without backoff"
+        ipc("track", broken, "Broken")
+        failed = wait_for(lambda s: s["state"] == "fallback" and not s["busy"] and len(jobs()) == count + 1)
+        assert failed["error"] == "unsupported-format", failed
+        assert 55000 < failed["hold"] <= 60000, "a failed thumbnail is not held for 60 s: " + repr(failed)
+        held = failed["starts"]
+        ipc("track", first, "First")
+        assert status()["state"] == "ready"
+        for step in ["track", "lock"]:
+            if step == "track":
+                ipc("track", broken, "Broken")
+            else:
+                ipc("lock", "true")
+                ipc("lock", "false")
+            again = status()
+            assert again["state"] == "fallback" and again["error"] == "unsupported-format", (step, again)
+            assert not again["busy"] and not again["pending"] and again["starts"] == held, (
+                "failed artwork was retried without backoff after " + step + ": " + repr(again)
+            )
+        assert len(jobs()) == count + 1
+        count = len(jobs())
         ipc("track", (cache / "slow.png").as_uri(), "Slow")
         wait_for(lambda s: s["busy"] and len(jobs()) > count)
         ipc("lock", "true")
@@ -241,6 +284,15 @@ with log_path.open("w") as log:
         ipc("track", (cache / "after.png").as_uri(), "After")
         ready = wait_for(lambda s: s["state"] == "ready" and not s["busy"])
         assert Path(ready["path"]).is_file() and len(jobs()) == count + 1
+        # A reply the view must not trust leaves the fallback in place and
+        # reports a fixed code: an image path outside <cache>/artwork/<hash>.png
+        # never reaches the view, and an error text never reaches the log.
+        for name in ["hostile.png", "sibling.png", "dotdot.png", "garbage.png", "leaky.png"]:
+            ran = len(jobs()) + 1
+            ipc("track", (cache / name).as_uri(), "Hostile " + name)
+            rejected = wait_for(lambda s, ran=ran: s["state"] == "fallback" and not s["busy"] and len(jobs()) == ran)
+            assert rejected["error"] == "invalid-helper-result" and not rejected["path"], (name, rejected)
+        assert "secret.example" not in log_path.read_text(), "a helper's error text reached the log"
         # No helper for this CPU (bash's exec exits 127): fallback, logged
         # once, and no helper is started for later tracks.
         helper.rename(helper.with_name("moved-away"))
@@ -258,7 +310,7 @@ with log_path.open("w") as log:
         assert status()["state"] == "empty" and not status()["path"]
         assert log_path.read_text().count("foamy.lock artwork: helper-unavailable") == 1, "logged once"
         print(
-            "PASS: real thumbnail, locked cache hit/miss, denied HTTPS, failure backoff, cancellation, stale result, coalescing, unstartable worker, unavailable helper, disabled artwork"
+            "PASS: real thumbnail, locked cache hit/miss, denied HTTPS, 60 s hold of a failed thumbnail, cancellation, stale result, coalescing, unstartable worker, hostile helper replies, unavailable helper, disabled artwork"
         )
     finally:
         shell.stop()
