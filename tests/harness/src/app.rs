@@ -50,13 +50,36 @@ pub fn io(context: impl std::fmt::Display) -> impl FnOnce(std::io::Error) -> Str
     move |error| format!("{context}: {error}")
 }
 
+/// The bytes Quickshell's IPC socket path takes below a run's tree:
+/// `/runtime` (the runtime dir run_quickshell_with and runtime.rs give it),
+/// then `/quickshell/by-id/<instance id>/ipc.sock`, the id being
+/// Quickshell's pid and start time in base 36 (at most 5 and 7 characters).
+const SOCKET_TAIL: usize = "/runtime/quickshell/by-id/".len() + 5 + 7 + "/ipc.sock".len();
+/// The longest path a Unix socket takes: sun_path's 108 bytes, with its NUL.
+const SOCKET_PATH_MAX: usize = 107;
+
 /// A new directory under the system temp dir, kept afterwards as evidence.
 pub fn temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    temp_dir_in(&std::env::temp_dir(), prefix)
+}
+
+/// temp_dir under `parent`. A parent too deep for Quickshell's IPC socket is
+/// refused: Quickshell would start without IPC, and `quickshell ipc` would
+/// then fail with ServerNotFoundError, which doesn't say why.
+fn temp_dir_in(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos:08x}", std::process::id()));
+    let dir = parent.join(format!("{prefix}-{}-{nanos:08x}", std::process::id()));
+    let socket = dir.as_os_str().len() + SOCKET_TAIL;
+    if socket > SOCKET_PATH_MAX {
+        return Err(format!(
+            "TMPDIR {} is too long: Quickshell's IPC socket under {} would take up to {socket} bytes, and a Unix socket path holds at most {SOCKET_PATH_MAX}; set a shorter TMPDIR",
+            parent.display(),
+            dir.display()
+        ));
+    }
     fs::create_dir(&dir).map_err(io(dir.display()))?;
     Ok(dir)
 }
@@ -360,7 +383,20 @@ pub fn copy_captures(app: &Path, out: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_view, parse_presets, plugin_root};
+    use super::{check_view, parse_presets, plugin_root, temp_dir_in};
+    use std::path::Path;
+
+    #[test]
+    fn a_tmpdir_too_deep_for_quickshells_ipc_socket_is_refused() {
+        // As deep as a worktree's notes: refused before anything is made.
+        let parent = Path::new("/home/user/projects/worktrees/foamy-lock/notes/logs/shots-tmp");
+        let error = temp_dir_in(parent, "foamy-lock-studio").unwrap_err();
+        assert!(
+            error.contains(&format!("TMPDIR {} is too long", parent.display()))
+                && error.contains("at most 107"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn presets_come_from_layout_js() {

@@ -501,10 +501,30 @@ Item {
   // parents as typed keys do (QtTest's TestEvent; its QObject parent
   // names the window, as this driver is outside it).
   property var keyEvents: null
-  function key(code) {
+  function key(code, modifiers) {
     if (!keyEvents)
       keyEvents = Qt.createQmlObject("import QtTest\nTestEvent {}", studio, "keyEvents")
-    expect(keyEvents.keyClick(code, Qt.NoModifier, -1), "key " + code + " delivered")
+    expect(keyEvents.keyClick(code, modifiers === undefined ? Qt.NoModifier : modifiers, -1), "key " + code + " delivered")
+  }
+  // A real left click in the middle of `item`, through the window.
+  function click(item) {
+    if (!keyEvents)
+      keyEvents = Qt.createQmlObject("import QtTest\nTestEvent {}", studio, "keyEvents")
+    expect(keyEvents.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1), "click on " + item.objectName + " delivered")
+  }
+  // The shown item under `item` whose text is `text`, or null.
+  function shownText(item, text) {
+    if (!item || !item.visible)
+      return null
+    if (item.text === text)
+      return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = shownText(children[i], text)
+      if (found)
+        return found
+    }
+    return null
   }
   function publishCalls() {
     return readFile(fake + "/publish-calls").split("\n").filter(function (l) {
@@ -2128,6 +2148,89 @@ Item {
       }
     },
     {
+      name: "inspector: a number field takes the keys with the value it shows",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        editor.forceActiveFocus()
+        key(Qt.Key_2)
+        key(Qt.Key_Return)
+        expect(x.value === 2, "entered: " + x.value)
+        // The keys go elsewhere; then Undo moves the card back.
+        canvas.forceActiveFocus()
+        find(studio, "studioUndo").clicked()
+        expect(x.value === 0 && editor.text === x.format(0), "undone: " + json(editor.text))
+        // Back in the field, typing starts from what it shows.
+        editor.forceActiveFocus()
+        expect(editor.text === x.format(0) && editor.selectedText === editor.text, "the field takes the keys with " + json(editor.text) + ", selected " + json(editor.selectedText))
+        key(Qt.Key_1)
+        key(Qt.Key_Return)
+        expect(x.value === 1, "a new number replaces it: " + json(editor.text))
+        canvas.forceActiveFocus()
+        next()
+      }
+    },
+    {
+      name: "inspector: a refused paste into a number field says why until the next edit",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        var why = FoamyI18n.t("Clipboard text is too large or contains invalid characters.")
+        expect(shownText(studio.inspector, why) === null, "nothing said before a paste")
+        // The harness's clipboard holds more than a paste may take.
+        editor.forceActiveFocus()
+        key(Qt.Key_V, Qt.ControlModifier)
+        waitFor(function () {
+          return shownText(x, why) !== null
+        }, "the number field to say why the paste was refused", function () {
+          var said = shownText(x, why)
+          var place = said.mapToItem(studio.inspector, 0, 0)
+          expect(said.Accessible.role === Accessible.AlertMessage && place.y >= editor.mapToItem(studio.inspector, 0, editor.height).y, "an alert under the field")
+          expect(place.x >= 0 && place.x + said.width <= studio.inspector.width && said.width > 0 && !said.truncated, "inside the inspector: " + json([place.x, said.width, studio.inspector.width]))
+          expect(editor.text === x.format(0) && editor.activeFocus, "the field keeps its text: " + json(editor.text))
+          expectDraft('{"preset":"foamy"}')
+          capture("studio-paste-refused", function () {
+            key(Qt.Key_1)
+            expect(shownText(x, why) === null, "gone at the next edit")
+            key(Qt.Key_Escape)
+            canvas.forceActiveFocus()
+            expectDraft('{"preset":"foamy"}')
+            next()
+          })
+        }, 5000)
+      }
+    },
+    {
+      name: "inspector: an Undo clicked after Enter stays when the number field loses the keys",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        editor.forceActiveFocus()
+        key(Qt.Key_2)
+        key(Qt.Key_Return)
+        expect(x.value === 2 && editor.activeFocus, "entered, the keys still in the field: " + x.value)
+        // A click on the toolbar's Undo leaves the keys in the field.
+        click(find(studio, "studioUndo"))
+        expect(x.value === 0 && editor.activeFocus, "undone, the keys still in the field: " + x.value)
+        expect(editor.text === x.format(0), "the field shows the undone value: " + json(editor.text))
+        key(Qt.Key_Tab)
+        expect(!editor.activeFocus, "Tab takes the keys out of the field")
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the Undo stays, Redo kept: " + json(studio.history.present))
+        expectDraft('{"preset":"foamy"}')
+        canvas.forceActiveFocus()
+        next()
+      }
+    },
+    {
       name: "inspector: every style has a drawing",
       wait: 0,
       run: function (next) {
@@ -3462,6 +3565,95 @@ Item {
       }
     },
     {
+      name: "shapes: Undo drops a border width typed but not entered",
+      wait: 0,
+      run: function (next) {
+        reset()
+        var island = Layout.template("island")[0]
+        island.border = {
+          width: 0
+        }
+        studio.commit({
+          preset: "foamy",
+          background: {
+            shapes: [island]
+          }
+        })
+        studio.selectShape(0)
+        var page = studio.scenePage
+        find(page, "studioShapeBorder").picked("accent")
+        var picked = studio.draft
+        var width = find(page, "studioShapeBorderWidth")
+        var editor = find(width, "safeEditor")
+        expect(width.visible && editor.text === width.format(1), "the border's width shows: " + json(editor.text))
+        editor.forceActiveFocus()
+        key(Qt.Key_3)
+        expect(editor.text === "3" && editor.activeFocus, "typed: " + json(editor.text))
+        expectDraft(json(picked))
+        // The toolbar's Undo leaves the keys where they are. It takes the
+        // border away, which hides the width field and ends its edit.
+        find(studio, "studioUndo").clicked()
+        expect(!width.visible && Draft.shapesOf(studio.look)[0].border.width === 0, "no border, no width field")
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+        Qt.callLater(function () {
+          find(studio, "studioRedo").clicked()
+          expectDraft(json(picked))
+          expect(width.visible && editor.text === width.format(1), "shown again without the dropped width: " + json(editor.text))
+          next()
+        })
+      }
+    },
+    {
+      name: "shapes: a border width typed but not entered is dropped when Move up or its Undo brings a shape without a border",
+      wait: 0,
+      run: function (next) {
+        reset()
+        // A box without a border, then a panel with one; the panel selected.
+        var island = Layout.template("island")[0]
+        island.border = {
+          width: 0
+        }
+        studio.commit({
+          preset: "foamy",
+          background: {
+            shapes: [island].concat(Layout.template("split"))
+          }
+        })
+        var page = studio.scenePage
+        studio.selectShape(1)
+        var width = find(page, "studioShapeBorderWidth")
+        var editor = find(width, "safeEditor")
+        expect(width.visible && editor.text === width.format(3), "the panel's border width shows: " + json(editor.text))
+        var typeFive = function () {
+          editor.forceActiveFocus()
+          key(Qt.Key_5)
+          expect(editor.text === "5" && editor.activeFocus, "typed: " + json(editor.text))
+        }
+        // Move up (a kit button: the keys stay in the field) brings the box
+        // to the selected place before the selection follows the panel: the
+        // width field hides while the move is being applied.
+        typeFive()
+        var before = studio.draft
+        find(page, "studioShapeUp-1").clicked()
+        var shapes = Draft.shapesOf(studio.look)
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.same(Draft.undo(studio.history).present, before), "Move up: one step, the history is the draft's: " + json(studio.history.present))
+        expect(studio.selectedShape === 0 && shapes[0].border.width === 3 && shapes[1].border.width === 0 && editor.text === width.format(3), "the panel moved up, both borders as they were: " + json(shapes))
+        Qt.callLater(function () {
+          // Undo of the move brings the box back to the selected place.
+          var moved = studio.draft
+          typeFive()
+          find(studio, "studioUndo").clicked()
+          expect(!width.visible && Draft.same(studio.draft, before), "Undo: the box selected, the order as it was")
+          expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+          Qt.callLater(function () {
+            find(studio, "studioRedo").clicked()
+            expectDraft(json(moved))
+            next()
+          })
+        })
+      }
+    },
+    {
       name: "shapes: Wrap in a shape on the media card",
       wait: 0,
       run: function (next) {
@@ -3743,7 +3935,16 @@ Item {
         expect(find(studio, "studioResetPreset").text === FoamyI18n.t("studio.reset.preset", FoamyI18n.t("studio.preset.corner")), "the preset's choice names it")
         expect(find(studio, "studioResetSaved").activeFocus, "Last saved look has the keyboard")
         expect(!studio.appKey(Qt.Key_Z, Qt.ControlModifier, ""), "keys behind it do nothing")
-        capture("studio-reset", next)
+        // The canvas loads the corner preset's wallpaper in the background:
+        // the picture waits for it, so every run shows the same canvas.
+        var wallpaper = find(view, "lockWallpaper")
+        waitFor(function () {
+          return wallpaper.status === Image.Ready
+        }, function () {
+          return "the canvas's wallpaper (status " + wallpaper.status + ", " + wallpaper.source + ")"
+        }, function () {
+          capture("studio-reset", next)
+        })
       }
     },
     {
