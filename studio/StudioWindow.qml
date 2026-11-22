@@ -315,7 +315,9 @@ FocusScope {
     nameTarget = preset ? preset.id : ""
     nameDefault = preset ? preset.name : Draft.uniqueName(FoamyI18n.t("studio.presetName.default", basisLabel), userPresets)
     nameAsked = mode
-    nameField.show()
+    // Also drops the error of the last question's name (an Enter on an
+    // invalid one, or the edit that closing the question ended).
+    nameField.cancelEdit()
     nameField.field.selectAll()
     nameField.field.focusInput()
   }
@@ -625,10 +627,13 @@ FocusScope {
       }
     }
     function onCoverArtDone(report, mode) {
+      var text = studio.resultText(report, "coverArt")
       studio.notice = {
         kind: studio.resultKind(report),
-        text: studio.resultText(report, "coverArt")
+        text: text
       }
+      if (text !== "")
+        inspectorPage.coverArtFailed()
     }
     // A save that Apply waits for goes on to Apply (the draft is then based
     // on that preset); a refusal stops there, and the draft stays.

@@ -422,6 +422,16 @@ FocusScope {
               onCommitted: function (text) {
                 if (text === "")
                   return
+                // Hiding the field ends its edit. When the look left the
+                // colour source (an undo, another source), the change that
+                // hid the field is being applied: the typed colour is dropped
+                // and can be entered again once it shows. A field hidden by
+                // a move elsewhere (another page, a module picked on the
+                // canvas) saves it.
+                if (scene.choice !== "color") {
+                  Qt.callLater(hexField.saveFailed)
+                  return
+                }
                 scene.commit(Draft.setColor(scene.app.draft, text))
                 Qt.callLater(function () {
                   if (!hexField.dirty)

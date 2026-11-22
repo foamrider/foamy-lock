@@ -101,6 +101,19 @@ test('every studio key in the catalogs is one Lock Studio asks for', () => {
   for (const key of Object.keys(I.en).filter(key => key.startsWith('studio.'))) assert.ok(asked.has(key), `no Lock Studio source asks for: ${key}`);
 });
 
+// The context menu of the kit's text field asks its `translate` (FoamyI18n.t
+// in Lock Studio's fields) for these English texts. The lock itself has no
+// such field: its password field is the plugin's own.
+const menuTexts = new Set([...read('kit/SafeTextField.qml').matchAll(/root\.translate\("((?:[^"\\]|\\.)*)"\)/g)].map(match => JSON.parse(`"${match[1]}"`)));
+
+test('the text field menu in Lock Studio is in the catalogs', () => {
+  assert.ok(menuTexts.size >= 6, `kit/SafeTextField.qml: expected at least 6 menu texts, found ${JSON.stringify([...menuTexts])}`);
+  for (const text of menuTexts) {
+    assert.ok(Object.hasOwn(I.en, text), `not in en.json: ${text}`);
+    assert.ok(Object.hasOwn(I.no, text), `not in no.json: ${text}`);
+  }
+});
+
 test('the lock\'s catalog texts are exactly the ones its QML asks for', () => {
   const elements = path.join(root, 'elements');
   const files = ['Service.qml', 'LockView.qml', 'Artwork.qml', ...qmlFiles('elements'),
@@ -139,8 +152,9 @@ test('the lock\'s catalog texts are exactly the ones its QML asks for', () => {
     assert.ok(Object.hasOwn(I.en, key), `${file}: not in en.json: ${key}`);
     assert.ok(Object.hasOwn(I.no, key), `${file}: not in no.json: ${key}`);
   }
-  // The other direction: a lock key that nothing above asks for is stale.
-  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key), `no lock QML asks for: ${key}`);
+  // The other direction: a lock key that nothing above (or Studio's text
+  // field menu) asks for is stale.
+  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key) || menuTexts.has(key), `no lock QML asks for: ${key}`);
 });
 
 test('a key named like an Object member is not a translation', () => {

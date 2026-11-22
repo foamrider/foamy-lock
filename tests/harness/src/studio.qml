@@ -5,6 +5,7 @@
 // JSON, captures the window and finally waits for the
 // harness to raise the window over IPC. Written by tests/harness (studio).
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
@@ -1296,6 +1297,41 @@ Item {
         }
       },
       {
+        name: "user presets: the name question opens again without an old error",
+        wait: 0,
+        run: function (next) {
+          reset()
+          studio.commit({
+            preset: "corner",
+            background: {
+              dim: 0.5
+            }
+          })
+          waitFor(settled, "the checker", function () {
+            var field = nameField(), save = find(studio, "studioNameSave")
+            var expected = FoamyI18n.t("studio.presetName.default", studio.presetLabel("corner"))
+            // Typed keys: the selected name goes, and the field is edited.
+            studio.apply()
+            key(Qt.Key_Backspace)
+            expect(field.field.text === "" && field.editing && !save.enabled, "the name cleared: " + json(field.field.text))
+            find(studio, "studioNameCancel").clicked()
+            expect(studio.nameAsked === "", "cancelled")
+            studio.apply()
+            expect(studio.nameAsked === "new" && field.field.text === expected && field.error === "" && save.enabled, "asked again after Cancel: " + [json(field.field.text), json(field.error), save.enabled])
+            // Enter on an empty name shows why; the question stays.
+            key(Qt.Key_Backspace)
+            key(Qt.Key_Return)
+            expect(studio.nameAsked === "new" && field.error === FoamyI18n.t("studio.presetName.invalid"), "Enter on an empty name: " + json(field.error))
+            find(studio, "studioNameCancel").clicked()
+            studio.apply()
+            expect(field.field.text === expected && field.error === "" && save.enabled, "asked again after a refused Enter: " + [json(field.field.text), json(field.error), save.enabled])
+            find(studio, "studioNameCancel").clicked()
+            expectDraft('{"preset":"corner","background":{"dim":0.5}}')
+            next()
+          })
+        }
+      },
+      {
         name: "user presets: Apply on a built-in preset with changes asks for a name",
         wait: 0,
         run: function (next) {
@@ -2165,15 +2201,19 @@ Item {
               calls = fakeCalls()
               cover.changed("custom")
               expect(fakeCalls() === calls && !studio.sources.coverArtBusy, "custom writes nothing")
+              // A refused pick shows the lock's setting again at once.
               writeFile(fake + "/cover-mode", "locked\n")
-              cover.changed("off")
+              cover.select("off")
+              expect(cover.shownValue === "off", "the pick shows while it saves: " + cover.shownValue)
               waitFor(savingDone, "setCoverArt locked", function () {
                 expect(fakeCall(calls + 1).join(" ") === "foamy.lock setCoverArt off", "the call: " + fakeCall(calls + 1))
                 expect(studio.notice.kind === "warning" && studio.notice.text === FoamyI18n.t("studio.result.locked.apply"), "locked: " + json(studio.notice))
+                expect(cover.value === "custom" && cover.shownValue === "custom", "locked: the setting shows: " + cover.shownValue)
                 writeFile(fake + "/cover-mode", "function-not-found\n")
-                cover.changed("off")
+                cover.select("off")
                 waitFor(savingDone, "an older lock", function () {
                   expect(studio.notice.kind === "error" && studio.notice.text === FoamyI18n.t("studio.coverArt.older"), "older: " + json(studio.notice))
+                  expect(cover.value === "custom" && cover.shownValue === "custom", "older: the setting shows: " + cover.shownValue)
                   writeFile(fake + "/cover-mode", "ok\n")
                   writeEntry({})
                   waitFor(function () {
@@ -2795,6 +2835,84 @@ Item {
             next()
           })
         })
+      }
+    },
+    {
+      name: "background: Undo drops a colour typed but not entered",
+      wait: 0,
+      run: function (next) {
+        reset()
+        find(studio.library, "studioSceneBackground").clicked()
+        var page = studio.scenePage
+        find(page, "studioSource-color").clicked()
+        var hex = find(page, "studioColorHex")
+        hex.field.focusInput()
+        var typed = [Qt.Key_F, Qt.Key_F, Qt.Key_0, Qt.Key_0, Qt.Key_0, Qt.Key_0]
+        for (var t = 0; t < typed.length; t++)
+          key(typed[t])
+        expect(hex.field.text === "ff0000" && hex.editing, "typed: " + json(hex.field.text))
+        expectDraft('{"preset":"foamy","background":{"source":"color"}}')
+        // Undo hides the colour section, which ends the field's edit.
+        find(studio, "studioUndo").clicked()
+        expectDraft('{"preset":"foamy"}')
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history) && !Draft.canUndo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+        Qt.callLater(function () {
+          find(studio, "studioRedo").clicked()
+          expectDraft('{"preset":"foamy","background":{"source":"color"}}')
+          expect(hex.visible && hex.field.text === "" && !hex.editing, "shown again without the dropped colour: " + json(hex.field.text))
+          // The same colour typed again and entered is taken.
+          hex.field.focusInput()
+          for (var again = 0; again < typed.length; again++)
+            key(typed[again])
+          key(Qt.Key_Return)
+          expectDraft('{"preset":"foamy","background":{"source":"color","color":"#ff0000"}}')
+          next()
+        })
+      }
+    },
+    {
+      name: "background: a colour typed but not entered is kept when a module is picked on the canvas",
+      wait: 0,
+      run: function (next) {
+        reset()
+        find(studio.library, "studioSceneBackground").clicked()
+        var page = studio.scenePage
+        find(page, "studioSource-color").clicked()
+        var hex = find(page, "studioColorHex")
+        hex.field.focusInput()
+        var typed = [Qt.Key_F, Qt.Key_F, Qt.Key_0, Qt.Key_0, Qt.Key_0, Qt.Key_0]
+        for (var t = 0; t < typed.length; t++)
+          key(typed[t])
+        expect(hex.field.text === "ff0000" && hex.editing, "typed: " + json(hex.field.text))
+        // A press on a module picks it: the background page hides, which
+        // ends the field's edit while the look still uses a colour.
+        expect(canvas.beginMove("media"), "beginMove media")
+        canvas.cancelGesture()
+        Qt.callLater(function () {
+          expectDraft('{"preset":"foamy","background":{"source":"color","color":"#ff0000"}}')
+          next()
+        })
+      }
+    },
+    {
+      name: "every text field's menu is in the app's language",
+      wait: 0,
+      run: function (next) {
+        var expected = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"].map(function (text) {
+          return FoamyI18n.t(text)
+        })
+        // The number fields (offsets, a shape's sizes), the custom colour
+        // and the preset name.
+        var editors = findAll(studio, "safeEditor")
+        expect(editors.length >= 4, editors.length + " text fields")
+        for (var i = 0; i < editors.length; i++) {
+          var menu = editors[i].Controls.ContextMenu.menu, labels = []
+          for (var m = 0; m < menu.count; m++)
+            if (menu.itemAt(m).text)
+              labels.push(menu.itemAt(m).text)
+          expect(json(labels) === json(expected), "the menu of " + editors[i].Accessible.name + ": " + json(labels))
+        }
+        next()
       }
     },
     {
