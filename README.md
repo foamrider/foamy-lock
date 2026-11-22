@@ -949,7 +949,10 @@ runs `tests/harness`: a development-only Rust crate (std only apart from `serde_
 for the runtime test's status replies, its own workspace, so the helper's `native.pin`
 doesn't cover it; built under `~/.cache/foamy-native`, never inside the plugin;
 `cargo test` checks that the real Service.qml and `LockView.qml` still have every
-pattern the harness patches, and the harness's other unit checks).
+pattern the harness patches, and the harness's other unit checks). Each run
+works in a new directory under `$TMPDIR`, kept as evidence, with Quickshell's IPC
+socket inside it; a `TMPDIR` so deep that the socket's path could pass the 107
+bytes a Unix socket path holds is refused (`tests/suite.sh` makes a short one).
 
 The parity test renders the current view next to 1.2.0's `LockView.qml` (from git) with the same synthetic
 data, and compares the position, size, visibility, text and font size of every
