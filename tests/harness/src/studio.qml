@@ -3488,6 +3488,95 @@ Item {
       }
     },
     {
+      name: "shapes: Undo drops a border width typed but not entered",
+      wait: 0,
+      run: function (next) {
+        reset()
+        var island = Layout.template("island")[0]
+        island.border = {
+          width: 0
+        }
+        studio.commit({
+          preset: "foamy",
+          background: {
+            shapes: [island]
+          }
+        })
+        studio.selectShape(0)
+        var page = studio.scenePage
+        find(page, "studioShapeBorder").picked("accent")
+        var picked = studio.draft
+        var width = find(page, "studioShapeBorderWidth")
+        var editor = find(width, "safeEditor")
+        expect(width.visible && editor.text === width.format(1), "the border's width shows: " + json(editor.text))
+        editor.forceActiveFocus()
+        key(Qt.Key_3)
+        expect(editor.text === "3" && editor.activeFocus, "typed: " + json(editor.text))
+        expectDraft(json(picked))
+        // The toolbar's Undo leaves the keys where they are. It takes the
+        // border away, which hides the width field and ends its edit.
+        find(studio, "studioUndo").clicked()
+        expect(!width.visible && Draft.shapesOf(studio.look)[0].border.width === 0, "no border, no width field")
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+        Qt.callLater(function () {
+          find(studio, "studioRedo").clicked()
+          expectDraft(json(picked))
+          expect(width.visible && editor.text === width.format(1), "shown again without the dropped width: " + json(editor.text))
+          next()
+        })
+      }
+    },
+    {
+      name: "shapes: a border width typed but not entered is dropped when Move up or its Undo brings a shape without a border",
+      wait: 0,
+      run: function (next) {
+        reset()
+        // A box without a border, then a panel with one; the panel selected.
+        var island = Layout.template("island")[0]
+        island.border = {
+          width: 0
+        }
+        studio.commit({
+          preset: "foamy",
+          background: {
+            shapes: [island].concat(Layout.template("split"))
+          }
+        })
+        var page = studio.scenePage
+        studio.selectShape(1)
+        var width = find(page, "studioShapeBorderWidth")
+        var editor = find(width, "safeEditor")
+        expect(width.visible && editor.text === width.format(3), "the panel's border width shows: " + json(editor.text))
+        var typeFive = function () {
+          editor.forceActiveFocus()
+          key(Qt.Key_5)
+          expect(editor.text === "5" && editor.activeFocus, "typed: " + json(editor.text))
+        }
+        // Move up (a kit button: the keys stay in the field) brings the box
+        // to the selected place before the selection follows the panel: the
+        // width field hides while the move is being applied.
+        typeFive()
+        var before = studio.draft
+        find(page, "studioShapeUp-1").clicked()
+        var shapes = Draft.shapesOf(studio.look)
+        expect(Draft.same(studio.history.present, studio.draft) && Draft.same(Draft.undo(studio.history).present, before), "Move up: one step, the history is the draft's: " + json(studio.history.present))
+        expect(studio.selectedShape === 0 && shapes[0].border.width === 3 && shapes[1].border.width === 0 && editor.text === width.format(3), "the panel moved up, both borders as they were: " + json(shapes))
+        Qt.callLater(function () {
+          // Undo of the move brings the box back to the selected place.
+          var moved = studio.draft
+          typeFive()
+          find(studio, "studioUndo").clicked()
+          expect(!width.visible && Draft.same(studio.draft, before), "Undo: the box selected, the order as it was")
+          expect(Draft.same(studio.history.present, studio.draft) && Draft.canRedo(studio.history), "the history is the draft's, Redo kept: " + json(studio.history.present))
+          Qt.callLater(function () {
+            find(studio, "studioRedo").clicked()
+            expectDraft(json(moved))
+            next()
+          })
+        })
+      }
+    },
+    {
       name: "shapes: Wrap in a shape on the media card",
       wait: 0,
       run: function (next) {

@@ -185,8 +185,23 @@ FocusScope {
   // Every edit keeps the draft's link to the user preset it is based on;
   // `link` ("" for none) replaces it (picking a preset, Reset).
   function commit(next, link) {
+    // A text field that a new history hides (an undo takes the border away;
+    // a move or a removal brings a shape without one to the selected place)
+    // ends its edit while that history is being applied. The typed value
+    // was for the look that went away, and writing it now would leave the
+    // history ahead of the canvas (a binding loop on draft) and Redo gone:
+    // it is dropped.
+    if (historyChanging)
+      return
     previewDraft = null
-    history = Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link))
+    setHistory(Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link)))
+  }
+  // True while commit(), undo() or redo() writes `history`.
+  property bool historyChanging: false
+  function setHistory(next) {
+    historyChanging = true
+    history = next
+    historyChanging = false
   }
 
   // Any change to the draft or its history (edits, undo, redo, presets):
@@ -660,11 +675,11 @@ FocusScope {
   }
   function undo() {
     previewDraft = null
-    history = Draft.undo(history)
+    setHistory(Draft.undo(history))
   }
   function redo() {
     previewDraft = null
-    history = Draft.redo(history)
+    setHistory(Draft.redo(history))
   }
 
   function selectModule(name) {
