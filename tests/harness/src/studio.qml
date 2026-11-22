@@ -2128,6 +2128,32 @@ Item {
       }
     },
     {
+      name: "inspector: a number field takes the keys with the value it shows",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        var x = find(studio.inspector, "studioOffsetX")
+        var editor = find(x, "safeEditor")
+        editor.forceActiveFocus()
+        key(Qt.Key_2)
+        key(Qt.Key_Return)
+        expect(x.value === 2, "entered: " + x.value)
+        // The keys go elsewhere; then Undo moves the card back.
+        canvas.forceActiveFocus()
+        find(studio, "studioUndo").clicked()
+        expect(x.value === 0 && editor.text === x.format(0), "undone: " + json(editor.text))
+        // Back in the field, typing starts from what it shows.
+        editor.forceActiveFocus()
+        expect(editor.text === x.format(0) && editor.selectedText === editor.text, "the field takes the keys with " + json(editor.text) + ", selected " + json(editor.selectedText))
+        key(Qt.Key_1)
+        key(Qt.Key_Return)
+        expect(x.value === 1, "a new number replaces it: " + json(editor.text))
+        canvas.forceActiveFocus()
+        next()
+      }
+    },
+    {
       name: "inspector: every style has a drawing",
       wait: 0,
       run: function (next) {

@@ -97,10 +97,13 @@ FocusScope {
       accent: FoamyPalette.accent
       Accessible.name: field.name
 
-      // Shows the value whenever it isn't being typed in.
+      // Shows the value whenever it isn't being typed in, and typing starts
+      // from it: Qt's default restore mode would put back the text the field
+      // had when it last lost the keys (an older value).
       Binding on text {
         value: field.format(field.value)
         when: !input.inputActiveFocus
+        restoreMode: Binding.RestoreNone
       }
       onInputActiveFocusChanged: if (inputActiveFocus)
         selectAll()
