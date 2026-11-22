@@ -423,7 +423,9 @@ pub(crate) fn prune(cache: &Path, keep: usize) -> Result<(), Fail> {
             entries.push(((meta.mtime(), meta.mtime_nsec()), entry.path()));
         }
     }
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    // Newest first; the path breaks ties in mtime (a file system with
+    // coarse times), so which one goes doesn't depend on the listing order.
+    entries.sort_by(|a, b| b.cmp(a));
     for (_, path) in entries.iter().skip(keep) {
         fs::remove_file(path)?;
     }
@@ -798,6 +800,29 @@ mod tests {
         expected.push("other.png".into());
         expected.sort();
         assert_eq!(left, expected);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prune_breaks_mtime_ties_by_name() {
+        let dir = scratch();
+        let names: Vec<String> = (0..6)
+            .map(|i| format!("{}.png", format!("{i:x}").repeat(64)))
+            .collect();
+        let time = SystemTime::now() - Duration::from_secs(100);
+        // Made last name first, so tmpfs lists them first name first.
+        for name in names.iter().rev() {
+            let file = File::create(dir.join(name)).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(time))
+                .unwrap();
+        }
+        prune(&dir, MAX_BACKGROUNDS).unwrap();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, names[2..].to_vec(), "the last names are kept");
         fs::remove_dir_all(&dir).unwrap();
     }
 

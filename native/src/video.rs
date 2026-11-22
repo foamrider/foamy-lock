@@ -856,6 +856,8 @@ pub fn clip_name(hash: &str, (width, height): (u32, u32)) -> String {
     format!("{hash}-{width}x{height}.mp4")
 }
 
+/// A clip's name, with sides of 2 to 4 digits as the lock and Lock Studio
+/// check a clip path (Model.videoProbeResult); outputs are 16 to 3840.
 pub fn is_clip_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".mp4") else {
         return false;
@@ -867,10 +869,7 @@ pub fn is_clip_name(name: &str) -> bool {
         return false;
     };
     let number = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 4
-            && s.bytes().all(|b| b.is_ascii_digit())
-            && !s.starts_with('0')
+        (2..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0')
     };
     hash.len() == 64
         && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -919,7 +918,9 @@ fn prune_clips(dir: &Path, keep: usize, spare: &str) -> Result<(), Fail> {
             entries.push(((meta.mtime(), meta.mtime_nsec()), entry.path()));
         }
     }
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    // Newest first; the path breaks ties in mtime (a file system with
+    // coarse times), so which one goes doesn't depend on the listing order.
+    entries.sort_by(|a, b| b.cmp(a));
     for (_, path) in entries.iter().skip(keep.saturating_sub(1)) {
         fs::remove_file(path)?;
     }
@@ -1496,6 +1497,8 @@ mod tests {
             format!("{hash}-03440x1440.mp4"),
             format!("{hash}-x1440.mp4"),
             format!("{hash}-34400x1440.mp4"),
+            format!("{hash}-8x8.mp4"),
+            format!("{hash}-3440x8.mp4"),
         ] {
             assert!(!is_clip_name(&bad), "{bad}");
         }
@@ -1531,6 +1534,34 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(left, expected);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prune_breaks_mtime_ties_by_name() {
+        let dir =
+            std::env::temp_dir().join(format!("foamy-lock-video-ties-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = (0..5)
+            .map(|i| clip_name(&format!("{i:x}").repeat(64), (64, 36)))
+            .collect();
+        let time = SystemTime::now() - Duration::from_secs(100);
+        // Made last name first, so tmpfs lists them first name first.
+        for name in names.iter().rev() {
+            File::create(dir.join(name))
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+        prune_clips(&dir, MAX_CLIPS, &names[0]).unwrap();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let expected = vec![names[0].clone(), names[3].clone(), names[4].clone()];
+        assert_eq!(left, expected, "the new clip and the last names are kept");
         fs::remove_dir_all(&dir).unwrap();
     }
 
