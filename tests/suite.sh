@@ -72,6 +72,9 @@ done
 # Lock Studio in Norwegian (wider buttons, 1c3af32) and Arabic (right to left).
 run bash tests/harness.sh studio --language no
 run bash tests/harness.sh studio --language ar
+# The committed preset thumbnails against a fresh render, byte for byte. Not
+# in --ci: another Qt or font version renders other bytes.
+run bash tests/harness.sh thumbnails --check
 # The login screen's theme in the real greeter, offscreen (tests/greeter.sh).
 if [[ -x /usr/bin/sddm-greeter-qt6 ]] && command -v magick >/dev/null; then
   run bash tests/greeter.sh

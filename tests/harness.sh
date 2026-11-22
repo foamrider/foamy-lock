@@ -7,7 +7,7 @@
 #   tests/harness.sh placement [--host 4.5]
 #   tests/harness.sh runtime [--host 4.5]
 #   tests/harness.sh password [--host 4.5]
-#   tests/harness.sh thumbnails [--host 4.5] [--preset NAME]... [--out DIR]
+#   tests/harness.sh thumbnails [--host 4.5] [--preset NAME]... [--out DIR] [--check]
 #   tests/harness.sh studio [--host 4.5] [--language CODE]
 #   tests/harness.sh video [--host 4.5]
 # Builds the harness outside the plugin, like foamy-kit's build-native.sh
