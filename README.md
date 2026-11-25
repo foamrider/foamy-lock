@@ -893,6 +893,7 @@ bash tests/harness.sh layout                  # every preset, the style sweep an
 bash tests/harness.sh runtime                 # service, PAM, fingerprint, wallpaper and IPC flows
 bash tests/harness.sh password                # the password field: editing keys and bounded paste (Ctrl+V, Shift+Insert, middle click)
 bash tests/harness.sh thumbnails              # re-render previews/presets/*.png (480 × 270)
+bash tests/harness.sh thumbnails --check      # a fresh render against previews/presets, byte for byte
 bash tests/harness.sh studio                  # Lock Studio offscreen, saving against a fake omarchy-shell (--language no, ar)
 bash tests/greeter.sh                        # the login-screen theme in sddm-greeter-qt6, offscreen (--window needs FOAMY_TEST_DESKTOP=1)
 bash tests/kit-check.sh
@@ -981,7 +982,12 @@ they show CPU rendering: no blur, and the avatar's initial instead of a
 picture. `tests/thumbnails.test.cjs` checks that every selectable preset has a
 480 × 270 thumbnail there and that none is left for a preset that can no longer be
 chosen; `thumbnails` waits for each preset's geometry check before it captures, and
-fails when the preset falls back.
+fails when the preset falls back. On the Omarchy host (not with `--ci`),
+`tests/suite.sh` runs `thumbnails --check`: it renders them again and fails,
+naming the presets, when a committed thumbnail differs in any byte from what
+its preset draws now. Re-render those with
+`tests/harness.sh thumbnails --preset NAME` (all of them after a Qt or font
+update), look at them and commit them.
 
 The placement cases (`placement`, also run by `layout` without `--preset`) put
 `scale`, `opacity`, `offset`, `glass`, `screens` and `align` on one view: an offset off

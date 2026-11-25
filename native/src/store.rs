@@ -408,10 +408,30 @@ fn reclaim_jobs(cache: &Path) -> Result<(), Fail> {
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
         if matches_staging(&entry.file_name(), ".job-") && !entry.file_type()?.is_symlink() {
-            fs::remove_dir_all(entry.path())?;
+            remove_abandoned(&entry.path());
         }
     }
     Ok(())
+}
+
+/// Removes a staging directory that a killed job left. One that cannot be
+/// removed (a mode changed by hand, an I/O error) stays for the next job to
+/// try again, and stderr gets one line that names it. The job goes on: it
+/// stages in a new directory of its own, and nothing reads, publishes or
+/// counts an abandoned one, so the leftover cannot change the job's result.
+pub(crate) fn remove_abandoned(path: &Path) {
+    // NotFound: it is gone already (another probe removed it first).
+    if let Err(error) = fs::remove_dir_all(path)
+        && error.kind() != ErrorKind::NotFound
+    {
+        // Not eprintln!, which panics when the write fails (a stderr pipe
+        // whose reader is gone): that would fail the job after all.
+        let _ = writeln!(
+            io::stderr(),
+            "foamy-lock-helper: cannot remove the abandoned staging directory {}: {error}",
+            path.display()
+        );
+    }
 }
 
 pub(crate) fn prune(cache: &Path, keep: usize) -> Result<(), Fail> {
@@ -487,7 +507,7 @@ pub fn prepare_avatar(request: &serde_json::Map<String, Value>) -> Result<Value,
             .duration_since(meta.modified().unwrap_or(SystemTime::now()))
             .is_ok_and(|age| age > Duration::from_secs(60));
         if matches_staging(&entry.file_name(), ".avatar-") && meta.file_type().is_dir() && old {
-            let _ = fs::remove_dir_all(entry.path());
+            remove_abandoned(&entry.path());
         }
     }
     let staging = Staging::create(&directory, ".avatar-")?;

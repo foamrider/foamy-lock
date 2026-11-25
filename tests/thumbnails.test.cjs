@@ -6,8 +6,10 @@ const Layout = require('../Layout.js')
 
 // The catalog IPC and Lock Studio's preset menu show
 // previews/presets/<name>.png for each selectable preset
-// (tests/harness.sh thumbnails makes them). Pixels are not compared:
-// offscreen rendering differs across Qt and font versions.
+// (tests/harness.sh thumbnails makes them). The pixels are compared on the
+// Omarchy host only, by `tests/harness.sh thumbnails --check` in
+// tests/suite.sh (not with --ci): offscreen rendering differs across Qt and
+// font versions.
 const dir = path.join(__dirname, '..', 'previews', 'presets')
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 

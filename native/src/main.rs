@@ -56,14 +56,17 @@
 //!     `sandbox-architecture-unsupported`, `decode-timeout`,
 //!     `invalid-pixels`, `unsafe-cache`, `cache-busy`, `cancelled`,
 //!     `job-timeout`, `parent-watch-failed`, `source-unavailable`,
-//!     `helper-failed`. Exit status 0; stderr nothing.
+//!     `helper-failed`. Exit status 0; stderr nothing but the lines that
+//!     **Cache** names.
 //!   - **Cache**: `$XDG_CACHE_HOME/omarchy/foamy.lock/video/` (0700, this
 //!     user's, else `unsafe-cache`): at most 3 clips (the oldest by mtime
 //!     evicted, never the new one; a probe that finds one touches it) and 6
 //!     posters, each 0600; `.convert` (held for a whole conversion) and
 //!     `.lock` (held while publishing; waited for 2 s, else `cache-busy`).
 //!     Jobs stage in `.job-XXXXXXXX` (reclaimed by the next conversion) or
-//!     `.probe-XXXXXXXX` (after a minute).
+//!     `.probe-XXXXXXXX` (after a minute). One left behind that cannot be
+//!     removed stays for the next job and gets one stderr line that names
+//!     it; the reply is the same as without it.
 //!   - **Sandbox**: ffprobe and ffmpeg in the image decoder's bubblewrap
 //!     (without the input bind and ImageMagick's policy, with
 //!     `GLIBC_TUNABLES=glibc.malloc.arena_max=1`) behind the kit's threaded
@@ -100,7 +103,7 @@
 //!   `{"ok": false, "error": "<code>"}`, also on cancel and timeout. A code
 //!   never contains a URL, path or decoder message. Exit status 0 (101 only
 //!   after a helper bug, with `{"ok":false,"error":"helper-failed"}`).
-//!   **stderr**: nothing.
+//!   **stderr**: nothing but the lines that **Files** names.
 //! - **Codes**: `invalid-request`, `invalid-hosts`, `invalid-roots`,
 //!   `invalid-url`, `invalid-file-url`, `invalid-https-url`,
 //!   `unsupported-scheme`, `host-not-allowed`, `invalid-file-path`,
@@ -191,7 +194,9 @@
 //!   mtime). Jobs stage in `artwork/.job-XXXXXXXX`,
 //!   `background/.job-XXXXXXXX` or `.avatar-XXXXXXXX` (0700, removed
 //!   afterwards); abandoned `.job-*` directories are removed under their
-//!   lock, `.avatar-*` ones after 60 s.
+//!   lock, `.avatar-*` ones after 60 s. One that cannot be removed stays
+//!   for the next job and gets one stderr line that names it; the job goes
+//!   on and replies as without it.
 //! - **Lifetime**: `PR_SET_PDEATHSIG(SIGTERM)`; a parent that already left
 //!   is `cancelled`. SIGTERM replies `cancelled`, SIGALRM or 9 s in total
 //!   `job-timeout`; the job directory is removed and the decoder (which

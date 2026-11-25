@@ -9,7 +9,7 @@
 //! foamy-lock-harness placement [--host 4.5]
 //! foamy-lock-harness runtime [--host 4.5]
 //! foamy-lock-harness password [--host 4.5]
-//! foamy-lock-harness thumbnails [--host 4.5] [--preset NAME]... [--out DIR]
+//! foamy-lock-harness thumbnails [--host 4.5] [--preset NAME]... [--out DIR] [--check]
 //! foamy-lock-harness studio [--host 4.5] [--language CODE]
 //! foamy-lock-harness video [--host 4.5]
 //! ```
@@ -78,7 +78,10 @@
 //! 1920×1080 with the synthetic data and a fixed dark theme, scaled to
 //! 480×270, into `previews/presets/<name>.png` (or `--out`); drawn
 //! backgrounds show their still frame. `FOAMY_RENDER_OUT` keeps full-size
-//! captures too.
+//! captures too. With `--check` it writes nothing and fails, naming the
+//! presets and how to re-render them, when a render differs in any byte
+//! from the file in previews/presets (or `--out`); tests/suite.sh runs it
+//! on the Omarchy host.
 //!
 //! `studio` runs Lock Studio (studio/) as the app, offscreen, from the root
 //! the bundled `foamy-lock-helper studio open` builds, in a temporary HOME:
@@ -120,7 +123,7 @@ fn main() -> ExitCode {
         Some("studio") => studio::run(&args[1..]),
         Some("video") => video::run(&args[1..]),
         _ => Err(format!(
-            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]\n       foamy-lock-harness video [--host {hosts}]",
+            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR] [--check]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]\n       foamy-lock-harness video [--host {hosts}]",
             hosts = host::CHOICES.join("|")
         )),
     };

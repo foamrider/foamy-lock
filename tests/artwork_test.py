@@ -221,7 +221,10 @@ class Workspace(unittest.TestCase):
             **(extra or {}),
         )
 
-    def run_helper(self, request, env=None, wrap=(), timeout=20, pass_fds=()):
+    def run_helper(self, request, env=None, wrap=(), timeout=20, pass_fds=(), named=()):
+        """The reply. stderr must have one line for each directory in `named`
+        (abandoned staging directories the helper cannot remove), naming it,
+        and nothing else."""
         line = request if isinstance(request, bytes) else (json.dumps(request) + "\n").encode()
         started = time.monotonic()
         result = subprocess.run(
@@ -233,7 +236,10 @@ class Workspace(unittest.TestCase):
             pass_fds=pass_fds,
         )
         self.elapsed = time.monotonic() - started
-        self.assertEqual(result.stderr, b"")
+        lines = result.stderr.decode(errors="replace").splitlines()
+        self.assertEqual(len(lines), len(named), result.stderr)
+        for path in named:
+            self.assertEqual(sum(str(path) in line for line in lines), 1, result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(result.stdout.endswith(b"\n") and result.stdout.count(b"\n") == 1, result.stdout)
         reply = json.loads(result.stdout)
@@ -1436,6 +1442,32 @@ class FakeDecoder(FakeDecoderBase):
         self.assertTrue(self.faked({"kind": "avatar", "path": str(self.write("face.png", self.png))})["ok"])
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
+
+    def test_an_orphan_that_cannot_be_removed_is_named_on_stderr(self):
+        self.artwork.mkdir(parents=True, mode=0o700)
+        orphan = self.artwork / ".job-abcdefgh"
+        orphan.mkdir()
+        (orphan / "input").write_bytes(b"incomplete")
+        # This user can list it but not delete what is inside (a mode changed
+        # by hand or an I/O error does that); the temporary directory's
+        # cleanup gives the mode back.
+        orphan.chmod(0o500)
+        self.mode("pixels", rgb=[1, 2, 3])
+        source = self.write("cover.png", self.png)
+        reply = self.run_helper(self.local(source), wrap=self.wrap(), named=[orphan])
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(read_output(self, reply["path"]), bytes([1, 2, 3]) * 65536)
+        self.assertTrue(orphan.is_dir())
+
+    def test_avatar_staging_that_cannot_be_removed_is_named_on_stderr(self):
+        old = self.cache / "omarchy/foamy.lock/.avatar-abcdefgh"
+        (old / "sub").mkdir(parents=True)
+        os.utime(old, (time.time() - 120,) * 2)
+        old.chmod(0o500)
+        self.mode("pixels", rgb=[5, 6, 7])
+        request = {"kind": "avatar", "path": str(self.write("face.png", self.png))}
+        self.assertTrue(self.run_helper(request, wrap=self.wrap(), named=[old])["ok"])
+        self.assertTrue(old.is_dir())
 
     def test_cancel_during_decode_kills_the_sandbox(self):
         self.mode("sleep", seconds=10)
