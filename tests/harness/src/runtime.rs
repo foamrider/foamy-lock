@@ -26,6 +26,7 @@ const SESSION_LOCK: &str = include_str!("../fixtures/mocks/SessionLock.qml");
 const PAM_CONTEXT: &str = include_str!("../fixtures/mocks/PamContext.qml");
 const LOCK_VIEW: &str = include_str!("../fixtures/mocks/LockView.qml");
 const IDLE_MONITOR: &str = include_str!("../fixtures/mocks/IdleMonitor.qml");
+const HYPRLAND: &str = include_str!("../fixtures/mocks/Hyprland.qml");
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 /// shell.json's default: the stock lock plugin is disabled.
 const STOCK_OFF: &[&str] = &["omarchy.lock"];
@@ -62,10 +63,13 @@ cat "$HOME/fingerprint-output" 2>/dev/null || echo no"#,
     // $HOME/wake-hang makes the wake hang (its pid in wake-pid);
     // $HOME/blank-slow holds the display-off step for that many seconds,
     // and $HOME/blank-hold holds it until the file is removed (either one's
-    // pid in blank-pid).
+    // pid in blank-pid). $HOME/dpms is the fake compositor's DPMS state
+    // (mocks/Hyprland.qml): the wake turns the display on first, and the
+    // display-off step turns it off once it is done.
     (
         "omarchy-system-wake",
         r#"printf "%s\n" "omarchy-system-wake" >> "$HOME/calls"
+echo on > "$HOME/dpms"
 if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; fi"#,
     ),
     (
@@ -76,7 +80,8 @@ if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; f
         "omarchy-brightness-display",
         r#"printf "%s\n" "omarchy-brightness-display" >> "$HOME/calls"
 if [ -e "$HOME/blank-slow" ]; then sleep "$(cat "$HOME/blank-slow")" & echo $! > "$HOME/blank-pid"; wait; fi
-if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi"#,
+if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi
+if [ "$1" = off ]; then echo off > "$HOME/dpms"; fi"#,
     ),
 ];
 
@@ -138,6 +143,8 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testBlank: blankProcess
   property alias testIdleBlank: idleBlankTimer
   property alias testInputIdle: lockInputMonitor
+  property alias testDisplayWatch: displayPowerWatch
+  property QtObject testHyprland: Mock.Hyprland {}
   property alias testPasswd: passwdIdentityProc
   property alias testAccounts: accountsIdentityProc
   property alias testFingerprintCheck: fingerprintCheckProc
@@ -159,6 +166,20 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
         ("  PamContext {", "  Mock.PamContext {"),
         ("LockView {", "Mock.LockView {"),
         ("  IdleMonitor {", "  Mock.IdleMonitor {"),
+        // The display watch reads the fake compositor (no Hyprland session
+        // reaches the test) every 0.5 s, each read answered within 0.25 s.
+        (
+            "readonly property var hyprlandIpc: hyprlandSession ? Hyprland : null",
+            "readonly property var hyprlandIpc: testHyprland",
+        ),
+        (
+            "readonly property int displayWatchMs: 5000",
+            "readonly property int displayWatchMs: 500",
+        ),
+        (
+            "readonly property int displayReadMs: 2000",
+            "readonly property int displayReadMs: 250",
+        ),
         ("  PanelWindow {", "  Rectangle {"),
         // A video wallpaper's still comes from the helper's video-probe; a
         // stand-in answers here ($HOME/fake-video-probe: missing is a
@@ -361,6 +382,7 @@ impl Test {
         write(&app.join("mocks/PamContext.qml"), PAM_CONTEXT)?;
         write(&app.join("mocks/LockView.qml"), LOCK_VIEW)?;
         write(&app.join("mocks/IdleMonitor.qml"), IDLE_MONITOR)?;
+        write(&app.join("mocks/Hyprland.qml"), HYPRLAND)?;
         let pam = base.join("pam-password");
         write(&pam, "")?;
         let service = read(&source.join("Service.qml"))?;
@@ -675,6 +697,7 @@ fn scenarios(test: &Test) -> R {
     display_commands(test)?;
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
+    blank_after_outside_light(test)?;
     probe_deadlines(test)?;
     launcher(test)?;
     // The password PAM file removed while the shell runs: no lock is
@@ -2758,6 +2781,159 @@ fn blank_after_outside_wake(test: &Test) -> R {
     Ok(())
 }
 
+/// A display lit with no input while the lock has it blanked: Omarchy's
+/// idle service lights it (omarchy-system-wake) when its monitor, which
+/// respects idle inhibitors, sees activity, and the input idle state stays
+/// idle. The lock reads the fake compositor's DPMS state while blanked
+/// ($HOME/dpms, mocks/Hyprland.qml), wakes, counts down once and blanks the
+/// display once more. A display reported off, a read without an answer and
+/// an unreadable one change nothing; nothing is read with blanking off or
+/// after the unlock.
+fn blank_after_outside_light(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let blanks = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    // The shell's event lines with `event` in them, in the whole run.
+    let log = test.path("runtime.log");
+    let events = |event: &str| {
+        fs::read_to_string(&log)
+            .map(|text| text.lines().filter(|line| line.contains(event)).count())
+            .unwrap_or(0)
+    };
+    let (lit, input) = (
+        "wake: display lit while blanked",
+        "wake: input while blanked",
+    );
+    let (no_answer, unreadable) = ("display-watch: no-answer", "display-watch: unreadable");
+    let logged = [lit, input, no_answer, unreadable].map(events);
+    let answer = |value: &str| test.test_args("hyprlandAnswer", &[value]).map(drop);
+    // `n` more reads of the watch, and the display commands then.
+    let reads = |n: f64| -> R<Value> {
+        let first = num(&display()?, "displayReads")?;
+        test.wait_for(|_| Ok(num(&display()?, "displayReads")? >= first + n))?;
+        display()
+    };
+    // The reads made over three of the watch's intervals.
+    let reads_meanwhile = || -> R<f64> {
+        let state = display()?;
+        let (first, ticks) = (num(&state, "displayReads")?, num(&state, "watchTicks")?);
+        test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 3.0))?;
+        Ok(num(&display()?, "displayReads")? - first)
+    };
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let state = display()?;
+    ensure!(
+        !on(&state, "displayWatched")?,
+        "no display watch while the lock has the display lit: {state}"
+    );
+
+    // The countdown blanks the display (the fake display-off step turns the
+    // compositor's DPMS off); the watch starts once that blank is done.
+    let blanked = blanks();
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 1 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    // Reported off over several reads: no wake, no blank, no countdown.
+    let woken = wakes();
+    let state = reads(4.0)?;
+    ensure!(
+        wakes() == woken
+            && blanks() == blanked + 1
+            && on(&state, "blanked")?
+            && !on(&state, "blankArmed")?,
+        "a display reported off changes nothing: {state}"
+    );
+
+    // The display lit from outside the lock, and no input.
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(wakes() == woken + 1 && !on(&state, "blanked")? && on(&state, "blankArmed")?)
+    })
+    .map_err(|error| format!("a display lit while blanked never woke the lock: {error}"))?;
+    ensure!(
+        num(&display()?, "blankInterval")? == 2000.0,
+        "the countdown is blankAfterSec, as after a wake"
+    );
+    // The countdown blanks it once more, and then it stays off.
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 2 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    reads(4.0)?;
+    ensure!(
+        wakes() == woken + 1 && blanks() == blanked + 2,
+        "one wake and one more blank for one lit display: {} wakes, {} blanks",
+        wakes() - woken,
+        blanks() - blanked - 1
+    );
+    ensure!(
+        events(lit) == logged[0] + 1 && events(input) == logged[1],
+        "one event line for the lit display, and no input"
+    );
+
+    // A read without an answer changes nothing, even with the display lit,
+    // nor does an answer without a DPMS state; the first one is logged.
+    answer("none")?;
+    write(&test.path("dpms"), "on")?;
+    reads(4.0)?;
+    answer("garbled")?;
+    let state = reads(4.0)?;
+    ensure!(
+        wakes() == woken + 1 && on(&state, "blanked")? && !on(&state, "blankArmed")?,
+        "failed reads change nothing: {state}"
+    );
+    ensure!(
+        events(no_answer) == logged[2] + 1 && events(unreadable) == logged[3],
+        "the lock logs its first failed read only"
+    );
+    // Answered again: the lit display wakes the lock, which blanks it again.
+    answer("ok")?;
+    test.wait_for(|_| Ok(wakes() == woken + 2 && !on(&display()?, "blanked")?))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 3 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+
+    // Blanking turned off while blanked: nothing is read.
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": null}))?;
+    test.wait_for(|s| Ok(at(s, "settings.blankAfterSec")?.is_null()))?;
+    let state = display()?;
+    ensure!(
+        on(&state, "blanked")? && !on(&state, "displayWatched")?,
+        "no display watch with blanking off: {state}"
+    );
+    ensure!(reads_meanwhile()? == 0.0, "no read with blanking off");
+
+    // Blanking on again: the watch reads again, until the unlock.
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    reads(1.0)?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    ensure!(
+        !on(&display()?, "displayWatched")?,
+        "the display watch ends with the lock"
+    );
+    ensure!(reads_meanwhile()? == 0.0, "no read after unlock");
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: a display lit with no input while blanked (the compositor's DPMS state) wakes the lock once and it blanks again; a display reported off, a read without an answer and an unreadable one change nothing (the first is logged); no read with blanking off or after unlock"
+    );
+    Ok(())
+}
+
 /// Lock Studio's launcher entry: the Service runs the helper's
 /// `studio ensure` once, 20 s after the shell starts, in the shell's data
 /// home, and reports its action.
@@ -2868,7 +3044,7 @@ mod tests {
     /// The real Service.qml still has every pattern the runtime patches (so
     /// `--fast` sees the drift the full suite would), and the patched copy
     /// reaches nothing of the session: no session lock, PAM, idle monitor,
-    /// layer shell or host PAM file.
+    /// layer shell, host PAM file or Hyprland IPC for the display watch.
     #[test]
     fn service_patch() {
         let real = read(&app::plugin_root().join("Service.qml")).unwrap();
@@ -2880,6 +3056,7 @@ mod tests {
             "WlrLayer",
             "ExclusionMode",
             "/etc/pam.d/",
+            "hyprlandSession ? Hyprland : null",
         ] {
             assert!(!patched.contains(real_only), "{real_only} is left");
         }

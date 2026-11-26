@@ -42,6 +42,16 @@ ShellRoot {
   TestEvent {
     id: keys
   }
+  // Ticks at the display watch's interval, so a test can wait out the
+  // reads a running watch would make (displayCommands' watchTicks).
+  Timer {
+    id: watchClock
+    property int ticks: 0
+    interval: service.displayWatchMs
+    repeat: true
+    running: true
+    onTriggered: ticks++
+  }
   function find(item, name) {
     if (!item)
       return null
@@ -132,8 +142,17 @@ ShellRoot {
         blankInterval: service.testIdleBlank.interval,
         blankArmed: service.testIdleBlank.running,
         inputWatched: service.testInputIdle.enabled,
-        inputRespectsInhibitors: service.testInputIdle.respectInhibitors
+        inputRespectsInhibitors: service.testInputIdle.respectInhibitors,
+        displayWatched: service.testDisplayWatch.running,
+        displayReads: service.testHyprland.reads,
+        watchTicks: watchClock.ticks
       })
+    }
+    // How the fake compositor answers the display watch's reads: "ok",
+    // "none" (no answer) or "garbled" (no DPMS state).
+    function hyprlandAnswer(value: string): string {
+      service.testHyprland.answer = value
+      return "ok"
     }
     // The compositor's input idle state, as the lock's IdleMonitor hears
     // it, and the display commands right after (a wake it starts shows).

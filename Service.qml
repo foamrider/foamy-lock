@@ -212,6 +212,28 @@ Item {
   // after the blank's keyboard off, leaving the backlight lit under a dark
   // display, so the blank waits for the wake (unless a wake comes first).
   property bool blankAfterWake: false
+  // The display watch (displayPowerWatch) reads Hyprland's monitor list
+  // through Quickshell's in-process IPC (null outside a Hyprland session):
+  // every displayWatchMs while the lock has the display blanked, each read
+  // answered within displayReadMs or failed. A lock logs only its first
+  // failed or unreadable read.
+  readonly property var hyprlandIpc: hyprlandSession ? Hyprland : null
+  readonly property int displayWatchMs: 5000
+  readonly property int displayReadMs: 2000
+  property bool displayWatchProblemLogged: false
+  // Each monitor's last answer while the watch runs. Quickshell takes an
+  // answer into every monitor's lastIpcObject, one monitor after another,
+  // and signals each one, also when nothing changed; a read ends once all
+  // of them have it.
+  readonly property var displayPowerAnswer: {
+    var monitors = displayPowerWatch.running ? hyprlandIpc.monitors.values : []
+    var answer = []
+    for (let i = 0; i < monitors.length; i++)
+      answer.push(monitors[i].lastIpcObject)
+    return answer
+  }
+  onDisplayPowerAnswerChanged: if (displayPowerRead.running)
+    Qt.callLater(finishDisplayPowerRead)
 
   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
   readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating
@@ -885,6 +907,7 @@ Item {
     endPreviewHold()
     lockRequested = true
     displayBlanked = false
+    displayWatchProblemLogged = false
     armBlankTimer()
     logEvent("lock-requested")
     queueSessionLock()
@@ -1114,6 +1137,33 @@ Item {
     blankAfterWake = false
     if (displayBlanked && !blankProcess.running)
       blankProcess.running = true
+  }
+
+  // Hyprland's answer to a display watch read (once per answer: a read that
+  // ended, or that the watch dropped, takes no later one). A lit display is a
+  // full wake, as input is: the lit lock screen asks for a finger, so the
+  // reader listens again, and the countdown blanks the display again.
+  function finishDisplayPowerRead() {
+    if (!displayPowerRead.running)
+      return
+    displayPowerRead.stop()
+    var power = Model.displayPower(displayPowerAnswer)
+    if (power === "unknown") {
+      noteDisplayWatchProblem("unreadable")
+      return
+    }
+    if (power !== "lit")
+      return
+    logEvent("wake: display lit while blanked")
+    runWake()
+  }
+
+  // A failed or unreadable read changes nothing; the watch reads again.
+  function noteDisplayWatchProblem(problem) {
+    if (displayWatchProblemLogged)
+      return
+    displayWatchProblemLogged = true
+    logEvent("display-watch: " + problem)
   }
 
   function submitPassword(value) {
@@ -2015,6 +2065,44 @@ Item {
       root.logEvent("wake: input while blanked")
       root.runWake()
     }
+  }
+
+  // A display lit with no input while the lock has it blanked: Omarchy's
+  // idle service runs omarchy-system-wake when its monitor, which respects
+  // idle inhibitors, sees activity (an inhibitor that appears), and
+  // lockInputMonitor hears no input then, so the display stayed lit until
+  // the next input. Hyprland sends no event for DPMS, so the lock reads its
+  // monitor list while it has the display blanked and neither its own blank
+  // nor its wake runs (they change the display themselves). Each read is one
+  // request on Hyprland's socket through Quickshell, with no process. Every
+  // 5 s: a display lit that way stays lit for the countdown plus at most
+  // 5 s, for 720 small requests an hour of blanking. With blanking off
+  // nothing would blank the display again, so nothing is read.
+  Timer {
+    id: displayPowerWatch
+    interval: root.displayWatchMs
+    repeat: true
+    running: root.hyprlandIpc !== null && root.lockRequested && root.displayBlanked && root.settings.blankAfterSec !== null && !blankProcess.running && !wakeProcess.running
+    // A wake, an unlock or a blank of the lock's own drops a read that has
+    // no answer yet.
+    onRunningChanged: if (!running)
+      displayPowerRead.stop()
+    onTriggered: {
+      displayPowerRead.restart()
+      root.hyprlandIpc.refreshMonitors()
+    }
+  }
+
+  // A display watch read waiting for Hyprland's answer. Hyprland answers in
+  // milliseconds, so a read without an answer by then failed: Quickshell
+  // sends no new request while one is unanswered, and keeps no monitors
+  // after an answer it can't parse. Shorter than the watch's interval, so
+  // reads never overlap.
+  Timer {
+    id: displayPowerRead
+    interval: root.displayReadMs
+    repeat: false
+    onTriggered: root.noteDisplayWatchProblem("no-answer")
   }
 
   Timer {

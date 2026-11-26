@@ -118,6 +118,19 @@ uses to turn the display back on. The lock reads this from the compositor's inpu
 idle state (`ext-idle-notify`), ignoring idle inhibitors, so a fullscreen game or
 video behind the lock does not keep the display lit.
 
+A display that something else turns on without any input is blanked again too.
+Omarchy's idle service, for example, turns the display on when its own idle
+monitor, which respects idle inhibitors, reports activity, such as when an idle
+inhibitor appears. Hyprland sends no event for this, so while the lock has the
+display blanked, it reads Hyprland's monitor list every 5 seconds: the
+`dpmsStatus` of each monitor in use, read inside the shell, with no command. When
+a display is on, the lock logs `wake: display lit while blanked`, wakes as it does
+on input (the fingerprint reader listens again), and blanks the display when the
+timer runs out. A read that Hyprland does not answer within 2 seconds, or an
+answer without a DPMS state, changes nothing; the lock logs the first one
+(`display-watch: no-answer` or `display-watch: unreadable`). With `blankAfterSec`
+set to `null`, nothing is read.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
@@ -703,7 +716,8 @@ does not install that hook or change system services. Recovery follows
 while the daemon restarts. Device errors within two seconds of a finger prompt
 also back off; ordinary mismatches keep the fast retry. Display blanking pauses
 new attempts, lets an active attempt finish, and preserves pending retry delays.
-Input, an arriving display, or resume detection restarts the loop. Status includes
+Input, a display lit while blanked, an arriving display, or resume detection
+restarts the loop. Status includes
 `fingerprintUnavailable` and `fingerprintPaused`.
 
 ## Wallpaper
@@ -1035,7 +1049,8 @@ restrictions, byte and decoder limits, caching, cancellation, and stale results.
 They require host support for unprivileged namespaces and a private session bus;
 a restricted agent/container sandbox may prevent these even when the desktop
 supports them. The runtime test runs the real `Service.qml` with an isolated home,
-runtime directory and session bus, simulated PAM, session-lock and view objects, and
+runtime directory and session bus, simulated PAM, session-lock and view objects, a
+stand-in for Hyprland's monitor list (the DPMS state the display commands set), and
 stand-in desktop commands, and drives it over `quickshell ipc`; it does not lock the
 desktop or authenticate a user. It also covers the weather: a stand-in
 `foamy.weather` target in IpcRegistry (no target: nothing is called; an older one

@@ -361,6 +361,28 @@ function keyboardShort(description) {
   return String(description || "").split(/\s+/)[0].substring(0, 3).toLocaleUpperCase()
 }
 
+// --- display power ---------------------------------------------------------
+
+// Whether Hyprland has a display on, from its monitor list (each monitor's
+// object as `hyprctl monitors -j` prints it, Quickshell's lastIpcObject).
+// Only monitors in use count (disabled false), as for
+// omarchy-brightness-display on. "lit" when one of them has dpmsStatus
+// true, "off" when each has it false, "unknown" when the list says neither:
+// no monitor in use, or one whose dpmsStatus is not a boolean.
+function displayPower(monitors) {
+  var inUse = 0
+  var unreadable = false
+  var list = Array.isArray(monitors) ? monitors : []
+  for (var i = 0; i < list.length; i++) {
+    var monitor = list[i]
+    if (!monitor || typeof monitor !== "object" || monitor.disabled !== false) continue
+    if (monitor.dpmsStatus === true) return "lit"
+    if (monitor.dpmsStatus !== false) unreadable = true
+    inUse++
+  }
+  return inUse > 0 && !unreadable ? "off" : "unknown"
+}
+
 // --- video backgrounds -----------------------------------------------------
 
 // The size a video background is converted for and looked up at: the
@@ -416,7 +438,7 @@ function videoProbeResult(text, directory) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-  videoScreenSize: videoScreenSize, videoProbeResult: videoProbeResult,
+  videoScreenSize: videoScreenSize, videoProbeResult: videoProbeResult, displayPower: displayPower,
   defaults: defaults, parseConfig: parseConfig, fileUrl: fileUrl,
   selectPlayer: selectPlayer, runMediaAction: runMediaAction, artworkKey: artworkKey,
   mediaPlaying: mediaPlaying, isBrowserPlayer: isBrowserPlayer, artworkPrecheck: artworkPrecheck,
