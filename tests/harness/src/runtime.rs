@@ -2766,12 +2766,41 @@ fn blank_after_resume(test: &Test) -> R {
         "no blank 2 s after a display lit after a sleep the resume timer did not see"
     );
 
+    // A read in flight when the machine sleeps: its answer, the display lit
+    // by the resume, comes before the watch or the resume timer ticks again.
+    // Input first, so the countdown that blanks the display leaves no
+    // run-up armed, then a lock request, so the resume timer runs.
+    test.test("wake")?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        !on(&state, "blankArmed")?,
+        "no countdown before the sleep: {state}"
+    );
+    let (woken, blanks) = (wakes(), displays());
+    test.test("resumeReplyFirst")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "an answer that came across a sleep keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after an answer that came across a sleep"
+    );
+
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch's late tick) the display gets the 15 s run-up, also when it is then reported lit with no input, before or after the resume tick, and blankAfterSec again after input"
+        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch) the display gets the 15 s run-up, also when it is then reported lit with no input, whichever of the answer, the watch's tick and the resume tick comes first, and blankAfterSec again after input"
     );
     Ok(())
 }

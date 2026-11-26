@@ -127,16 +127,16 @@ and then every 5 seconds: the `dpmsStatus` of each monitor in use, read inside
 the shell, with no command. When a display that a read has seen off is on again,
 the lock logs `wake: display lit while blanked`, wakes as it does on input (the
 fingerprint reader listens again), and blanks the display when the timer runs
-out. After a resume, a display lit this way still gets at least 15
-seconds before it blanks; input starts the normal timer. The lock sees a resume
-from the late tick of a timer that stood still through the suspend, its display
-watch's own among them, so this holds also for a sleep asked for while the lock
-screen was still lit. A read that Hyprland does
-not answer within 2 seconds (`display-watch: no-answer`, also each read while
-Quickshell's list has no monitor), or an answer without a DPMS state, such as one
-that empties the list (`display-watch: unreadable`), changes nothing; each lock
-logs only its first such read. With `blankAfterSec` set to `null`, nothing is
-read.
+out. After a resume, a display lit this way still gets at least 15 seconds
+before it blanks; input starts the normal timer. The lock sees a resume from the
+wall clock, at whichever comes first after it: a late tick of its resume timer,
+or the end of a display read. So this holds also for a read that was waiting for
+its answer during the sleep, and for a sleep asked for while the lock screen was
+still lit. A read that Hyprland does not answer within 2 seconds
+(`display-watch: no-answer`, also each read while Quickshell's list has no
+monitor), or an answer without a DPMS state, such as one that empties the list
+(`display-watch: unreadable`), changes nothing; each lock logs only its first
+such read. With `blankAfterSec` set to `null`, nothing is read.
 
 A display that the read at the end of the lock's own blank finds still on (or a
 later read, while no read has seen it off) means that the blank did not take

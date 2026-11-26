@@ -237,20 +237,33 @@ ShellRoot {
       service.testResume.lastTickMs -= 10000
       return "ok"
     }
-    // The sleep the display watch's next tick sees.
+    // The sleep the display watch's clock sees at the end of its next read.
     function watchSleepGap(): string {
-      service.testDisplayWatch.lastTickMs -= 10000
+      service.testDisplayWatch.lastSeenMs -= 10000
       return "ok"
     }
     // A resume the display watch ticks for before the resume timer does, in
-    // one turn: the sleep both timers see, the resume timer's tick a whole
+    // one turn: the sleep both clocks see, the resume timer's tick a whole
     // interval away, the display lit by the resume, and the watch's tick.
     function resumeLitFirst(): string {
       service.testResume.lastTickMs -= 10000
       service.testResume.restart()
-      service.testDisplayWatch.lastTickMs -= 10000
+      service.testDisplayWatch.lastSeenMs -= 10000
       service.testHyprland.light()
       service.testDisplayWatch.triggered()
+      return "ok"
+    }
+    // A read in flight when the machine sleeps, its answer the first thing
+    // after the resume. In one turn: the display lit by the resume, the
+    // read, the sleep it spans on the display watch's clock and the resume
+    // timer's, and that timer's tick a whole interval away. The answer
+    // comes a moment later, before either timer ticks again.
+    function resumeReplyFirst(): string {
+      service.testHyprland.light()
+      service.testDisplayWatch.triggered()
+      service.testDisplayWatch.lastSeenMs -= 10000
+      service.testResume.lastTickMs -= 10000
+      service.testResume.restart()
       return "ok"
     }
     function strandedCheck(): string {

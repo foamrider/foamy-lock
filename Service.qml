@@ -432,10 +432,10 @@ Item {
     fingerprintResumeTimer.restart()
   }
 
-  // A resume seen from a late tick of fingerprintResumeTimer or of the
-  // display watch (timers stand still through a suspend, and either can
-  // tick first; the resume timer does not run for a sleep asked for while
-  // the lock was lit). With the reader paused, the reader starts again,
+  // A resume seen on the wall clock: at a late tick of fingerprintResumeTimer,
+  // or at the end of a display watch read (endDisplayPowerRead). Either can
+  // come first, and the resume timer does not run for a sleep asked for
+  // while the lock was lit. With the reader paused, the reader starts again,
   // the display gets the resume run-up, and a display lit now is the
   // resume's, not the lock's blank failing. Once per resume: the resume
   // timer ends, and the reader is no longer paused.
@@ -1180,6 +1180,20 @@ Item {
     hyprlandIpc.refreshMonitors()
   }
 
+  // The end of a display watch read, by its answer or its deadline: the one
+  // place where the watch looks at the wall clock. Timers and a read in
+  // flight all stand still through a suspend, so the first read to end after
+  // a resume sees the clock jump since the watch started or since its last
+  // read ended, whichever of the answer, the watch's tick and the resume
+  // tick comes first, and the resume is noted before the result is used.
+  function endDisplayPowerRead() {
+    displayPowerRead.stop()
+    var now = Date.now()
+    if (FingerprintModel.spannedSleep(now - displayPowerWatch.lastSeenMs, displayPowerWatch.interval + displayPowerRead.interval))
+      noteResume()
+    displayPowerWatch.lastSeenMs = now
+  }
+
   // Hyprland's answer to a display watch read (once per answer: a read that
   // ended, or that the watch dropped, takes no later one). A display lit from
   // outside is a full wake, as input is: the lit lock screen asks for a
@@ -1191,7 +1205,7 @@ Item {
   function finishDisplayPowerRead() {
     if (!displayPowerRead.running)
       return
-    displayPowerRead.stop()
+    endDisplayPowerRead()
     var power = Model.displayPower(displayPowerAnswer)
     if (power === "unknown") {
       noteDisplayWatchProblem("unreadable")
@@ -2151,24 +2165,17 @@ Item {
     interval: root.displayWatchMs
     repeat: true
     running: root.hyprlandIpc !== null && root.lockRequested && root.displayBlanked && root.settings.blankAfterSec !== null && !blankProcess.running && !wakeProcess.running
-    // The wall clock at the start and at each tick.
-    property double lastTickMs: 0
+    // The wall clock at the start and at the end of each read
+    // (endDisplayPowerRead).
+    property double lastSeenMs: 0
     onRunningChanged: {
-      lastTickMs = Date.now()
+      lastSeenMs = Date.now()
       // A wake, an unlock or a blank of the lock's own drops a read that
       // has no answer yet.
       if (!running)
         displayPowerRead.stop()
     }
-    onTriggered: {
-      var now = Date.now()
-      // A tick late by a sleep: the machine slept while the lock had the
-      // display blanked, a resume the resume timer may not have seen.
-      if (FingerprintModel.spannedSleep(now - lastTickMs, interval))
-        root.noteResume()
-      lastTickMs = now
-      root.readDisplayPower()
-    }
+    onTriggered: root.readDisplayPower()
   }
 
   // A display watch read waiting for Hyprland's answer. Hyprland answers in
@@ -2182,7 +2189,10 @@ Item {
     id: displayPowerRead
     interval: root.displayReadMs
     repeat: false
-    onTriggered: root.noteDisplayWatchProblem("no-answer")
+    onTriggered: {
+      root.endDisplayPowerRead()
+      root.noteDisplayWatchProblem("no-answer")
+    }
   }
 
   Timer {
