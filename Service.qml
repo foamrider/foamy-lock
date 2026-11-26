@@ -1238,7 +1238,7 @@ Item {
   // twice covers a step that failed for a moment, such as a busy keyboard
   // backlight cut off at the deadline; a blank that fails three times in a
   // row fails again, and each try is a blank process of up to 10 s. After
-  // that the display stays on, as before the watch, until input. The watch
+  // that the display stays on until input. The watch
   // reads only while neither the blank nor the wake runs.
   function retryBlank() {
     if (!blankFailureLogged) {

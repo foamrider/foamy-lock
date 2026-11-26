@@ -144,8 +144,7 @@ effect, for example because one of its steps ran into its deadline. A display
 that read finds off and a later read finds on was lit from outside. When the
 blank did not take effect, the lock does not wake. It logs
 `blank: display still lit after the lock's blank` once per lock and runs the
-blank again, at most twice; after that the display stays on until input, as it
-did before the lock read the display state.
+blank again, at most twice; after that the display stays on until input.
 
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
