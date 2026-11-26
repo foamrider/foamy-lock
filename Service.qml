@@ -2101,8 +2101,9 @@ Item {
   // A display watch read waiting for Hyprland's answer. Hyprland answers in
   // milliseconds, so a read without an answer by then failed: Quickshell
   // sends no new request while one is unanswered, and keeps no monitors
-  // after an answer it can't parse. Shorter than the watch's interval, so
-  // reads never overlap.
+  // after an answer it can't parse. An answer without any monitor shows the
+  // same way, as no monitor's lastIpcObject changes. Shorter than the
+  // watch's interval, so reads never overlap.
   Timer {
     id: displayPowerRead
     interval: root.displayReadMs
