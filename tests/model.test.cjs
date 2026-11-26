@@ -242,6 +242,23 @@ test('the keyboard layout comes from the keyboard being typed on', () => {
   assert.equal(Model.eventKeyboardName('hl-virtual-keyboard,English (US)'), '')
 })
 
+test('Hyprland\'s monitor list gives the display power only for monitors in use', () => {
+  const off = {name: 'eDP-1', disabled: false, dpmsStatus: false}
+  const lit = {name: 'DP-1', disabled: false, dpmsStatus: true}
+  for (const [monitors, power] of [
+    [[off], 'off'], [[off, {...off, name: 'DP-2'}], 'off'],
+    [[lit], 'lit'], [[off, lit], 'lit'],
+    // A lit monitor in use is enough, whatever another one says.
+    [[{...off, dpmsStatus: 'false'}, lit], 'lit'],
+    // A monitor that is not in use is not looked at.
+    [[off, {...lit, disabled: true}], 'off'], [[{...lit, disabled: true}], 'unknown'],
+    [[{name: 'DP-1', dpmsStatus: true}], 'unknown'], [[{...lit, disabled: 'false'}], 'unknown'],
+    // A monitor in use without a boolean dpmsStatus leaves the state unknown.
+    [[off, {...off, dpmsStatus: 1}], 'unknown'], [[{name: 'eDP-1', disabled: false}], 'unknown'],
+    [[], 'unknown'], [[{}], 'unknown'], [[null, 'eDP-1', 0], 'unknown'], [null, 'unknown'], [{0: lit, length: 1}, 'unknown'],
+  ]) assert.equal(Model.displayPower(monitors), power, JSON.stringify(monitors))
+})
+
 test('video backgrounds: the screen size and the probe reply', () => {
   assert.deepEqual(Model.videoScreenSize([{width: 3440, height: 1440, transform: 0}, {width: 1920, height: 1080, transform: 1}], []), [3440, 1440])
   // A turned screen swaps its mode; the larger by area wins.

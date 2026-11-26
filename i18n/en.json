@@ -6,6 +6,7 @@
   "Clipboard paste timed out. Copy the text again.": "Clipboard paste timed out. Copy the text again.",
   "Clipboard text is too large or contains invalid characters.": "Clipboard text is too large or contains invalid characters.",
   "Could not paste clipboard text. Copy plain text and try again.": "Could not paste clipboard text. Copy plain text and try again.",
+  "This plugin's helper isn't available for this CPU.": "This plugin's helper isn't available for this CPU.",
   "Undo": "Undo",
   "Redo": "Redo",
   "Cut": "Cut",

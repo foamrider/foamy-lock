@@ -118,6 +118,34 @@ uses to turn the display back on. The lock reads this from the compositor's inpu
 idle state (`ext-idle-notify`), ignoring idle inhibitors, so a fullscreen game or
 video behind the lock does not keep the display lit.
 
+A display that something else turns on without any input is blanked again too.
+Omarchy's idle service, for example, turns the display on when its own idle
+monitor, which respects idle inhibitors, reports activity, such as when an idle
+inhibitor appears. Hyprland sends no event for this, so while the lock has the
+display blanked, it reads Hyprland's monitor list, once when its own blank ends
+and then every 5 seconds: the `dpmsStatus` of each monitor in use, read inside
+the shell, with no command. When a display that a read has seen off is on again,
+the lock logs `wake: display lit while blanked`, wakes as it does on input (the
+fingerprint reader listens again), and blanks the display when the timer runs
+out. After a resume, a display lit this way still gets at least 15 seconds
+before it blanks; input starts the normal timer. The lock sees a resume from the
+wall clock, at whichever comes first after it: a late tick of its resume timer,
+or the end of a display read. So this holds also for a read that was waiting for
+its answer during the sleep, and for a sleep asked for while the lock screen was
+still lit. A read that Hyprland does not answer within 2 seconds
+(`display-watch: no-answer`, also each read while Quickshell's list has no
+monitor), or an answer without a DPMS state, such as one that empties the list
+(`display-watch: unreadable`), changes nothing; each lock logs only its first
+such read. With `blankAfterSec` set to `null`, nothing is read.
+
+A display that the read at the end of the lock's own blank finds still on (or a
+later read, while no read has seen it off) means that the blank did not take
+effect, for example because one of its steps ran into its deadline. A display
+that read finds off and a later read finds on was lit from outside. When the
+blank did not take effect, the lock does not wake. It logs
+`blank: display still lit after the lock's blank` once per lock and runs the
+blank again, at most twice; after that the display stays on until input.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
@@ -703,7 +731,8 @@ does not install that hook or change system services. Recovery follows
 while the daemon restarts. Device errors within two seconds of a finger prompt
 also back off; ordinary mismatches keep the fast retry. Display blanking pauses
 new attempts, lets an active attempt finish, and preserves pending retry delays.
-Input, an arriving display, or resume detection restarts the loop. Status includes
+Input, a display lit while blanked, an arriving display, or resume detection
+restarts the loop. Status includes
 `fingerprintUnavailable` and `fingerprintPaused`.
 
 ## Wallpaper
@@ -1035,7 +1064,8 @@ restrictions, byte and decoder limits, caching, cancellation, and stale results.
 They require host support for unprivileged namespaces and a private session bus;
 a restricted agent/container sandbox may prevent these even when the desktop
 supports them. The runtime test runs the real `Service.qml` with an isolated home,
-runtime directory and session bus, simulated PAM, session-lock and view objects, and
+runtime directory and session bus, simulated PAM, session-lock and view objects, a
+stand-in for Hyprland's monitor list (the DPMS state the display commands set), and
 stand-in desktop commands, and drives it over `quickshell ipc`; it does not lock the
 desktop or authenticate a user. It also covers the weather: a stand-in
 `foamy.weather` target in IpcRegistry (no target: nothing is called; an older one
