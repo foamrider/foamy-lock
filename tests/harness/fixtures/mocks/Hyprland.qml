@@ -24,7 +24,12 @@ QtObject {
   readonly property FileView dpms: FileView {
     path: Quickshell.env("HOME") + "/dpms"
     blockAllReads: true
+    blockWrites: true
     printErrors: false
+  }
+  // The display lit from outside the lock, at once ($HOME/dpms "on").
+  function light() {
+    dpms.setText("on\n")
   }
   function refreshMonitors() {
     reads++

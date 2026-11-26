@@ -423,6 +423,26 @@ Item {
     fingerprintResumeTimer.restart()
   }
 
+  // A resume while fingerprintResumeTimer runs: the wall clock jumped since
+  // its last check. Its tick and the display watch both check, as either
+  // can run first after a resume, and a display the resume lit then keeps
+  // the run-up. Returns whether the machine slept; the first check after
+  // the resume ends the timer.
+  function noteResumeIfSlept() {
+    var now = Date.now()
+    var slept = FingerprintModel.spannedSleep(now - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)
+    fingerprintResumeTimer.lastTickMs = now
+    if (!slept)
+      return false
+    fingerprintResumeTimer.stop()
+    if (lockRequested && fingerprintPaused) {
+      fingerprintSleptWhilePaused = true
+      resumeFingerprint()
+      armBlankTimer(idleBlankTimer.resumeMs)
+    }
+    return true
+  }
+
   function realScreenCount() {
     var screens = Quickshell.screens || []
     var count = 0
@@ -1156,6 +1176,9 @@ Item {
     }
     if (power !== "lit")
       return
+    // A resume whose timer has not ticked yet arms its run-up first.
+    if (fingerprintResumeTimer.running)
+      noteResumeIfSlept()
     var runUp = idleBlankTimer.running ? idleBlankTimer.runUpMs : 0
     logEvent("wake: display lit while blanked")
     runWake()
@@ -1605,8 +1628,8 @@ Item {
   }
 
   // Timers stand still through a suspend, so the first tick after a resume
-  // sees the wall clock jump. Runs only for the seconds after a lock request
-  // that a suspend can take to begin.
+  // sees the wall clock jump (noteResumeIfSlept). Runs only for the seconds
+  // after a lock request that a suspend can take to begin.
   Timer {
     id: fingerprintResumeTimer
     interval: 1000
@@ -1614,17 +1637,8 @@ Item {
     property int ticksLeft: 0
     property double lastTickMs: 0
     onTriggered: {
-      var now = Date.now()
-      var slept = FingerprintModel.spannedSleep(now - lastTickMs, interval)
-      lastTickMs = now
-      if (slept && root.lockRequested && root.fingerprintPaused) {
+      if (!root.noteResumeIfSlept() && (!root.fingerprintPaused || --ticksLeft <= 0))
         stop()
-        root.fingerprintSleptWhilePaused = true
-        root.resumeFingerprint()
-        root.armBlankTimer(idleBlankTimer.resumeMs)
-      } else if (slept || !root.fingerprintPaused || --ticksLeft <= 0) {
-        stop()
-      }
     }
   }
 

@@ -2621,8 +2621,8 @@ fn display_commands(test: &Test) -> R {
 
 /// After a resume the display gets Omarchy's 15 s run-up before it blanks,
 /// even with a shorter blankAfterSec: the panel lights seconds after the
-/// lock hears of the resume. A display the watch then sees lit, with no
-/// input, keeps that run-up.
+/// lock hears of the resume. A display the watch sees lit, with no input,
+/// keeps that run-up, also when it reads it before the resume tick.
 fn blank_after_resume(test: &Test) -> R {
     let calls = test.path("calls");
     let count = |name: &str| {
@@ -2704,12 +2704,40 @@ fn blank_after_resume(test: &Test) -> R {
         "no blank 2 s after a display lit after a resume"
     );
 
+    // The other order: the watch reads the display, lit by the resume,
+    // before the resume timer's first tick after the sleep. Input first,
+    // so the countdown that blanks the display leaves no run-up armed.
+    test.test("wake")?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        !on(&state, "blankArmed")?,
+        "no countdown before the resume: {state}"
+    );
+    let (woken, blanks) = (wakes(), displays());
+    test.test("resumeLitFirst")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a display read lit before the resume tick keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a display read lit before the resume tick"
+    );
+
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch) the display gets the 15 s run-up, also when it is then reported lit with no input, and blankAfterSec again after input"
+        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch) the display gets the 15 s run-up, also when it is then reported lit with no input, before or after the resume tick, and blankAfterSec again after input"
     );
     Ok(())
 }

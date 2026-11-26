@@ -222,6 +222,16 @@ ShellRoot {
       service.testResume.lastTickMs -= 10000
       return "ok"
     }
+    // A resume the display watch reads before the resume timer's first
+    // tick after it, in one turn: the sleep that tick would see, the tick
+    // a whole interval away, the display lit by the resume, and the read.
+    function resumeLitFirst(): string {
+      service.testResume.lastTickMs -= 10000
+      service.testResume.restart()
+      service.testHyprland.light()
+      service.testDisplayWatch.triggered()
+      return "ok"
+    }
     function strandedCheck(): string {
       service.strandedLockResolved = false
       service.checkStrandedLock()
