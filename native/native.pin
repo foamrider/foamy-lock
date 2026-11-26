@@ -5,7 +5,7 @@
 crate native
 binary foamy-lock-helper
 toolchain 1.99.1
-kit 0.13.1
-source f8041b6f01d69d45c532645b6d76e9a1a4baf54cda6b3b34acf5d1a084dd3388
-6b958370691ac270b3299ef3b922fd049488aeed92449a5a9b03187035f07435  bin/aarch64/foamy-lock-helper
-1a639bf1b7bddd597c155d40da295e1e145125657d79056d1273cfdd2bc6a720  bin/x86_64/foamy-lock-helper
+kit 0.14.0
+source 62ca3bd350c6b2c47fc5a99da88d5db2216916b75cba0c8b4e3635d4eca6f6cc
+6a0dc58a9e4ef0e0b5c6b7a69d2ddf38786b5747395f874af51dbf46ac983e21  bin/aarch64/foamy-lock-helper
+075f5af6f87042c4d17fe906def9f015a216f581c70dd29e7b7afcdeb8bb7df6  bin/x86_64/foamy-lock-helper
