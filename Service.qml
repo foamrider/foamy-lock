@@ -234,6 +234,15 @@ Item {
   }
   onDisplayPowerAnswerChanged: if (displayPowerRead.running)
     Qt.callLater(finishDisplayPowerRead)
+  // From the lock's own blank until a read sees the display off, or a
+  // resume is noted: a display read lit meanwhile is that blank not taking
+  // effect (a step cut off at its deadline, a display-off that failed), not
+  // one lit from outside. The lock then blanks again, at most blankRetries
+  // times per blank (retryBlank), and each lock logs it once.
+  property bool blankUnconfirmed: false
+  readonly property int blankRetries: 2
+  property int blankRetriesLeft: 0
+  property bool blankFailureLogged: false
 
   readonly property bool locked: lockRequested || sessionLock.locked || sessionLock.secure
   readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating
@@ -437,6 +446,8 @@ Item {
     fingerprintResumeTimer.stop()
     if (lockRequested && fingerprintPaused) {
       fingerprintSleptWhilePaused = true
+      // A display lit now is the resume's, not the lock's blank failing.
+      blankUnconfirmed = false
       resumeFingerprint()
       armBlankTimer(idleBlankTimer.resumeMs)
     }
@@ -928,6 +939,7 @@ Item {
     lockRequested = true
     displayBlanked = false
     displayWatchProblemLogged = false
+    blankFailureLogged = false
     armBlankTimer()
     logEvent("lock-requested")
     queueSessionLock()
@@ -1121,6 +1133,8 @@ Item {
 
   function runBlank() {
     displayBlanked = true
+    blankUnconfirmed = true
+    blankRetriesLeft = blankRetries
     pauseFingerprint()
     if (wakeProcess.running)
       blankAfterWake = true
@@ -1160,11 +1174,13 @@ Item {
   }
 
   // Hyprland's answer to a display watch read (once per answer: a read that
-  // ended, or that the watch dropped, takes no later one). A lit display is a
-  // full wake, as input is: the lit lock screen asks for a finger, so the
-  // reader listens again, and the countdown blanks the display again. Unlike
-  // input, it is no sign of the user, so a run-up already armed (a resume's)
-  // stays: a resumed panel can light seconds after the lock sees it on.
+  // ended, or that the watch dropped, takes no later one). A display lit from
+  // outside is a full wake, as input is: the lit lock screen asks for a
+  // finger, so the reader listens again, and the countdown blanks the
+  // display again. Unlike input, it is no sign of the user, so a run-up
+  // already armed (a resume's) stays: a resumed panel can light seconds
+  // after the lock sees it on. A display still lit from the lock's own
+  // blank is that blank failing (retryBlank).
   function finishDisplayPowerRead() {
     if (!displayPowerRead.running)
       return
@@ -1174,11 +1190,17 @@ Item {
       noteDisplayWatchProblem("unreadable")
       return
     }
-    if (power !== "lit")
+    if (power === "off") {
+      blankUnconfirmed = false
       return
+    }
     // A resume whose timer has not ticked yet arms its run-up first.
     if (fingerprintResumeTimer.running)
       noteResumeIfSlept()
+    if (blankUnconfirmed) {
+      retryBlank()
+      return
+    }
     var runUp = idleBlankTimer.running ? idleBlankTimer.runUpMs : 0
     logEvent("wake: display lit while blanked")
     runWake()
@@ -1192,6 +1214,23 @@ Item {
       return
     displayWatchProblemLogged = true
     logEvent("display-watch: " + problem)
+  }
+
+  // The lock's own blank left the display on. Running the blank again
+  // twice covers a step that failed for a moment, such as a busy keyboard
+  // backlight cut off at the deadline; a blank that fails three times in a
+  // row fails again, and each try is a blank process of up to 10 s. After
+  // that the display stays on, as before the watch, until input. The watch
+  // reads only while neither the blank nor the wake runs.
+  function retryBlank() {
+    if (!blankFailureLogged) {
+      blankFailureLogged = true
+      logEvent("blank: display still lit after the lock's blank")
+    }
+    if (blankRetriesLeft <= 0)
+      return
+    blankRetriesLeft--
+    blankProcess.running = true
   }
 
   function submitPassword(value) {

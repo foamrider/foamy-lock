@@ -65,7 +65,8 @@ cat "$HOME/fingerprint-output" 2>/dev/null || echo no"#,
     // and $HOME/blank-hold holds it until the file is removed (either one's
     // pid in blank-pid). $HOME/dpms is the fake compositor's DPMS state
     // (mocks/Hyprland.qml): the wake turns the display on first, and the
-    // display-off step turns it off once it is done.
+    // display-off step turns it off once it is done, unless
+    // $HOME/blank-fails says that the step does not take effect.
     (
         "omarchy-system-wake",
         r#"printf "%s\n" "omarchy-system-wake" >> "$HOME/calls"
@@ -81,7 +82,7 @@ if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; f
         r#"printf "%s\n" "omarchy-brightness-display" >> "$HOME/calls"
 if [ -e "$HOME/blank-slow" ]; then sleep "$(cat "$HOME/blank-slow")" & echo $! > "$HOME/blank-pid"; wait; fi
 if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi
-if [ "$1" = off ]; then echo off > "$HOME/dpms"; fi"#,
+if [ "$1" = off ] && [ ! -e "$HOME/blank-fails" ]; then echo off > "$HOME/dpms"; fi"#,
     ),
 ];
 
@@ -698,6 +699,7 @@ fn scenarios(test: &Test) -> R {
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
     blank_after_outside_light(test)?;
+    failed_blank(test)?;
     probe_deadlines(test)?;
     launcher(test)?;
     // The password PAM file removed while the shell runs: no lock is
@@ -3005,6 +3007,107 @@ fn blank_after_outside_light(test: &Test) -> R {
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
         "PASS: a display lit with no input while blanked (the compositor's DPMS state) wakes the lock once and it blanks again; a display reported off, a read without an answer and an unreadable one change nothing (each lock logs its first); no read with blanking off or after unlock"
+    );
+    Ok(())
+}
+
+/// The lock's own blank leaves the display on: its display-off step does
+/// not take effect ($HOME/blank-fails), so the display watch reads the
+/// display lit before any read saw it off. That is no wake from outside:
+/// the lock blanks again, twice at most, with no wake, and each lock logs
+/// it once. A display read off and lit later still wakes the lock.
+fn failed_blank(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let blanks = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    let log = test.path("runtime.log");
+    let events = |event: &str| {
+        fs::read_to_string(&log)
+            .map(|text| text.lines().filter(|line| line.contains(event)).count())
+            .unwrap_or(0)
+    };
+    let (failed, lit) = (
+        "blank: display still lit after the lock's blank",
+        "wake: display lit while blanked",
+    );
+    let logged = [failed, lit].map(events);
+    // `n` more reads of the watch, and the display commands then.
+    let reads = |n: f64| -> R<Value> {
+        let first = num(&display()?, "displayReads")?;
+        test.wait_for(|_| Ok(num(&display()?, "displayReads")? >= first + n))?;
+        display()
+    };
+    // A lock whose countdown blanks the display with the display-off step
+    // failing: no wake, and the blanks, counted over several reads after.
+    let failing_lock = || -> R<usize> {
+        test.wait_for(|s| on(s, "secure"))?;
+        let (blanked, woken) = (blanks(), wakes());
+        test.wait_for(|_| Ok(blanks() == blanked + 1))?;
+        test.wait_for(|_| Ok(blanks() == blanked + 3 || wakes() > woken))?;
+        ensure!(
+            wakes() == woken,
+            "a display left on by the lock's blank is no wake from outside: {} wakes",
+            wakes() - woken
+        );
+        test.display_settled()?;
+        let state = reads(4.0)?;
+        ensure!(
+            wakes() == woken && on(&state, "blanked")? && !on(&state, "blankArmed")?,
+            "the display stays blanked for the lock, with no wake: {state}"
+        );
+        Ok(blanks() - blanked)
+    };
+    let fails = test.path("blank-fails");
+    write(&fails, "")?;
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    ensure!(test.lock("lock")? == "ok");
+    let blanked = failing_lock()?;
+    ensure!(
+        blanked == 3,
+        "a display left on by the lock's blank is blanked twice more: {blanked} blanks"
+    );
+    ensure!(
+        events(failed) == logged[0] + 1 && events(lit) == logged[1],
+        "one line for the failed blank, and no wake line"
+    );
+
+    // Read off, then lit from outside: a wake, as before.
+    unlink(&fails)?;
+    write(&test.path("dpms"), "off")?;
+    reads(2.0)?;
+    let woken = wakes();
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    ensure!(
+        events(lit) == logged[1] + 1,
+        "the outside light's wake line"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+
+    // The next lock logs its own failed blank, and blanks twice more again.
+    write(&fails, "")?;
+    ensure!(test.lock("lock")? == "ok");
+    let blanked = failing_lock()?;
+    ensure!(
+        blanked == 3 && events(failed) == logged[0] + 2,
+        "a new lock: {blanked} blanks, {} failed-blank lines",
+        events(failed) - logged[0]
+    );
+    unlink(&fails)?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: a display left on by the lock's own blank is no wake: two more blanks at most and one line per lock; read off and lit later, it wakes the lock"
     );
     Ok(())
 }

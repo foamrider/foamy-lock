@@ -133,6 +133,13 @@ any monitor), or an answer without a DPMS state (`display-watch: unreadable`),
 changes nothing; each lock logs only its first such read. With `blankAfterSec` set
 to `null`, nothing is read.
 
+A display that is still on after the lock's own blank, before any read has seen
+it off, means that the blank did not take effect, for example because one of its
+steps ran into its deadline. The lock does not wake then. It logs
+`blank: display still lit after the lock's blank` once per lock and runs the
+blank again, at most twice; after that the display stays on until input, as it
+did before the lock read the display state.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
