@@ -3011,11 +3011,12 @@ fn blank_after_outside_light(test: &Test) -> R {
     Ok(())
 }
 
-/// The lock's own blank leaves the display on: its display-off step does
-/// not take effect ($HOME/blank-fails), so the display watch reads the
-/// display lit before any read saw it off. That is no wake from outside:
-/// the lock blanks again, twice at most, with no wake, and each lock logs
-/// it once. A display read off and lit later still wakes the lock.
+/// The lock reads the display once when its own blank ends. Off confirms
+/// the blank, so a display lit right after it is lit from outside. When the
+/// display-off step does not take effect ($HOME/blank-fails), that read
+/// finds the display lit. That is no wake from outside: the lock blanks
+/// again, twice at most, with no wake, and each lock logs it once. A display
+/// read off and lit later still wakes the lock.
 fn failed_blank(test: &Test) -> R {
     let calls = test.path("calls");
     let count = |name: &str| {
@@ -3036,7 +3037,6 @@ fn failed_blank(test: &Test) -> R {
         "blank: display still lit after the lock's blank",
         "wake: display lit while blanked",
     );
-    let logged = [failed, lit].map(events);
     // `n` more reads of the watch, and the display commands then.
     let reads = |n: f64| -> R<Value> {
         let first = num(&display()?, "displayReads")?;
@@ -3048,8 +3048,8 @@ fn failed_blank(test: &Test) -> R {
     let failing_lock = || -> R<usize> {
         test.wait_for(|s| on(s, "secure"))?;
         let (blanked, woken) = (blanks(), wakes());
-        test.wait_for(|_| Ok(blanks() == blanked + 1))?;
-        test.wait_for(|_| Ok(blanks() == blanked + 3 || wakes() > woken))?;
+        // The reads at each blank's end bring the next blank at once.
+        test.wait_for(|_| Ok(blanks() >= blanked + 3 || wakes() > woken))?;
         ensure!(
             wakes() == woken,
             "a display left on by the lock's blank is no wake from outside: {} wakes",
@@ -3063,10 +3063,33 @@ fn failed_blank(test: &Test) -> R {
         );
         Ok(blanks() - blanked)
     };
-    let fails = test.path("blank-fails");
-    write(&fails, "")?;
+    // The read at the end of the lock's blank. With the watch's own reads a
+    // minute apart, that read is the only one: it sees the display off, so a
+    // display lit right after it is lit from outside and wakes the lock.
     test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    test.test_args("watchInterval", &["60000"])?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let (blanked, woken) = (blanks(), wakes());
+    let read = num(&display()?, "displayReads")?;
+    test.wait_for(|_| {
+        Ok(blanks() == blanked + 1 && num(&display()?, "displayReads")? == read + 1.0)
+    })
+    .map_err(|error| format!("no read at the end of the lock's blank: {error}"))?;
+    write(&test.path("dpms"), "on")?;
+    test.test("watchTick")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))
+        .map_err(|error| {
+            format!("a display lit right after the lock's blank never woke the lock: {error}")
+        })?;
+    test.test_args("watchInterval", &["0"])?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+
+    let logged = [failed, lit].map(events);
+    let fails = test.path("blank-fails");
+    write(&fails, "")?;
     ensure!(test.lock("lock")? == "ok");
     let blanked = failing_lock()?;
     ensure!(

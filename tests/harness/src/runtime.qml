@@ -159,6 +159,16 @@ ShellRoot {
       service.testHyprland.staleSecond()
       return "ok"
     }
+    // The display watch's own reads `value` ms apart (0: as the lock has
+    // them), and one of its reads now.
+    function watchInterval(value: int): string {
+      service.testDisplayWatch.interval = value > 0 ? value : service.displayWatchMs
+      return "ok"
+    }
+    function watchTick(): string {
+      service.testDisplayWatch.triggered()
+      return "ok"
+    }
     // The compositor's input idle state, as the lock's IdleMonitor hears
     // it, and the display commands right after (a wake it starts shows).
     function inputIdle(value: bool): string {

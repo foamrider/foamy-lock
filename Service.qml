@@ -1143,8 +1143,13 @@ Item {
   }
 
   // blankProcess's end (also when it couldn't start): a wake that came
-  // meanwhile runs again, unless a blank came after it.
+  // meanwhile runs again, unless a blank came after it. A display still
+  // blanked is read at once: off confirms the blank, and lit means that it
+  // did not take effect (finishDisplayPowerRead), so a display lit later is
+  // lit from outside.
   function blankFinished() {
+    if (displayPowerWatch.running)
+      readDisplayPower()
     if (!wakeAfterBlank)
       return
     wakeAfterBlank = false
@@ -1171,6 +1176,13 @@ Item {
     blankAfterWake = false
     if (displayBlanked && !blankProcess.running)
       blankProcess.running = true
+  }
+
+  // One display watch read, at a tick or at the end of the lock's own blank.
+  // Hyprland's answer ends it (finishDisplayPowerRead), or its deadline.
+  function readDisplayPower() {
+    displayPowerRead.restart()
+    hyprlandIpc.refreshMonitors()
   }
 
   // Hyprland's answer to a display watch read (once per answer: a read that
@@ -2131,10 +2143,11 @@ Item {
   // lockInputMonitor hears no input then, so the display stayed lit until
   // the next input. Hyprland sends no event for DPMS, so the lock reads its
   // monitor list while it has the display blanked and neither its own blank
-  // nor its wake runs (they change the display themselves). Each read is one
-  // request on Hyprland's socket through Quickshell, with no process. Every
-  // 5 s: a display lit that way stays lit for the countdown plus at most
-  // 5 s, for 720 small requests an hour of blanking. With blanking off
+  // nor its wake runs (they change the display themselves): once when its
+  // own blank ends (blankFinished), then every 5 s. Each read is one request
+  // on Hyprland's socket through Quickshell, with no process. Every 5 s: a
+  // display lit that way stays lit for the countdown plus at most 5 s, for
+  // 720 small requests an hour of blanking. With blanking off
   // nothing would blank the display again, so nothing is read.
   Timer {
     id: displayPowerWatch
@@ -2145,10 +2158,7 @@ Item {
     // no answer yet.
     onRunningChanged: if (!running)
       displayPowerRead.stop()
-    onTriggered: {
-      displayPowerRead.restart()
-      root.hyprlandIpc.refreshMonitors()
-    }
+    onTriggered: root.readDisplayPower()
   }
 
   // A display watch read waiting for Hyprland's answer. Hyprland answers in
