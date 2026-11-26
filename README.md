@@ -128,10 +128,11 @@ a display is on, the lock logs `wake: display lit while blanked`, wakes as it do
 on input (the fingerprint reader listens again), and blanks the display when the
 timer runs out. After a resume, a display lit this way still gets at least 15
 seconds before it blanks; input starts the normal timer. A read that Hyprland does
-not answer within 2 seconds (`display-watch: no-answer`, also for an answer without
-any monitor), or an answer without a DPMS state (`display-watch: unreadable`),
-changes nothing; each lock logs only its first such read. With `blankAfterSec` set
-to `null`, nothing is read.
+not answer within 2 seconds (`display-watch: no-answer`, also each read while
+Quickshell's list has no monitor), or an answer without a DPMS state, such as one
+that empties the list (`display-watch: unreadable`), changes nothing; each lock
+logs only its first such read. With `blankAfterSec` set to `null`, nothing is
+read.
 
 A display that is still on after the lock's own blank, before any read has seen
 it off, means that the blank did not take effect, for example because one of its
