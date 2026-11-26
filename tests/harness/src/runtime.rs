@@ -3048,7 +3048,8 @@ fn blank_after_outside_light(test: &Test) -> R {
 /// display-off step does not take effect ($HOME/blank-fails), that read
 /// finds the display lit. That is no wake from outside: the lock blanks
 /// again, twice at most, with no wake, and each lock logs it once. A display
-/// read off and lit later still wakes the lock.
+/// read off and lit later still wakes the lock, and so does one lit at a
+/// resume, with the resume's run-up.
 fn failed_blank(test: &Test) -> R {
     let calls = test.path("calls");
     let count = |name: &str| {
@@ -3156,13 +3157,38 @@ fn failed_blank(test: &Test) -> R {
         "a new lock: {blanked} blanks, {} failed-blank lines",
         events(failed) - logged[0]
     );
+
+    // A resume after the blanks ran out, the display still lit: that is the
+    // resume's, not the lock's blank failing. One wake, the resume's run-up,
+    // and no further blank.
+    let (woken, blanked) = (wakes(), blanks());
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    test.test("sleepGap")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))
+        .map_err(|error| {
+            format!(
+                "a display lit at a resume after the blanks ran out never woke the lock: {error}"
+            )
+        })?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "the resume's run-up after the blanks ran out: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        wakes() == woken + 1 && blanks() == blanked && !on(&display()?, "blanked")?,
+        "one wake and no further blank after the resume"
+    );
     unlink(&fails)?;
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: a display left on by the lock's own blank is no wake: two more blanks at most and one line per lock; read off and lit later, it wakes the lock"
+        "PASS: a display left on by the lock's own blank is no wake: two more blanks at most and one line per lock; read off and lit later, or lit at a resume, it wakes the lock"
     );
     Ok(())
 }
