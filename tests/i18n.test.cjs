@@ -153,8 +153,13 @@ test('the lock\'s catalog texts are exactly the ones its QML asks for', () => {
     assert.ok(Object.hasOwn(I.no, key), `${file}: not in no.json: ${key}`);
   }
   // The other direction: a lock key that nothing above (or Studio's text
-  // field menu) asks for is stale.
-  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key) || menuTexts.has(key), `no lock QML asks for: ${key}`);
+  // field menu) asks for is stale, unless kit/i18n-texts.json lists it for
+  // a component the lock carries (foamy-kit.lock). The kit's check.sh asks
+  // every catalog for those texts, even one the lock never shows
+  // (FoamyNative's: Lock Studio has its own key for it).
+  const carried = read('foamy-kit.lock').match(/^components (.+)$/m)?.[1].split(',') ?? [];
+  const kitTexts = new Set(JSON.parse(read('kit/i18n-texts.json')).filter(entry => carried.includes(entry.component)).map(entry => entry.text));
+  for (const key of Object.keys(I.en).filter(key => !key.startsWith('studio.'))) assert.ok(keys.has(key) || menuTexts.has(key) || kitTexts.has(key), `no lock QML asks for: ${key}`);
 });
 
 test('a key named like an Object member is not a translation', () => {
