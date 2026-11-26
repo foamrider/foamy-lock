@@ -94,7 +94,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         // Thrown to the reading end when on (mirrored right to left).
         x: toggle.checked !== toggle.mirrored ? track.width - width - toggle.knobInset : toggle.knobInset
-        color: toggle.checked ? FoamyPalette.onAccent : Qt.darker(toggle.foreground, 1.25)
+        color: toggle.checked ? FoamyPalette.accentInk : Qt.darker(toggle.foreground, 1.25)
       }
     }
   }

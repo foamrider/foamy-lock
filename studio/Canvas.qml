@@ -720,7 +720,7 @@ FocusScope {
               radius: 2
               x: (modelData.x < 0 ? 0 : selection.width) - width / 2
               y: (modelData.y < 0 ? 0 : selection.height) - height / 2
-              color: FoamyPalette.onAccent
+              color: FoamyPalette.accentInk
               border.width: 1.5
               border.color: FoamyPalette.accent
 
@@ -815,7 +815,7 @@ FocusScope {
       textFormat: Text.PlainText
       anchors.centerIn: parent
       text: parent.text
-      color: FoamyPalette.onAccent
+      color: FoamyPalette.accentInk
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.caption
       font.weight: Font.DemiBold
