@@ -2734,12 +2734,44 @@ fn blank_after_resume(test: &Test) -> R {
         "no blank 2 s after a display read lit before the resume tick"
     );
 
+    // A sleep asked for while the lock is lit, so the resume timer does not
+    // run, and the countdown blanks the display before the machine sleeps.
+    // The display watch sees the sleep from its own late tick, and the
+    // display the resume lit keeps the run-up.
+    test.test("wake")?;
+    ensure!(test.lock("lock")? == "ok");
+    ensure!(
+        !on(&test.fingerprint()?, "resumeWatching")?,
+        "no resume watch for a sleep asked for while the lock is lit"
+    );
+    let blanks = displays();
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(displays() == blanks + 1 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    test.display_settled()?;
+    let (woken, blanks) = (wakes(), displays());
+    test.test("watchSleepGap")?;
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a display lit after a sleep the resume timer did not see keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a display lit after a sleep the resume timer did not see"
+    );
+
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch) the display gets the 15 s run-up, also when it is then reported lit with no input, before or after the resume tick, and blankAfterSec again after input"
+        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch's late tick) the display gets the 15 s run-up, also when it is then reported lit with no input, before or after the resume tick, and blankAfterSec again after input"
     );
     Ok(())
 }

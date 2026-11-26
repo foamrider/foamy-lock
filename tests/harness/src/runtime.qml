@@ -237,12 +237,18 @@ ShellRoot {
       service.testResume.lastTickMs -= 10000
       return "ok"
     }
-    // A resume the display watch reads before the resume timer's first
-    // tick after it, in one turn: the sleep that tick would see, the tick
-    // a whole interval away, the display lit by the resume, and the read.
+    // The sleep the display watch's next tick sees.
+    function watchSleepGap(): string {
+      service.testDisplayWatch.lastTickMs -= 10000
+      return "ok"
+    }
+    // A resume the display watch ticks for before the resume timer does, in
+    // one turn: the sleep both timers see, the resume timer's tick a whole
+    // interval away, the display lit by the resume, and the watch's tick.
     function resumeLitFirst(): string {
       service.testResume.lastTickMs -= 10000
       service.testResume.restart()
+      service.testDisplayWatch.lastTickMs -= 10000
       service.testHyprland.light()
       service.testDisplayWatch.triggered()
       return "ok"

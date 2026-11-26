@@ -432,26 +432,21 @@ Item {
     fingerprintResumeTimer.restart()
   }
 
-  // A resume while fingerprintResumeTimer runs: the wall clock jumped since
-  // its last check. Its tick and the display watch both check, as either
-  // can run first after a resume, and a display the resume lit then keeps
-  // the run-up. Returns whether the machine slept; the first check after
-  // the resume ends the timer.
-  function noteResumeIfSlept() {
-    var now = Date.now()
-    var slept = FingerprintModel.spannedSleep(now - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)
-    fingerprintResumeTimer.lastTickMs = now
-    if (!slept)
-      return false
+  // A resume seen from a late tick of fingerprintResumeTimer or of the
+  // display watch (timers stand still through a suspend, and either can
+  // tick first; the resume timer does not run for a sleep asked for while
+  // the lock was lit). With the reader paused, the reader starts again,
+  // the display gets the resume run-up, and a display lit now is the
+  // resume's, not the lock's blank failing. Once per resume: the resume
+  // timer ends, and the reader is no longer paused.
+  function noteResume() {
     fingerprintResumeTimer.stop()
-    if (lockRequested && fingerprintPaused) {
-      fingerprintSleptWhilePaused = true
-      // A display lit now is the resume's, not the lock's blank failing.
-      blankUnconfirmed = false
-      resumeFingerprint()
-      armBlankTimer(idleBlankTimer.resumeMs)
-    }
-    return true
+    if (!lockRequested || !fingerprintPaused)
+      return
+    fingerprintSleptWhilePaused = true
+    blankUnconfirmed = false
+    resumeFingerprint()
+    armBlankTimer(idleBlankTimer.resumeMs)
   }
 
   function realScreenCount() {
@@ -1206,9 +1201,6 @@ Item {
       blankUnconfirmed = false
       return
     }
-    // A resume whose timer has not ticked yet arms its run-up first.
-    if (fingerprintResumeTimer.running)
-      noteResumeIfSlept()
     if (blankUnconfirmed) {
       retryBlank()
       return
@@ -1679,8 +1671,8 @@ Item {
   }
 
   // Timers stand still through a suspend, so the first tick after a resume
-  // sees the wall clock jump (noteResumeIfSlept). Runs only for the seconds
-  // after a lock request that a suspend can take to begin.
+  // sees the wall clock jump (noteResume). Runs only for the seconds after a
+  // lock request that a suspend can take to begin.
   Timer {
     id: fingerprintResumeTimer
     interval: 1000
@@ -1688,7 +1680,12 @@ Item {
     property int ticksLeft: 0
     property double lastTickMs: 0
     onTriggered: {
-      if (!root.noteResumeIfSlept() && (!root.fingerprintPaused || --ticksLeft <= 0))
+      var now = Date.now()
+      var slept = FingerprintModel.spannedSleep(now - lastTickMs, interval)
+      lastTickMs = now
+      if (slept)
+        root.noteResume()
+      else if (!root.fingerprintPaused || --ticksLeft <= 0)
         stop()
     }
   }
@@ -2154,11 +2151,24 @@ Item {
     interval: root.displayWatchMs
     repeat: true
     running: root.hyprlandIpc !== null && root.lockRequested && root.displayBlanked && root.settings.blankAfterSec !== null && !blankProcess.running && !wakeProcess.running
-    // A wake, an unlock or a blank of the lock's own drops a read that has
-    // no answer yet.
-    onRunningChanged: if (!running)
-      displayPowerRead.stop()
-    onTriggered: root.readDisplayPower()
+    // The wall clock at the start and at each tick.
+    property double lastTickMs: 0
+    onRunningChanged: {
+      lastTickMs = Date.now()
+      // A wake, an unlock or a blank of the lock's own drops a read that
+      // has no answer yet.
+      if (!running)
+        displayPowerRead.stop()
+    }
+    onTriggered: {
+      var now = Date.now()
+      // A tick late by a sleep: the machine slept while the lock had the
+      // display blanked, a resume the resume timer may not have seen.
+      if (FingerprintModel.spannedSleep(now - lastTickMs, interval))
+        root.noteResume()
+      lastTickMs = now
+      root.readDisplayPower()
+    }
   }
 
   // A display watch read waiting for Hyprland's answer. Hyprland answers in
