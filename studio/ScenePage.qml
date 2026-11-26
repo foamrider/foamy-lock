@@ -429,7 +429,7 @@ FocusScope {
                 // a move elsewhere (another page, a module picked on the
                 // canvas) saves it.
                 if (scene.choice !== "color") {
-                  Qt.callLater(hexField.saveFailed)
+                  hexField.saveFailed()
                   return
                 }
                 scene.commit(Draft.setColor(scene.app.draft, text))
