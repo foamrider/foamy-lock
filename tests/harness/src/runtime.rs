@@ -700,6 +700,7 @@ fn scenarios(test: &Test) -> R {
     blank_after_outside_wake(test)?;
     blank_after_outside_light(test)?;
     failed_blank(test)?;
+    display_watch_waits(test)?;
     probe_deadlines(test)?;
     launcher(test)?;
     // The password PAM file removed while the shell runs: no lock is
@@ -3218,6 +3219,103 @@ fn failed_blank(test: &Test) -> R {
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
         "PASS: a display left on by the lock's own blank is no wake: two more blanks at most and one line per lock; read off and lit later, or lit at a resume, it wakes the lock"
+    );
+    Ok(())
+}
+
+/// The display watch does not read while the lock's own blank or wake runs,
+/// as those change the display themselves: a display-off step held for
+/// three watch intervals, and a wake held with a blank waiting for it,
+/// bring no read and no failed-blank line. Once they end, the blank's own
+/// read comes as usual.
+fn display_watch_waits(test: &Test) -> R {
+    let display = || test.test_json("displayCommands");
+    let log = test.path("runtime.log");
+    let failed_lines = || {
+        fs::read_to_string(&log)
+            .map(|text| {
+                text.lines()
+                    .filter(|line| line.contains("blank: display still lit after the lock's blank"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    // Three of the watch's intervals with no read and the watch stopped.
+    let held = |what: &str| -> R {
+        let state = display()?;
+        let (reads, ticks) = (num(&state, "displayReads")?, num(&state, "watchTicks")?);
+        ensure!(
+            !on(&state, "displayWatched")?,
+            "the display watch runs while {what}: {state}"
+        );
+        test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 3.0))?;
+        let state = display()?;
+        ensure!(
+            num(&state, "displayReads")? == reads && !on(&state, "displayWatched")?,
+            "the display watch read while {what}: {state}"
+        );
+        Ok(())
+    };
+    // The blank done and its own read made: the display watch runs again.
+    let read_after = |reads: f64| -> R {
+        test.wait_for(|_| {
+            let state = display()?;
+            Ok(!on(&state, "blank")?
+                && on(&state, "displayWatched")?
+                && num(&state, "displayReads")? > reads)
+        })
+        .map(drop)
+    };
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    let failed = failed_lines();
+
+    // The countdown's blank, its display-off step held (within the blank's
+    // 3 s deadline here).
+    let hold = test.path("blank-hold");
+    write(&hold, "")?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(on(&state, "blank")? && on(&state, "blanked")?)
+    })?;
+    let reads = num(&display()?, "displayReads")?;
+    held("the lock's blank runs")?;
+    unlink(&hold)?;
+    read_after(reads)?;
+
+    // A wake held, with a blank waiting for it.
+    let (hang, pid) = (test.path("wake-hang"), test.path("wake-pid"));
+    if pid.exists() {
+        unlink(&pid)?;
+    }
+    write(&hang, "")?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(pid.exists() && on(&display()?, "wake")?))?;
+    let state = test.test_json("blankNow")?;
+    ensure!(
+        on(&state, "wake")?
+            && !on(&state, "blank")?
+            && on(&state, "blankQueued")?
+            && on(&state, "blanked")?,
+        "the blank waits for the wake: {state}"
+    );
+    let reads = num(&state, "displayReads")?;
+    held("the lock's wake runs, with a blank waiting for it")?;
+    unlink(&hang)?;
+    let _ = Command::new("kill").arg(read(&pid)?.trim()).status();
+    read_after(reads)?;
+    ensure!(
+        failed_lines() == failed,
+        "a held blank or wake was taken for a failed blank"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: the display watch does not read while the lock's own blank or wake runs (a held display-off step, a held wake with a blank waiting), and then reads the blank as usual"
     );
     Ok(())
 }
