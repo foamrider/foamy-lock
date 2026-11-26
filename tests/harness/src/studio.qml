@@ -2278,7 +2278,7 @@ Item {
         }).join() === "off,player,spotify" && cover.options[2].label === FoamyI18n.t("studio.coverArt.spotify"), "the cover art choice: " + json(cover.options) + " " + cover.value)
         expect(note.text === FoamyI18n.t("studio.coverArt.note.player") + " " + FoamyI18n.t("studio.coverArt.setting"), "the note: " + note.text)
         var calls = fakeCalls()
-        cover.changed("spotify")
+        cover.select("spotify")
         expect(studio.notice && studio.notice.kind === "busy", "saving")
         waitFor(savingDone, "setCoverArt", function () {
           expect(fakeCalls() === calls + 1 && fakeCall(calls + 1).join(" ") === "foamy.lock setCoverArt spotify", "the call: " + fakeCall(calls + 1))
@@ -2302,7 +2302,7 @@ Item {
             }, "custom hosts", function () {
               expect(cover.options.length === 4 && cover.options[3].label === FoamyI18n.t("studio.coverArt.custom"), "custom listed")
               calls = fakeCalls()
-              cover.changed("custom")
+              cover.select("custom")
               expect(fakeCalls() === calls && !studio.sources.coverArtBusy, "custom writes nothing")
               // A refused pick shows the lock's setting again at once.
               writeFile(fake + "/cover-mode", "locked\n")
