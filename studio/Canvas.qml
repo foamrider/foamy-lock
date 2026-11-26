@@ -720,6 +720,8 @@ FocusScope {
               radius: 2
               x: (modelData.x < 0 ? 0 : selection.width) - width / 2
               y: (modelData.y < 0 ? 0 : selection.height) - height / 2
+              // Not ink on the accent: the fill that stands out inside the
+              // handle's accent border.
               color: FoamyPalette.accentInk
               border.width: 1.5
               border.color: FoamyPalette.accent
