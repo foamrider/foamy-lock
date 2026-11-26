@@ -1142,7 +1142,9 @@ Item {
   // Hyprland's answer to a display watch read (once per answer: a read that
   // ended, or that the watch dropped, takes no later one). A lit display is a
   // full wake, as input is: the lit lock screen asks for a finger, so the
-  // reader listens again, and the countdown blanks the display again.
+  // reader listens again, and the countdown blanks the display again. Unlike
+  // input, it is no sign of the user, so a run-up already armed (a resume's)
+  // stays: a resumed panel can light seconds after the lock sees it on.
   function finishDisplayPowerRead() {
     if (!displayPowerRead.running)
       return
@@ -1154,8 +1156,11 @@ Item {
     }
     if (power !== "lit")
       return
+    var runUp = idleBlankTimer.running ? idleBlankTimer.runUpMs : 0
     logEvent("wake: display lit while blanked")
     runWake()
+    if (runUp > 0)
+      armBlankTimer(runUp)
   }
 
   // A failed or unreadable read changes nothing; the watch reads again.

@@ -126,10 +126,11 @@ display blanked, it reads Hyprland's monitor list every 5 seconds: the
 `dpmsStatus` of each monitor in use, read inside the shell, with no command. When
 a display is on, the lock logs `wake: display lit while blanked`, wakes as it does
 on input (the fingerprint reader listens again), and blanks the display when the
-timer runs out. A read that Hyprland does not answer within 2 seconds, or an
-answer without a DPMS state, changes nothing; the lock logs the first one
-(`display-watch: no-answer` or `display-watch: unreadable`). With `blankAfterSec`
-set to `null`, nothing is read.
+timer runs out. After a resume, a display lit this way still gets at least 15
+seconds before it blanks; input starts the normal timer. A read that Hyprland does
+not answer within 2 seconds, or an answer without a DPMS state, changes nothing;
+the lock logs the first one (`display-watch: no-answer` or
+`display-watch: unreadable`). With `blankAfterSec` set to `null`, nothing is read.
 
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
