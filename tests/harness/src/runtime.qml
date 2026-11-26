@@ -154,6 +154,11 @@ ShellRoot {
       service.testHyprland.answer = value
       return "ok"
     }
+    // The fake compositor's second monitor still lit from an earlier answer.
+    function hyprlandStale(): string {
+      service.testHyprland.staleSecond()
+      return "ok"
+    }
     // The compositor's input idle state, as the lock's IdleMonitor hears
     // it, and the display commands right after (a wake it starts shows).
     function inputIdle(value: bool): string {

@@ -2830,10 +2830,11 @@ fn blank_after_outside_wake(test: &Test) -> R {
 /// idle service lights it (omarchy-system-wake) when its monitor, which
 /// respects idle inhibitors, sees activity, and the input idle state stays
 /// idle. The lock reads the fake compositor's DPMS state while blanked
-/// ($HOME/dpms, mocks/Hyprland.qml), wakes, counts down once and blanks the
-/// display once more. A display reported off, a read without an answer and
-/// an unreadable one change nothing, and each lock logs its first failed
-/// read; nothing is read with blanking off or after the unlock.
+/// ($HOME/dpms, two monitors in mocks/Hyprland.qml), wakes, counts down once
+/// and blanks the display once more. A display reported off (also while an
+/// answer has reached only one monitor), a read without an answer and an
+/// unreadable one change nothing, and each lock logs its first failed read;
+/// nothing is read with blanking off or after the unlock.
 fn blank_after_outside_light(test: &Test) -> R {
     let calls = test.path("calls");
     let count = |name: &str| {
@@ -2881,15 +2882,19 @@ fn blank_after_outside_light(test: &Test) -> R {
         "no display watch while the lock has the display lit: {state}"
     );
 
+    // The second monitor keeps a lit state from before the blank, as
+    // Quickshell's list can, until the first answer reaches it.
+    test.test("hyprlandStale")?;
     // The countdown blanks the display (the fake display-off step turns the
     // compositor's DPMS off); the watch starts once that blank is done.
-    let blanked = blanks();
+    let (blanked, woken) = (blanks(), wakes());
     test.wait_for(|_| {
         let state = display()?;
         Ok(blanks() == blanked + 1 && on(&state, "blanked")? && on(&state, "displayWatched")?)
     })?;
-    // Reported off over several reads: no wake, no blank, no countdown.
-    let woken = wakes();
+    // Reported off over several reads, also the first, which reaches the
+    // first monitor while the second still shows the old lit state: no
+    // wake, no blank, no countdown.
     let state = reads(4.0)?;
     ensure!(
         wakes() == woken
