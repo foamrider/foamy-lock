@@ -2804,8 +2804,8 @@ fn blank_after_outside_wake(test: &Test) -> R {
 /// idle. The lock reads the fake compositor's DPMS state while blanked
 /// ($HOME/dpms, mocks/Hyprland.qml), wakes, counts down once and blanks the
 /// display once more. A display reported off, a read without an answer and
-/// an unreadable one change nothing; nothing is read with blanking off or
-/// after the unlock.
+/// an unreadable one change nothing, and each lock logs its first failed
+/// read; nothing is read with blanking off or after the unlock.
 fn blank_after_outside_light(test: &Test) -> R {
     let calls = test.path("calls");
     let count = |name: &str| {
@@ -2898,6 +2898,11 @@ fn blank_after_outside_light(test: &Test) -> R {
         events(lit) == logged[0] + 1 && events(input) == logged[1],
         "one event line for the lit display, and no input"
     );
+    // Every read so far was answered in time, so none is logged as failed.
+    ensure!(
+        events(no_answer) == logged[2] && events(unreadable) == logged[3],
+        "answered reads are logged as failed"
+    );
 
     // A read without an answer changes nothing, even with the display lit,
     // nor does an answer without a DPMS state; the first one is logged.
@@ -2943,10 +2948,30 @@ fn blank_after_outside_light(test: &Test) -> R {
         "the display watch ends with the lock"
     );
     ensure!(reads_meanwhile()? == 0.0, "no read after unlock");
+
+    // The next lock logs its own first failed read: here an answer without
+    // a DPMS state comes first, and only once however many follow.
+    answer("garbled")?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    reads(4.0)?;
+    ensure!(
+        events(unreadable) == logged[3] + 1 && events(no_answer) == logged[2] + 1,
+        "a new lock logs its first unreadable read once: {} unreadable, {} without an answer",
+        events(unreadable) - logged[3],
+        events(no_answer) - logged[2]
+    );
+    answer("ok")?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: a display lit with no input while blanked (the compositor's DPMS state) wakes the lock once and it blanks again; a display reported off, a read without an answer and an unreadable one change nothing (the first is logged); no read with blanking off or after unlock"
+        "PASS: a display lit with no input while blanked (the compositor's DPMS state) wakes the lock once and it blanks again; a display reported off, a read without an answer and an unreadable one change nothing (each lock logs its first); no read with blanking off or after unlock"
     );
     Ok(())
 }
