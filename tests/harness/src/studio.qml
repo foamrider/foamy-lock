@@ -4499,6 +4499,37 @@ Item {
       }
     },
     {
+      name: "the status line reads in a theme with a dim red",
+      wait: 0,
+      run: function (next) {
+        reset()
+        // kit tests/fixtures/themes/dim-red.toml: its red is 2.70:1 on the
+        // background, so drawn raw an error line would not read.
+        var themeFile = FoamyPalette.themePath
+        var original = readFile(themeFile)
+        expect(original !== "", "the harness's theme at " + themeFile)
+        writeFile(themeFile, ['mode = "dark"', 'accent = "#89b4fa"', 'background = "#1e1e2e"', 'foreground = "#cdd6f4"', 'muted = "#585b70"', 'red = "#a54242"', 'yellow = "#f9e2af"', 'green = "#a6e3a1"', 'cyan = "#94e2d5"', 'blue = "#89b4fa"', ""].join("\n"))
+        waitFor(function () {
+          return Qt.colorEqual(FoamyPalette.error, "#a54242")
+        }, "the dim red theme", function () {
+          var status = find(studio, "studioStatus")
+          studio.notice = {
+            kind: "error",
+            text: "failed"
+          }
+          var raw = FoamyPalette.contrastRatio(FoamyPalette.error, FoamyPalette.menuFill)
+          var drawn = FoamyPalette.contrastRatio(status.color, FoamyPalette.menuFill)
+          expect(raw < 4.5, "the theme's red doesn't read raw: " + raw.toFixed(2))
+          expect(status.kind === "error" && drawn >= 4.5, "the error line reads on the header: " + status.color + " " + drawn.toFixed(2) + ":1")
+          studio.notice = null
+          writeFile(themeFile, original)
+          waitFor(function () {
+            return !Qt.colorEqual(FoamyPalette.error, "#a54242")
+          }, "the harness's theme back", next)
+        })
+      }
+    },
+    {
       name: "preview full screen",
       wait: 0,
       run: function (next) {
