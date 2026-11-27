@@ -1,15 +1,15 @@
 # foamy-kit.lock: written by foamy-kit sync.sh; do not edit.
 # Hashes are of each file's body (the file without its stamp line);
 # notices, REVIEW.md and kit/i18n-texts.json are hashed whole. tests/kit-check.sh verifies them.
-version 0.15.1
-source a7c1c2d5e277116163713b417ea137a69a98af4a
+version 0.15.2
+source 0d8b998426867de17327abad1fa8e1665f176fcc
 components FoamyButton,FoamyClipboard,FoamyDropdown,FoamyI18n,FoamyIcon,FoamyIpc,FoamyMotion,FoamyNative,FoamyNumberField,FoamyPalette,FoamyPeerIpc,FoamyStyle,FoamyText,FoamyWallClock,SafeTextField
 5079c3e4ecd2ca5399dff48f64327729d8e84916a4c73fbcb9e0491b16014990  .github/workflows/checks.yml
 98bd9e4430551129a6f4c309ee8ba59b66514db5ca1d4c5b7151ec308f6d632b  .github/workflows/verify-native.yml
 23adc6c9c393c6f29eab5dcbabc13a27a38abdee1cf78c07efb69879dc28f6f7  .oxlintrc.json
 771e7eeb95d50551c7a7a8038f0d033ad3385a63b90f6d767133f5f15b872d5a  .qmlformat.ini
 b04f4e648e7bab0d42d83735e88a4250020233089d0b2fa5dd7264cbf2400bcc  REVIEW.md
-621591d7596868bdb01113b5ee60b77aacaa980bc3548cc712ffd97cc3c2d16b  kit/FoamyButton.qml
+9b8e295ba1d4910ee3699ae9ef3afc0c64eff8ed606a9fa2b4ec7b2ea37e24aa  kit/FoamyButton.qml
 cbc26d6a043bec397561973249cfec1a2a1ce2b9d4ce634d5daa43851d0c029d  kit/FoamyClipboard.qml
 5ab97fa04d207dd00f2228de7d26ca518a44f63e227f7e07aeb037e22c346f4b  kit/FoamyDropdown.qml
 ef1cbd050ad9980e584bd165d7a6e3543cfb9da7de868e7a86f16159ff1ecd9d  kit/FoamyI18n.qml

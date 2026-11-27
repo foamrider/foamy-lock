@@ -168,7 +168,8 @@ FocusScope {
     textFormat: Text.PlainText
     horizontalAlignment: Text.AlignLeft
     wrapMode: Text.WordWrap
-    color: FoamyPalette.onSurface(FoamyPalette.error)
+    // On the inspector pane's menuFill.
+    color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
     font.family: FoamyStyle.fontFamily
     font.pixelSize: FoamyStyle.font.caption
     Accessible.role: Accessible.AlertMessage

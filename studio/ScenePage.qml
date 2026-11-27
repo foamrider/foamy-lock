@@ -323,7 +323,8 @@ FocusScope {
         // source (the chooser can open from the source list too).
         PaneNote {
           objectName: "studioPictureProblem"
-          color: FoamyPalette.onSurface(FoamyPalette.error)
+          // On the inspector pane's menuFill.
+          color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
           text: scene.pictureProblem()
           Accessible.role: Accessible.AlertMessage
         }
@@ -535,7 +536,8 @@ FocusScope {
           }
           PaneNote {
             objectName: "studioVideoProblem"
-            color: FoamyPalette.onSurface(FoamyPalette.error)
+            // On the inspector pane's menuFill.
+            color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
             text: scene.videoProblem()
             Accessible.role: Accessible.AlertMessage
           }
