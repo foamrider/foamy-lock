@@ -1040,6 +1040,7 @@ FocusScope {
 
     // --- header -------------------------------------------------------------
     Rectangle {
+      objectName: "studioHeader"
       Layout.fillWidth: true
       Layout.preferredHeight: 52
       color: FoamyPalette.menuFill
@@ -1356,6 +1357,7 @@ FocusScope {
                 model: problemColumn.sorted.slice(0, 3)
                 Text {
                   required property var modelData
+                  objectName: "studioProblemLine"
                   textFormat: Text.PlainText
                   width: problemColumn.width
                   text: studio.problemText(modelData)
@@ -1384,6 +1386,7 @@ FocusScope {
       // The inspector, or the scene page chosen in the library (or the
       // look as a whole when nothing is selected).
       Rectangle {
+        objectName: "studioInspectorPane"
         Layout.preferredWidth: 276
         Layout.fillHeight: true
         color: FoamyPalette.menuFill

@@ -4499,33 +4499,90 @@ Item {
       }
     },
     {
-      name: "the status line reads in a theme with a dim red",
+      name: "status texts read in a theme with a dim red",
       wait: 0,
       run: function (next) {
         reset()
-        // kit tests/fixtures/themes/dim-red.toml: its red is 2.70:1 on the
-        // background, so drawn raw an error line would not read.
+        // The red of the kit's tests/fixtures/themes/dim-red.toml. Only the
+        // red line of the harness's theme changes: the host's Commons.Color
+        // reads colors.toml once at start (a theme switch reaches it over
+        // IPC), while FoamyPalette watches the file. So the surfaces stay
+        // the harness's and only the status colours take the dim red.
+        var dimRed = "#a54242"
+        var home = Quickshell.env("HOME")
         var themeFile = FoamyPalette.themePath
+        // It writes this file: never one outside the run's own HOME.
+        expect(home !== "" && themeFile.indexOf(home + "/") === 0, "the theme under the harness's HOME " + home + ": " + themeFile)
         var original = readFile(themeFile)
-        expect(original !== "", "the harness's theme at " + themeFile)
-        writeFile(themeFile, ['mode = "dark"', 'accent = "#89b4fa"', 'background = "#1e1e2e"', 'foreground = "#cdd6f4"', 'muted = "#585b70"', 'red = "#a54242"', 'yellow = "#f9e2af"', 'green = "#a6e3a1"', 'cyan = "#94e2d5"', 'blue = "#89b4fa"', ""].join("\n"))
+        var dim = original.replace(/^red = "#[0-9a-fA-F]{6}"$/m, 'red = "' + dimRed + '"')
+        expect(original !== "" && dim !== original, "a red line in the harness's theme at " + themeFile)
+        var saved = json(FoamyPalette.theme)
+        var savedColors = [FoamyPalette.background, FoamyPalette.text, FoamyPalette.error, FoamyPalette.warning]
+        function colorsBack() {
+          var now = [FoamyPalette.background, FoamyPalette.text, FoamyPalette.error, FoamyPalette.warning]
+          return now.every(function (c, i) {
+            return Qt.colorEqual(c, savedColors[i])
+          })
+        }
+        function reads(what, color, surface) {
+          var ratio = FoamyPalette.contrastRatio(color, surface)
+          expect(ratio >= 4.5, what + " reads: " + color + " on " + surface + " " + ratio.toFixed(2) + ":1")
+        }
+        writeFile(themeFile, dim)
         waitFor(function () {
-          return Qt.colorEqual(FoamyPalette.error, "#a54242")
-        }, "the dim red theme", function () {
-          var status = find(studio, "studioStatus")
+          return FoamyPalette.theme.red === dimRed && Qt.colorEqual(FoamyPalette.error, dimRed)
+        }, "the dim red", function () {
+          expect(Qt.colorEqual(FoamyPalette.background, savedColors[0]) && Qt.colorEqual(FoamyPalette.text, savedColors[1]), "the surfaces are the harness's: " + [FoamyPalette.background, FoamyPalette.text])
+          // The header's status line, on the header's fill.
+          var header = find(studio, "studioHeader").color
+          var raw = FoamyPalette.contrastRatio(FoamyPalette.error, header)
+          expect(raw < 4.5, "the dim red doesn't read raw on the header: " + raw.toFixed(2))
           studio.notice = {
             kind: "error",
             text: "failed"
           }
-          var raw = FoamyPalette.contrastRatio(FoamyPalette.error, FoamyPalette.menuFill)
-          var drawn = FoamyPalette.contrastRatio(status.color, FoamyPalette.menuFill)
-          expect(raw < 4.5, "the theme's red doesn't read raw: " + raw.toFixed(2))
-          expect(status.kind === "error" && drawn >= 4.5, "the error line reads on the header: " + status.color + " " + drawn.toFixed(2) + ":1")
+          var status = find(studio, "studioStatus")
+          expect(status.kind === "error", "an error line: " + status.kind)
+          reads("the error line on the header", status.color, header)
           studio.notice = null
-          writeFile(themeFile, original)
+          // A chooser that failed, on the inspector pane's fill.
+          var pane = find(studio, "studioInspectorPane").color
+          find(studio.library, "studioSceneBackground").clicked()
+          studio.sources.applyPick(127, "")
+          var pictureProblem = find(studio.scenePage, "studioPictureProblem")
+          expect(pictureProblem.visible && pictureProblem.text !== "", "the chooser's problem shows: " + pictureProblem.text)
+          reads("the chooser's problem on the inspector", pictureProblem.color, pane)
+          studio.sources.applyPick(0, '{"ok":true,"cancelled":true}')
+          reset()
+          // A blocking problem (as in "problems on every size"): the note's
+          // edge and its first line, on its tint over the window's background.
+          studio.commit({
+            preset: "foamy",
+            layout: {
+              status: {
+                offset: {
+                  x: -0.4,
+                  y: 0.07
+                }
+              }
+            }
+          })
           waitFor(function () {
-            return !Qt.colorEqual(FoamyPalette.error, "#a54242")
-          }, "the harness's theme back", next)
+            return !studio.checker.pending
+          }, "the checker", function () {
+            var bar = find(studio, "studioProblems")
+            var line = find(bar, "studioProblemLine")
+            expect(studio.applyBlocked && bar.visible && line !== null, "a blocking problem shows: " + [studio.applyBlocked, bar.visible])
+            var ground = Qt.tint(FoamyPalette.background, bar.color)
+            reads("the note's edge", bar.border.color, ground)
+            reads("the note's first line", line.color, ground)
+            reset()
+            writeFile(themeFile, original)
+            // The next step starts with the harness's theme and no problem.
+            waitFor(function () {
+              return json(FoamyPalette.theme) === saved && colorsBack() && !studio.checker.pending && studio.checker.problems.length === 0
+            }, "the harness's theme back, no problem", next)
+          })
         })
       }
     },
