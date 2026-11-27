@@ -731,23 +731,22 @@ class Https(HttpsBase):
                 ("Connection", "close"),
             ],
         )
-        # Only the first checked address is used: no fallback to another.
-        self.server.requests.clear()
-        first = {"images.example.com": ["8.8.4.4", "8.8.8.8"]}
-        self.assertEqual(
-            self.fetch("https://images.example.com/x", resolve=first, connect={"8.8.4.4": self.server.endpoint})[
-                "error"
-            ],
-            "http-error",
-        )
-        second = {"images.example.com": ["8.8.8.8", "8.8.4.4"]}
-        self.assertEqual(
-            self.fetch("https://images.example.com/y", resolve=second, connect={"8.8.4.4": self.server.endpoint})[
-                "error"
-            ],
-            "source-unavailable",
-        )
-        self.assertEqual(self.paths(), ["/x"])
+
+    def test_falls_back_to_ipv4_when_the_ipv6_route_is_silent(self):
+        # A full zero-backlog listener drops further connects on Linux.
+        with socket.socket(socket.AF_INET6) as silent:
+            silent.bind(("::1", 0))
+            silent.listen(0)
+            port = silent.getsockname()[1]
+            with socket.create_connection(("::1", port), timeout=1):
+                v6 = ["2606:4700:4700::1111", "2606:4700:4700::1001"]
+                answers = {"images.example.com": [*v6, "8.8.8.8"]}
+                endpoints = {address: f"[::1]:{port}" for address in v6}
+                endpoints["8.8.8.8"] = self.server.endpoint
+                self.server.routes["/cover"] = respond(200, [("Content-Encoding", "gzip")])
+                reply = self.fetch("https://images.example.com/cover", resolve=answers, connect=endpoints)
+        self.assertEqual(reply, {"ok": False, "error": "encoded-response"})
+        self.assertEqual(self.paths(), ["/cover"])
 
     def test_tls_is_verified_against_the_hostname(self):
         self.assertEqual(

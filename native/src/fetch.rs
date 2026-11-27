@@ -22,6 +22,7 @@ use crate::url;
 use crate::{Fail, MAX_INPUT};
 
 const BUDGET: Duration = Duration::from_secs(5);
+const CONNECT_ATTEMPT: Duration = Duration::from_millis(2500);
 const MAX_LINE: usize = 65536;
 const MAX_HEADERS: usize = 100;
 
@@ -35,7 +36,7 @@ fn timeout() -> Fail {
 }
 
 /// Maps a transport error: the fetch deadline (`DeadlineExceeded`, or a
-/// socket timeout, which is always armed to the time left) is
+/// socket timeout) is
 /// `fetch-timeout`, anything else a failed source.
 fn transport(error: io::Error) -> Fail {
     if net::is_deadline(&error) {
@@ -195,8 +196,8 @@ fn lookup(host: &str, deadline: Instant) -> Result<Vec<IpAddr>, Fail> {
     }
 }
 
-/// artwork.py's `public_addresses(host)[0]`: every answer must be public.
-fn checked_address(host: &str, deadline: Instant) -> Result<IpAddr, Fail> {
+/// Validate the entire answer set before connecting to any address.
+fn checked_addresses(host: &str, deadline: Instant) -> Result<Vec<IpAddr>, Fail> {
     let mut unique = Vec::new();
     for address in lookup(host, deadline)? {
         if !unique.contains(&address) {
@@ -209,7 +210,16 @@ fn checked_address(host: &str, deadline: Instant) -> Result<IpAddr, Fail> {
     if !unique.iter().all(|&address| is_public(address)) {
         return Err(Fail("non-public-address"));
     }
-    Ok(unique[0])
+    // Try the other family second even when DNS lists all IPv6 answers first.
+    let first_v6 = unique[0].is_ipv6();
+    let mut first = unique.iter().filter(|ip| ip.is_ipv6() == first_v6);
+    let mut other = unique.iter().filter(|ip| ip.is_ipv6() != first_v6);
+    let mut ordered = Vec::with_capacity(unique.len());
+    while ordered.len() < unique.len() {
+        ordered.extend(first.next());
+        ordered.extend(other.next());
+    }
+    Ok(ordered)
 }
 
 /// Where a connection to the checked `address` goes: `address:443`, or in
@@ -532,14 +542,33 @@ fn read_body<R: BufRead>(
     }
 }
 
+fn connect_tcp(addresses: &[IpAddr], deadline: Instant) -> Result<TcpStream, Fail> {
+    let mut last = Fail("source-unavailable");
+    for (index, &address) in addresses.iter().enumerate() {
+        let target = endpoint(address)?;
+        let remaining = left(deadline)?;
+        // Reserve time for the next route, including after a slow DNS lookup or redirect.
+        let attempt = if index + 1 < addresses.len() {
+            CONNECT_ATTEMPT.min(remaining / 2)
+        } else {
+            remaining
+        };
+        match TcpStream::connect_timeout(&target, attempt) {
+            Ok(socket) => return Ok(socket),
+            Err(error) => last = transport(error),
+        }
+    }
+    left(deadline)?;
+    Err(last)
+}
+
 fn connect(
     host: &str,
-    address: IpAddr,
+    addresses: &[IpAddr],
     deadline: Instant,
     config: &Arc<ClientConfig>,
 ) -> Result<Transport, Fail> {
-    let target = endpoint(address)?;
-    let socket = TcpStream::connect_timeout(&target, left(deadline)?).map_err(transport)?;
+    let socket = connect_tcp(addresses, deadline)?;
     let name = ServerName::try_from(host.to_string()).map_err(|_| Fail("source-unavailable"))?;
     let connection =
         ClientConnection::new(Arc::clone(config), name).map_err(|_| Fail("source-unavailable"))?;
@@ -576,10 +605,9 @@ pub fn fetch(start: &str, hosts: &[String]) -> Result<Vec<u8>, Fail> {
             }
             _ => return Err(Fail("host-not-allowed")),
         };
-        let address = checked_address(&host, deadline)?;
-        left(deadline)?;
+        let addresses = checked_addresses(&host, deadline)?;
         let mut reader =
-            BufReader::with_capacity(65536, connect(&host, address, deadline, &config)?);
+            BufReader::with_capacity(65536, connect(&host, &addresses, deadline, &config)?);
         reader
             .get_mut()
             .write_all(&request(&parts.target(), &host))
