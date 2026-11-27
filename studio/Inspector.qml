@@ -939,7 +939,7 @@ FocusScope {
               height: width
               visible: row.modelData.on
               name: "check"
-              color: FoamyPalette.onAccent
+              color: FoamyPalette.accentInk
             }
           }
           Text {

@@ -1464,7 +1464,7 @@ FocusScope {
       textFormat: Text.PlainText
       anchors.centerIn: parent
       text: studio.libraryDrag ? studio.moduleLabel(studio.libraryDrag) : ""
-      color: FoamyPalette.onAccent
+      color: FoamyPalette.accentInk
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.caption
       font.weight: Font.DemiBold
