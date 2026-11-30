@@ -47,6 +47,9 @@ Item {
   // Positions are plain x/y bindings, mirrored here: switching anchors on and
   // off between styles at runtime leaves stale anchors behind.
   readonly property bool mirrored: view.rightToLeft
+  // Circular masking needs a GPU renderer (DESIGN.md "Effects"); under the
+  // software renderer the avatar shows the initial instead of an unmasked square.
+  readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software
   // The width it needs outside the center column (and the chip's width).
   readonly property real naturalWidth: chip ? chipPadding + avatar.width + chipGap + nameLabel.implicitWidth + chipEnd : textOnly ? nameLabel.implicitWidth : Math.max(avatar.width, nameLabel.implicitWidth)
 
@@ -85,7 +88,7 @@ Item {
       id: avatarMask
       anchors.fill: parent
       visible: false
-      layer.enabled: true
+      layer.enabled: account.gpu
 
       Rectangle {
         anchors.fill: parent
@@ -97,7 +100,7 @@ Item {
     Image {
       id: avatarImage
       anchors.fill: parent
-      source: account.view.avatarPath ? account.view.fileUrl(account.view.avatarPath, account.view.avatarVersion) : ""
+      source: account.gpu && account.view.avatarPath ? account.view.fileUrl(account.view.avatarPath, account.view.avatarVersion) : ""
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       cache: false
@@ -112,7 +115,7 @@ Item {
     MultiEffect {
       anchors.fill: parent
       source: avatarImage
-      visible: avatarImage.status === Image.Ready
+      visible: account.gpu && avatarImage.status === Image.Ready
       maskEnabled: true
       maskSource: avatarMask
       maskThresholdMin: 0.5
@@ -122,7 +125,7 @@ Item {
     Text {
       textFormat: Text.PlainText
       anchors.centerIn: parent
-      visible: avatarImage.status !== Image.Ready
+      visible: !account.gpu || avatarImage.status !== Image.Ready
       text: account.view.displayName.length > 0 ? account.view.displayName.charAt(0).toLocaleUpperCase() : "?"
       color: account.view.foreground
       font.family: account.view.textFontFamily

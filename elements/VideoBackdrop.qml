@@ -87,7 +87,7 @@ Item {
     objectName: "videoOutput"
     anchors.fill: parent
     fillMode: VideoOutput.PreserveAspectCrop
-    layer.enabled: video.blur > 0
+    layer.enabled: video.blur > 0 && GraphicsInfo.api !== GraphicsInfo.Software
     layer.effect: MultiEffect {
       blurEnabled: true
       blur: video.blur

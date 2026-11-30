@@ -284,9 +284,8 @@ element draws exactly as its preset says.
 
 Each password style has a fixed size (its own, times `width` and `height`), so
 the field never moves while you type.
-Every style reads the same with CPU rendering, except the artwork: the media
-pill, art, hero and disc then show it as a plain square instead of a round or rounded one,
-and the card's thumbnail still needs GPU rendering. Only the drawn backgrounds
+Every style reads the same with CPU rendering, except the artwork, which shows
+as a plain square instead of a round or rounded one. Only the drawn backgrounds
 move (see below).
 
 The password field can't be hidden, and it stays in the middle or bottom row.

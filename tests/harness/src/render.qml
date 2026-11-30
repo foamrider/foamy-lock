@@ -295,6 +295,13 @@ ShellRoot {
         if (!view.grabToImage(shell.reported(function (result) {
           if (!result.saveToFile(Qt.resolvedUrl("capture-" + step.index + ".png").toString().replace("file://", "")))
             shell.fail("Screenshot save failed")
+          if (step.index === 0) {
+            var artBox = findNamed(view, "albumArt")
+            var artAt = artBox.mapToItem(view, 0, 0)
+            console.log("RENDER_ART " + Math.round(artAt.x + 8) + " " + Math.round(artAt.y + 8) + " " + Math.round(artBox.width - 16) + " " + Math.round(artBox.height - 16))
+            if (!result.saveToFile(Qt.resolvedUrl("capture-0.ppm").toString().replace("file://", "")))
+              shell.fail("PPM save failed")
+          }
           step.index++
           if (step.index === 1) {
             // A click on the next button reaches the player and gives the

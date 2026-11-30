@@ -146,6 +146,11 @@ fi
 if ! grep -q "GREETER_SHOT saved" "$tmp/log"; then
   problems+=$'\n'"no picture saved (wait status $status)"
 fi
+avatar_crop=$(sed -n 's/.*GREETER_AVATAR \([0-9x+]*\).*/\1/p' "$tmp/log" | head -n1)
+if [[ -n $avatar_crop && -f $out ]]; then
+  stddev=$(hermetic magick "$out" -crop "$avatar_crop" -format "%[fx:standard_deviation]" info:)
+  awk -v s="$stddev" 'BEGIN { exit !(s + 0 > 0.02) }' || problems+=$'\n'"the avatar circle is blank in $out (stddev $stddev at $avatar_crop)"
+fi
 grep -E "GREETER_(STATE|GEOMETRY)|Foamy Lock login screen:" "$tmp/log" | sed 's/^/  /' || true
 if [[ -n ${problems//$'\n'/} ]]; then
   echo "greeter.sh: $preset $size $colors failed:" >&2

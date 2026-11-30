@@ -46,6 +46,18 @@ Item {
     return null
   }
 
+  function imagesLoading(item) {
+    if (!item)
+      return false
+    if (item.fillMode !== undefined && item.status === Image.Loading)
+      return true
+    for (let i = 0; i < item.children.length; i++) {
+      if (imagesLoading(item.children[i]))
+        return true
+    }
+    return false
+  }
+
   function drive(view) {
     view.userDisplayName = String(shot.settings.testRealName || "")
     if (shot.settings.testFailed === "true") {
@@ -107,6 +119,29 @@ Item {
     } else {
       found.push("theme.conf's testSnapshot is not good, broken or none: " + shot.snapshotKind)
     }
+    // Under software rendering MultiEffect draws nothing, so a shown avatar
+    // must keep visible rendered content (the fallback initial or a clipped image).
+    const account = view.elementItem("account")
+    const avatar = shot.findNamed(account, "avatar")
+    if (account && account.visible && avatar && avatar.visible) {
+      const software = shot.GraphicsInfo.api === GraphicsInfo.Software
+      let drawn = false
+      for (let i = 0; i < avatar.children.length; i++) {
+        const child = avatar.children[i]
+        if (!child.visible)
+          continue
+        if (child.maskEnabled !== undefined) {
+          expect(!software, "the avatar enables MultiEffect under software rendering")
+          if (!software)
+            drawn = true
+        } else if (child.paintedWidth !== undefined && child.paintedWidth > 0 && child.paintedHeight > 0) {
+          drawn = true
+        } else if (child.fillMode !== undefined && child.status === Image.Ready) {
+          drawn = true
+        }
+      }
+      expect(drawn, "the avatar draws neither photo nor initial")
+    }
     if (shot.settings.testFailed === "true") {
       expect(view.failedAttempts === 1, "failed attempts " + view.failedAttempts + " after one refusal")
       expect(view.failureMessage === "Authentication failed", "failure message: " + view.failureMessage)
@@ -119,6 +154,14 @@ Item {
 
   function finish(view) {
     console.log("GREETER_GEOMETRY problem=" + view.geometryProblemCode + " fallback=" + view.fallbackPreset)
+    const account = view.elementItem("account")
+    const avatar = shot.findNamed(account, "avatar")
+    if (account && account.visible && avatar && avatar.visible) {
+      const at = avatar.mapToItem(view, 0, 0)
+      const inset = Math.round(avatar.width * 0.25)
+      const inner = Math.max(1, Math.round(avatar.width - 2 * inset))
+      console.log("GREETER_AVATAR " + inner + "x" + inner + "+" + Math.round(at.x + inset) + "+" + Math.round(at.y + inset))
+    }
     // A check that throws still fails the run and keeps the picture.
     let failures
     try {
@@ -163,7 +206,7 @@ Item {
       }
       if (view.geometryPending)
         shot.pendingSeen = true
-      if (!(view.width > 0) || view.geometryPending || !shot.pendingSeen) {
+      if (!(view.width > 0) || view.geometryPending || !shot.pendingSeen || shot.imagesLoading(view)) {
         shot.stillTicks = 0
         return
       }

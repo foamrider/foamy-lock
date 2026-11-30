@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{app, host, png, styles, video};
+use crate::{app, host, png, studio, styles, video};
 
 const SHELL: &str = include_str!("render.qml");
 /// The languages the plugin ships catalogs for: render runs each of them
@@ -140,6 +140,7 @@ fn run_host(name: &str, shell: &Path, language: &str, stills: bool) -> Result<Pa
     if stills {
         check_stills(&output, &base, &dir)?;
     }
+    check_artwork_drawn(&output, &dir)?;
     println!(
         "Renders ({name} {}, language {language}): {}",
         shell.display(),
@@ -166,6 +167,48 @@ fn check_stills(output: &str, base: &Path, dir: &Path) -> Result<(), String> {
                 dir.display()
             ));
         }
+    }
+    Ok(())
+}
+
+/// The media card's cover thumbnail actually renders under software rendering
+/// (not blanked out by an unguarded MultiEffect layer).
+fn check_artwork_drawn(output: &str, dir: &Path) -> Result<(), String> {
+    let line = output
+        .lines()
+        .find_map(|line| line.split("RENDER_ART ").nth(1))
+        .ok_or("no RENDER_ART line")?;
+    let nums: Vec<i64> = line
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    let [x, y, w, h] = nums[..] else {
+        return Err(format!("bad RENDER_ART line: {line}"));
+    };
+    let path = dir.join("capture-0.ppm");
+    let bytes = fs::read(&path).map_err(app::io(path.display()))?;
+    let (width, height, pixels) =
+        studio::read_ppm(&bytes).ok_or(format!("{} isn't a P6 PPM", path.display()))?;
+    let (x0, y0) = (x.max(0) as usize, y.max(0) as usize);
+    let (x1, y1) = (
+        ((x + w).max(0) as usize).min(width),
+        ((y + h).max(0) as usize).min(height),
+    );
+    let mut blue_sum = 0f64;
+    let mut count = 0f64;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            blue_sum += f64::from(pixels[(py * width + px) * 3 + 2]);
+            count += 1.0;
+        }
+    }
+    let mean_blue = if count > 0.0 { blue_sum / count } else { 0.0 };
+    let std = studio::contrast(width, height, pixels, (x, y, w, h));
+    if mean_blue < 110.0 || std < 4.0 {
+        return Err(format!(
+            "the media card's artwork looks blank under software rendering (mean blue {mean_blue:.1}, contrast {std:.1}); {}",
+            path.display()
+        ));
     }
     Ok(())
 }

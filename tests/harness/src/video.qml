@@ -198,6 +198,25 @@ ShellRoot {
       }
     },
     {
+      name: "blurred clip gates MultiEffect under software rendering",
+      run: function (p) {
+        if (p === 0) {
+          view.look = playLook({
+            blur: 0.5
+          })
+          expect(loaded() && player().blur === 0.5, "the clip keeps playing with the look's blur")
+          return false
+        }
+        if (!player().frameSeen && p < 16)
+          return false
+        var out = findNamed(player(), "videoOutput")
+        expect(player().frameSeen && out !== null, "blurred clip has videoOutput and a frame")
+        expect(view.GraphicsInfo.api !== GraphicsInfo.Software || !out.layer.enabled, "videoOutput must not enable its MultiEffect blur layer under software rendering")
+        view.look = playLook()
+        return true
+      }
+    },
+    {
       name: "what pauses it",
       run: function (p) {
         var item = player()

@@ -168,10 +168,10 @@ Rectangle {
       objectName: "artworkImage"
       anchors.fill: parent
       anchors.margins: albumArt.border.width
-      // Rectangle.clip is rectangular; mask artwork to the inside of its border.
-      // The new styles mask only on the GPU (the software renderer draws no
-      // effects) and show the clipped square there.
-      layer.enabled: media.cardStyle || GraphicsInfo.api !== GraphicsInfo.Software
+      // Rectangle.clip is rectangular; mask artwork to the inside of its border
+      // on the GPU (the software renderer draws no effects and shows the
+      // clipped square).
+      layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
       layer.effect: MultiEffect {
         maskEnabled: true
         maskSource: artworkMask
@@ -196,7 +196,7 @@ Rectangle {
       radius: Math.max(0, albumArt.radius - albumArt.border.width)
       color: "white"
       visible: false
-      layer.enabled: true
+      layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
     }
 
     Text {

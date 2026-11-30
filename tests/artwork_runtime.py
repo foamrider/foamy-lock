@@ -22,50 +22,8 @@ import hostenv  # noqa: E402
 spec = importlib.util.spec_from_file_location("png_fixture", source / "tests" / "png_fixture.py")
 artwork = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(artwork)
-base = Path(tempfile.mkdtemp(prefix="foamy-artwork-runtime-"))
-app = base / "app"
-app.mkdir()
-runtime = base / "runtime"
-runtime.mkdir(mode=0o700)
-cache = base / "cache"
-cache.mkdir()
-shutil.copy(source / "Model.js", app)
-# The worker's command, switchable to one that can't start (no exited(),
-# only `running` going false), a count of started jobs (the helper's own
-# record misses a job cancelled before the helper read its request), and
-# whether a job is waiting in the debounce: no job starts without one or a
-# busy worker, so "not busy, nothing pending, starts unchanged" proves that
-# none will start, without waiting for one.
-controller = (source / "Artwork.qml").read_text()
-for before, after in [
-    (
-        "  property bool busy: false\n",
-        "  property bool busy: false\n  property bool testUnstartable: false\n  property int testStarts: 0\n"
-        "  readonly property bool testPending: debounce.running\n",
-    ),
-    ("    lastStarted = Date.now()\n", "    lastStarted = Date.now()\n    testStarts += 1\n"),
-    (
-        "    command: FoamyNative.command(",
-        '    command: root.testUnstartable ? [root.cacheHome + "/no-such-command"] : FoamyNative.command(',
-    ),
-]:
-    assert controller.count(before) == 1, "Artwork.qml no longer contains " + repr(before)
-    controller = controller.replace(before, after)
-(app / "Artwork.qml").write_text(controller)
-# The plugin's stamped kit (FoamyNative) and a recording stand-in for the
-# helper at bin/<arch>/foamy-lock-helper: it logs each real invocation and
-# execs the real helper. The slow case ignores SIGTERM and answers only once
-# the test creates $HOME/release-slow (or after 20 s), so the test cancels it
-# while it surely runs and proves that generation checks reject the late
-# result of a cancelled job. The hostile cases answer what a broken or
-# compromised helper could: a path outside the cache, a path that climbs
-# out of it, a line that is not JSON, and an error that carries a URL.
-(app / "kit").symlink_to(source / "kit", target_is_directory=True)
-machine = platform.machine()
-helper = app / "bin" / machine / "foamy-lock-helper"
-helper.parent.mkdir(parents=True)
-helper.write_text(
-    """#!/usr/bin/python3 -I
+
+HELPER_STAND_IN = """#!/usr/bin/python3 -I
 import json, os, signal, sys, time
 REAL = %r
 line = sys.stdin.buffer.readline()
@@ -97,12 +55,8 @@ else:
     os.dup2(read, 0)
     os.execv(REAL, [REAL, *sys.argv[1:]])
 """
-    % str(source / "bin" / machine / "foamy-lock-helper")
-)
-helper.chmod(0o755)
-for name, color in [("first.png", [34, 120, 156]), ("second.png", [140, 90, 55])]:
-    (cache / name).write_bytes(artwork.encode_png(bytes(color) * 256 * 256))
-(app / "shell.qml").write_text("""import QtQuick
+
+SHELL_QML = """import QtQuick
 import Quickshell
 import Quickshell.Io
 ShellRoot {
@@ -140,63 +94,117 @@ ShellRoot {
     }
   }
 }
-""")
-env = dict(
-    os.environ,
-    HOME=str(base),
-    XDG_RUNTIME_DIR=str(runtime),
-    XDG_CACHE_HOME=str(cache),
-    QT_QPA_PLATFORM="offscreen",
-    QT_QPA_PLATFORMTHEME="basic",
-    QT_STYLE_OVERRIDE="Fusion",
-)
-# No Omarchy command, audio server, display or desktop bus: the controller
-# runs only the helper (qs gets dbus-run-session's private bus).
-hostenv.isolate(env, base)
+"""
 
-
-def ipc(method, *args):
-    return subprocess.check_output(
-        ["quickshell", "ipc", "-p", str(app), "call", "test", method, *args],
-        env=env,
-        text=True,
-        stderr=subprocess.DEVNULL,
-        timeout=3,
-    ).strip()
-
-
-def status():
-    return json.loads(ipc("status"))
-
-
-def wait_for(predicate):
-    def matching():
-        try:
-            value = status()
-        except (ValueError, subprocess.SubprocessError):
-            return None
-        return value if predicate(value) else None
-
-    value = harness.wait_for(matching, 7, interval=0.04)
-    if value is None:
-        raise AssertionError("Artwork state timed out: " + repr(status()))
-    return value
-
-
-def jobs():
-    return (base / "jobs").read_text().splitlines() if (base / "jobs").exists() else []
-
-
+# Sockets live in hostenv.socket_dir() so XDG_RUNTIME_DIR fits Unix's 107-byte
+# sun_path limit even when TMPDIR is long ("Failed to start IPC server").
+base = Path(tempfile.mkdtemp(prefix=f"foamy-artwork-runtime-{os.getpid()}-"))
+sockets = None
+shell = None
 log_path = base / "runtime.log"
-with log_path.open("w") as log:
-    # The group takes dbus-run-session, its bus, qs and the helpers qs started.
-    shell = hostenv.ProcessGroup(
-        ["dbus-run-session", "--", "quickshell", "-p", str(app), "--no-color"],
-        env=env,
-        stdout=log,
-        stderr=log,
+try:
+    sockets = hostenv.socket_dir("foamy-artwork-s-")
+    app = base / "app"
+    app.mkdir()
+    runtime = sockets / "runtime"
+    runtime.mkdir(mode=0o700)
+    cache = base / "cache"
+    cache.mkdir()
+    shutil.copy(source / "Model.js", app)
+    # The worker's command, switchable to one that can't start (no exited(),
+    # only `running` going false), a count of started jobs (the helper's own
+    # record misses a job cancelled before the helper read its request), and
+    # whether a job is waiting in the debounce: no job starts without one or a
+    # busy worker, so "not busy, nothing pending, starts unchanged" proves that
+    # none will start, without waiting for one.
+    controller = (source / "Artwork.qml").read_text()
+    for before, after in [
+        (
+            "  property bool busy: false\n",
+            "  property bool busy: false\n  property bool testUnstartable: false\n  property int testStarts: 0\n"
+            "  readonly property bool testPending: debounce.running\n",
+        ),
+        ("    lastStarted = Date.now()\n", "    lastStarted = Date.now()\n    testStarts += 1\n"),
+        (
+            "    command: FoamyNative.command(",
+            '    command: root.testUnstartable ? [root.cacheHome + "/no-such-command"] : FoamyNative.command(',
+        ),
+    ]:
+        assert controller.count(before) == 1, "Artwork.qml no longer contains " + repr(before)
+        controller = controller.replace(before, after)
+    (app / "Artwork.qml").write_text(controller)
+    # The plugin's stamped kit (FoamyNative) and a recording stand-in for the
+    # helper at bin/<arch>/foamy-lock-helper: it logs each real invocation and
+    # execs the real helper. The slow case ignores SIGTERM and answers only once
+    # the test creates $HOME/release-slow (or after 20 s), so the test cancels it
+    # while it surely runs and proves that generation checks reject the late
+    # result of a cancelled job. The hostile cases answer what a broken or
+    # compromised helper could: a path outside the cache, a path that climbs
+    # out of it, a line that is not JSON, and an error that carries a URL.
+    (app / "kit").symlink_to(source / "kit", target_is_directory=True)
+    machine = platform.machine()
+    helper = app / "bin" / machine / "foamy-lock-helper"
+    helper.parent.mkdir(parents=True)
+    helper.write_text(HELPER_STAND_IN % str(source / "bin" / machine / "foamy-lock-helper"))
+    helper.chmod(0o755)
+    for name, color in [("first.png", [34, 120, 156]), ("second.png", [140, 90, 55])]:
+        (cache / name).write_bytes(artwork.encode_png(bytes(color) * 256 * 256))
+    (app / "shell.qml").write_text(SHELL_QML)
+    env = dict(
+        os.environ,
+        HOME=str(base),
+        TMPDIR=str(sockets),
+        XDG_RUNTIME_DIR=str(runtime),
+        XDG_CACHE_HOME=str(cache),
+        QT_QPA_PLATFORM="offscreen",
+        QT_QPA_PLATFORMTHEME="basic",
+        QT_STYLE_OVERRIDE="Fusion",
     )
-    try:
+    # No Omarchy command, audio server, display or desktop bus: the controller
+    # runs only the helper (qs gets dbus-run-session's private bus).
+    hostenv.isolate(env, base, session_bus=f"unix:path={sockets}/no-session-bus")
+    env.update(
+        PULSE_SERVER=f"unix:{sockets}/no-pulse",
+        PIPEWIRE_REMOTE=f"{sockets}/no-pipewire",
+        DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={sockets}/no-system-bus",
+    )
+
+    def ipc(method, *args):
+        return subprocess.check_output(
+            ["quickshell", "ipc", "-p", str(app), "call", "test", method, *args],
+            env=env,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        ).strip()
+
+    def status():
+        return json.loads(ipc("status"))
+
+    def wait_for(predicate):
+        def matching():
+            try:
+                value = status()
+            except (ValueError, subprocess.SubprocessError):
+                return None
+            return value if predicate(value) else None
+
+        value = harness.wait_for(matching, 7, interval=0.04)
+        if value is None:
+            raise AssertionError("Artwork state timed out: " + repr(status()))
+        return value
+
+    def jobs():
+        return (base / "jobs").read_text().splitlines() if (base / "jobs").exists() else []
+
+    with log_path.open("w") as log:
+        # The group takes dbus-run-session, its bus, qs and the helpers qs started.
+        shell = hostenv.ProcessGroup(
+            ["dbus-run-session", "--", "quickshell", "-p", str(app), "--no-color"],
+            env=env,
+            stdout=log,
+            stderr=log,
+        )
         wait_for(lambda s: s["state"] == "empty")
         first, second = (cache / "first.png").as_uri(), (cache / "second.png").as_uri()
         ipc("track", first, "First")
@@ -312,7 +320,11 @@ with log_path.open("w") as log:
         print(
             "PASS: real thumbnail, locked cache hit/miss, denied HTTPS, 60 s hold of a failed thumbnail, cancellation, stale result, coalescing, unstartable worker, hostile helper replies, unavailable helper, disabled artwork"
         )
-    finally:
+finally:
+    if shell is not None:
         shell.stop()
+    if log_path.exists():
         print(log_path.read_text())
-        print("Artwork runtime evidence:", base)
+    if sockets is not None:
+        shutil.rmtree(sockets, ignore_errors=True)
+    shutil.rmtree(base, ignore_errors=True)

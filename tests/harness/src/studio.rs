@@ -614,7 +614,12 @@ pub(crate) fn read_ppm(bytes: &[u8]) -> Option<(usize, usize, &[u8])> {
 }
 
 /// The standard deviation of the luminance inside a rectangle.
-fn contrast(width: usize, height: usize, pixels: &[u8], rect: (i64, i64, i64, i64)) -> f64 {
+pub(crate) fn contrast(
+    width: usize,
+    height: usize,
+    pixels: &[u8],
+    rect: (i64, i64, i64, i64),
+) -> f64 {
     let (x0, y0) = (rect.0.max(0) as usize, rect.1.max(0) as usize);
     let x1 = ((rect.0 + rect.2).max(0) as usize).min(width);
     let y1 = ((rect.1 + rect.3).max(0) as usize).min(height);
