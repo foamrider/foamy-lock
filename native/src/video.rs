@@ -1043,7 +1043,7 @@ pub fn probe_in(root: &Path, request: &Map<String, Value>) -> Result<Value, Fail
         let _lock = write_lock(&dir)?;
         staging.publish("poster.png", &poster, &target)?;
         staging.finish()?;
-        store::prune(&dir, MAX_POSTERS)?;
+        store::prune(&dir, MAX_POSTERS, &target)?;
         if let Some((clip, bytes)) = cached_clip(&dir, &clip_name(&hash, request.output()))? {
             reply["clip"] = json!(path_text(&clip));
             reply["clipBytes"] = json!(bytes);

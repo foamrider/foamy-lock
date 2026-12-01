@@ -1579,6 +1579,29 @@ class HttpsDecoded(HttpsBase, FakeDecoderBase):
 
 @needs_real_decoder
 class RealDecoder(Workspace):
+    def test_prepared_paths_survive_a_full_cache(self):
+        source = self.write("cover.png", self.png)
+        for directory, limit, body in [
+            (self.artwork, 16, self.local(source)),
+            (
+                self.artwork.parent / "background",
+                4,
+                {"kind": "background", "path": str(source), "width": 64, "height": 36, "blur": 0},
+            ),
+        ]:
+            with self.subTest(cache=directory.name):
+                directory.mkdir(parents=True, mode=0o700)
+                # The clock moved back after these entries were cached together.
+                stamp = time.time() + 3600
+                for index in range(limit):
+                    old = directory / f"{index:064x}.png"
+                    old.touch()
+                    os.utime(old, (stamp, stamp))
+                reply = self.run_helper(body)
+                self.assertTrue(reply["ok"], reply)
+                self.assertTrue(Path(reply["path"]).is_file(), "the returned image was pruned")
+                self.assertEqual(len(list(directory.glob("*.png"))), limit)
+
     def test_real_png_jpeg_webp_and_private_atomic_output(self):
         source = self.write("source.png", self.png)
         for extension in ["png", "jpg", "webp"]:

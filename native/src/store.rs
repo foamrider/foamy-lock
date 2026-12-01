@@ -434,19 +434,20 @@ pub(crate) fn remove_abandoned(path: &Path) {
     }
 }
 
-pub(crate) fn prune(cache: &Path, keep: usize) -> Result<(), Fail> {
+pub(crate) fn prune(cache: &Path, keep: usize, published: &Path) -> Result<(), Fail> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
         if is_thumbnail_name(&entry.file_name()) {
             let meta = fs::symlink_metadata(entry.path())?;
-            entries.push(((meta.mtime(), meta.mtime_nsec()), entry.path()));
+            let path = entry.path();
+            entries.push((path == published, (meta.mtime(), meta.mtime_nsec()), path));
         }
     }
-    // Newest first; the path breaks ties in mtime (a file system with
-    // coarse times), so which one goes doesn't depend on the listing order.
+    // The caller returns the published file. Keep it first even after a clock
+    // change, then the newest others, breaking timestamp ties by name.
     entries.sort_by(|a, b| b.cmp(a));
-    for (_, path) in entries.iter().skip(keep) {
+    for (_, _, path) in entries.iter().skip(keep) {
         fs::remove_file(path)?;
     }
     Ok(())
@@ -487,7 +488,7 @@ pub fn prepare(request: &serde_json::Map<String, Value>) -> Result<Value, Fail> 
     let target = cache.join(&name);
     staging.publish("thumbnail.png", &encoded, &target)?;
     staging.finish()?;
-    prune(&cache, MAX_CACHE)?;
+    prune(&cache, MAX_CACHE, &target)?;
     Ok(json!({"ok": true, "path": path_text(&target)}))
 }
 
@@ -551,7 +552,7 @@ fn prepare_background_in(
     let target = cache.join(&name);
     staging.publish("background.png", &encoded, &target)?;
     staging.finish()?;
-    prune(&cache, MAX_BACKGROUNDS)?;
+    prune(&cache, MAX_BACKGROUNDS, &target)?;
     Ok(json!({"ok": true, "path": path_text(&target)}))
 }
 
@@ -810,7 +811,7 @@ mod tests {
                 .unwrap();
         }
         fs::write(dir.join("other.png"), b"").unwrap();
-        prune(&dir, MAX_BACKGROUNDS).unwrap();
+        prune(&dir, MAX_BACKGROUNDS, &dir.join(&names[0])).unwrap();
         let mut left: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -836,13 +837,17 @@ mod tests {
             file.set_times(fs::FileTimes::new().set_modified(time))
                 .unwrap();
         }
-        prune(&dir, MAX_BACKGROUNDS).unwrap();
+        prune(&dir, MAX_BACKGROUNDS, &dir.join(&names[0])).unwrap();
         let mut left: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, names[2..].to_vec(), "the last names are kept");
+        let expected = [0, 3, 4, 5].map(|index| names[index].clone());
+        assert_eq!(
+            left, expected,
+            "keep the published file and break other ties by name"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
