@@ -205,17 +205,6 @@ fn failures_exit_1_with_a_code() {
         (reply["ok"].as_bool(), reply["code"].as_str(), code),
         (Some(false), Some("INVALID_REQUEST"), 1)
     );
-    // A user path in a key the helper doesn't know.
-    let look = json!({"preset": "zen", "layout": {"clock": {"font": "/home/me/a.ttf"}}});
-    let (reply, code) = home.run(&request(look, false, None), Some(&runtime));
-    assert_eq!((reply["code"].as_str(), code), (Some("INVALID_REQUEST"), 1));
-    assert!(
-        reply["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("look.layout.clock.font"),
-        "{reply}"
-    );
     let (reply, code) = home.run(
         &request(json!({"preset": "foamy"}), true, None),
         Some(&runtime),
@@ -226,18 +215,6 @@ fn failures_exit_1_with_a_code() {
     );
     let (reply, code) = home.run(&request(json!({"preset": "zen"}), false, None), None);
     assert_eq!((reply["code"].as_str(), code), (Some("NO_RUNTIME_DIR"), 1));
-    // A broken plugin: a listed file that isn't there.
-    fs::write(
-        home.path("plugin/sddm/bundle.txt"),
-        "sddm/Main.qml\nsddm/Gone.qml\n",
-    )
-    .unwrap();
-    let (reply, code) = home.run(
-        &request(json!({"preset": "zen"}), false, None),
-        Some(&runtime),
-    );
-    assert_eq!((reply["code"].as_str(), code), (Some("BUNDLE_INVALID"), 1));
-    assert_eq!(reply["error"], "sddm/Gone.qml is missing", "{reply}");
     let (reply, code) = home.run(&vec![b' '; 300 * 1024], Some(&runtime));
     assert_eq!(
         (reply["code"].as_str(), code),

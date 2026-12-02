@@ -7,7 +7,8 @@ import "kit"
 // one decimal); committed(steps) asks for a change. Typing a number and
 // Enter (or leaving the field) commits it; Esc puts the value back.
 // Up/Down step by one, Page Up/Down by five, on the field and on the
-// buttons alike. Never takes the keyboard by itself.
+// buttons alike. Never takes the keyboard by itself. A refused paste says
+// why under the row until the next edit.
 FocusScope {
   id: field
 
@@ -20,7 +21,7 @@ FocusScope {
 
   signal committed(real value)
 
-  implicitHeight: FoamyStyle.controlHeight - 6
+  implicitHeight: row.height + (pasteError.visible ? pasteError.anchors.topMargin + pasteError.implicitHeight : 0)
   implicitWidth: row.implicitWidth
 
   Accessible.role: Accessible.SpinBox
@@ -59,7 +60,7 @@ FocusScope {
 
   Row {
     id: row
-    height: parent.height
+    height: FoamyStyle.controlHeight - 6
     spacing: FoamyStyle.gapTiny
 
     Text {
@@ -92,33 +93,43 @@ FocusScope {
       rightPadding: FoamyStyle.gapSmall
       horizontalAlignment: Text.AlignHCenter
       maximumLength: 7
+      translate: FoamyI18n.t
       foreground: FoamyPalette.text
       accent: FoamyPalette.accent
       Accessible.name: field.name
 
-      // Shows the value whenever it isn't being typed in.
+      // A number typed since the field last showed its value.
+      property bool dirty: false
+
+      // Shows the value until a number is typed, also while the field has
+      // the keys: a value that changes meanwhile (an Undo after Enter) shows,
+      // so leaving the field never sends an older one back. Qt's default
+      // restore mode would put back an older text when typing starts.
       Binding on text {
         value: field.format(field.value)
-        when: !input.inputActiveFocus
+        when: !input.dirty
+        restoreMode: Binding.RestoreNone
       }
+      onTextEdited: dirty = true
       onInputActiveFocusChanged: if (inputActiveFocus)
         selectAll()
       onEditingFinished: {
         var steps = field.parse(text)
         if (!isNaN(steps) && steps !== field.value)
           field.committed(steps)
-        else
-          text = field.format(field.value)
+        // The value shows again: a refused or unchanged number goes.
+        dirty = false
       }
       onKeyPressed: function (event) {
         if (event.key === Qt.Key_Escape) {
-          text = field.format(field.value)
+          dirty = false
           selectAll()
           event.accepted = true
         } else if (field.keyStep(event)) {
           event.accepted = true
           // After the caller has taken the new value.
           Qt.callLater(function () {
+            input.dirty = false
             input.text = field.format(field.value)
             input.selectAll()
           })
@@ -142,6 +153,27 @@ FocusScope {
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.bodySmall
     }
+  }
+
+  // Too large, timed out or not plain text: the kit's field reports it and
+  // leaves showing it to the caller. Its text changes clear it.
+  Text {
+    id: pasteError
+    readonly property string message: input.pasteError !== "" ? FoamyI18n.t(input.pasteError) : ""
+    visible: message !== ""
+    anchors.top: row.bottom
+    anchors.topMargin: FoamyStyle.gapTiny
+    width: row.width
+    text: message
+    textFormat: Text.PlainText
+    horizontalAlignment: Text.AlignLeft
+    wrapMode: Text.WordWrap
+    // On the inspector pane's menuFill.
+    color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
+    font.family: FoamyStyle.fontFamily
+    font.pixelSize: FoamyStyle.font.caption
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: message
   }
 
   component StepButton: Rectangle {

@@ -12,7 +12,9 @@
 #                    [--snapshot good|broken|none] [--window] [--out FILE]
 # Offscreen (QT_QPA_PLATFORM=offscreen, software rendering) by default;
 # --window draws it as Wayland windows on the desktop (GPU) for a few
-# seconds, then stops it. Nonzero when the greeter fails, logs a QML warning
+# seconds, then stops it; it needs FOAMY_TEST_DESKTOP=1. No session or
+# system bus either way, for the greeter and for the tools that make the
+# fixture pictures and snapshot. Nonzero when the greeter fails, logs a QML warning
 # from the theme, or saves no picture. The folder is removed afterwards
 # unless the run failed (then its path is printed).
 set -euo pipefail
@@ -43,6 +45,11 @@ if [[ ! $size =~ ^([0-9]{3,4})x([0-9]{3,4})$ ]]; then
   exit 2
 fi
 width=${BASH_REMATCH[1]} height=${BASH_REMATCH[2]}
+# Nothing shows on the live desktop unless the user opts in for this run.
+if $window && [[ ${FOAMY_TEST_DESKTOP-} != 1 ]]; then
+  echo "greeter.sh: --window needs FOAMY_TEST_DESKTOP=1" >&2
+  exit 2
+fi
 case $snapshot in good | broken | none) ;; *)
   echo "greeter.sh: --snapshot must be good, broken or none" >&2
   exit 2
@@ -72,13 +79,22 @@ while IFS= read -r line || [[ -n $line ]]; do
   cp -- "$root/$line" "$theme/$target"
 done <"$root/sddm/bundle.txt"
 
+# Every process of the run gets the temporary home, no display and dead
+# session and system bus addresses; --window adds the display below, for
+# the greeter only.
+env=(HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_CACHE_HOME="$tmp/home/.cache"
+  XDG_DATA_HOME="$tmp/home/.local/share" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-session-bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus")
+hermetic() { env -i PATH="$PATH" "${env[@]}" XDG_RUNTIME_DIR="$tmp/runtime" "$@"; }
+
 # The pictures stage copies: the fixture wallpaper at the screen's size
-# (as the helper prepares it) and a plain avatar.
-magick -size "${width}x${height}" -background none "$root/tests/harness/fixtures/wallpaper.svg" -resize "${width}x${height}!" "PNG24:$theme/background.png"
-magick -size 256x256 "gradient:#f6c177-#eb6f92" "PNG24:$theme/avatar.png"
+# (as the helper prepares it) and a plain avatar. RSVG: draws the SVG with
+# ImageMagick's librsvg coder; a plain .svg may start Inkscape (a GTK app).
+hermetic magick -size "${width}x${height}" -background none "RSVG:$root/tests/harness/fixtures/wallpaper.svg" -resize "${width}x${height}!" "PNG24:$theme/background.png"
+hermetic magick -size 256x256 "gradient:#f6c177-#eb6f92" "PNG24:$theme/avatar.png"
 
 case $snapshot in
-  good) json=$(node "$root/tests/greeter/snapshot.cjs" "$preset" "$colors" "$language" true) ;;
+  good) json=$(hermetic node "$root/tests/greeter/snapshot.cjs" "$preset" "$colors" "$language" true) ;;
   broken) json='{"version": 1, "look": ' ;;
   none) json="" ;;
 esac
@@ -92,12 +108,11 @@ $long && name="Augusta Ada King-Noel, Countess of Lovelace and Baroness Wentwort
 {
   echo "[General]"
   [[ $snapshot == none ]] || echo "snapshot=$(quote "$json")"
+  echo "testSnapshot=$(quote "$snapshot")"
   echo "testWidth=$(quote "$width")"
   echo "testHeight=$(quote "$height")"
   echo "testOut=$(quote "$out")"
-  echo "testUser=$(quote ada)"
   echo "testRealName=$(quote "$name")"
-  echo "testAvatar=$(quote "$theme/avatar.png")"
   echo "testFailed=$(quote "$failed")"
   echo "testTyped=$(quote "$typed")"
   $window && echo "testSettle=$(quote 4000)"
@@ -106,8 +121,6 @@ $long && name="Augusta Ada King-Noel, Countess of Lovelace and Baroness Wentwort
 cp -- "$root/tests/greeter/Shot.qml" "$theme/Shot.qml"
 sed -i 's/^MainScript=.*/MainScript=Shot.qml/' "$theme/metadata.desktop"
 
-env=(HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_CACHE_HOME="$tmp/home/.cache"
-  XDG_DATA_HOME="$tmp/home/.local/share" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8)
 if $window; then
   env+=(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:?}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:?--window needs a Wayland session}" QT_QPA_PLATFORM=wayland)
 else
@@ -132,6 +145,11 @@ if [[ $snapshot != good ]] && ! grep -q "showing the default look" "$tmp/log"; t
 fi
 if ! grep -q "GREETER_SHOT saved" "$tmp/log"; then
   problems+=$'\n'"no picture saved (wait status $status)"
+fi
+avatar_crop=$(sed -n 's/.*GREETER_AVATAR \([0-9x+]*\).*/\1/p' "$tmp/log" | head -n1)
+if [[ -n $avatar_crop && -f $out ]]; then
+  stddev=$(hermetic magick "$out" -crop "$avatar_crop" -format "%[fx:standard_deviation]" info:)
+  awk -v s="$stddev" 'BEGIN { exit !(s + 0 > 0.02) }' || problems+=$'\n'"the avatar circle is blank in $out (stddev $stddev at $avatar_crop)"
 fi
 grep -E "GREETER_(STATE|GEOMETRY)|Foamy Lock login screen:" "$tmp/log" | sed 's/^/  /' || true
 if [[ -n ${problems//$'\n'/} ]]; then

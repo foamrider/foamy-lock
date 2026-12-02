@@ -59,6 +59,12 @@ FocusScope {
   function px(value) {
     return FoamyI18n.t("studio.px", FoamyI18n.number(value, 0))
   }
+  // A refused cover art save leaves the lock's setting, so `value`, as it
+  // was: the choice shows it again at once. The choice is disabled while a
+  // save runs, so the refused pick is its last one.
+  function coverArtFailed() {
+    coverArtChoice.saveFailed()
+  }
 
   // Keep the control with the keyboard in view.
   function reveal(target) {
@@ -162,6 +168,7 @@ FocusScope {
       // The media's cover: the lock screen's setting (saved at once, for
       // every look; never a host typed here) and this look's media.artwork.
       FoamyDropdown {
+        id: coverArtChoice
         objectName: "studioCoverArt"
         width: parent.width
         visible: inspector.name === "media"
@@ -932,7 +939,7 @@ FocusScope {
               height: width
               visible: row.modelData.on
               name: "check"
-              color: FoamyPalette.onAccent
+              color: FoamyPalette.accentInk
             }
           }
           Text {

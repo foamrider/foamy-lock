@@ -323,7 +323,8 @@ FocusScope {
         // source (the chooser can open from the source list too).
         PaneNote {
           objectName: "studioPictureProblem"
-          color: FoamyPalette.onSurface(FoamyPalette.error)
+          // On the inspector pane's menuFill.
+          color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
           text: scene.pictureProblem()
           Accessible.role: Accessible.AlertMessage
         }
@@ -422,6 +423,16 @@ FocusScope {
               onCommitted: function (text) {
                 if (text === "")
                   return
+                // Hiding the field ends its edit. When the look left the
+                // colour source (an undo, another source), the change that
+                // hid the field is being applied: the typed colour is dropped
+                // and can be entered again once it shows. A field hidden by
+                // a move elsewhere (another page, a module picked on the
+                // canvas) saves it.
+                if (scene.choice !== "color") {
+                  hexField.saveFailed()
+                  return
+                }
                 scene.commit(Draft.setColor(scene.app.draft, text))
                 Qt.callLater(function () {
                   if (!hexField.dirty)
@@ -525,7 +536,8 @@ FocusScope {
           }
           PaneNote {
             objectName: "studioVideoProblem"
-            color: FoamyPalette.onSurface(FoamyPalette.error)
+            // On the inspector pane's menuFill.
+            color: FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
             text: scene.videoProblem()
             Accessible.role: Accessible.AlertMessage
           }

@@ -553,7 +553,7 @@ pub fn uninstall(env: &Env) -> Result<Value, Failure> {
 mod tests {
     use super::*;
     use crate::studio::tests::Scratch;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::Command;
 
     fn plugin_with_helper(scratch: &Scratch) -> PathBuf {
@@ -897,16 +897,21 @@ mod tests {
         let reply = ensure(&env, &plugin).unwrap();
         assert_eq!(reply["action"], "installed");
         assert_eq!(reply["desktop"], desktop.to_str().unwrap());
-        let modified = fs::metadata(&desktop).unwrap().modified().unwrap();
+        // Neither the inode nor the modification time moves while nothing
+        // writes: write_atomic's rename changes the inode even within one
+        // timestamp tick, and a write in place moves the time.
+        let stamps = || {
+            [&desktop, &icon].map(|path| {
+                let meta = fs::metadata(path).unwrap();
+                (meta.ino(), meta.modified().unwrap())
+            })
+        };
+        let before = stamps();
         assert_eq!(
             ensure(&env, &plugin).unwrap(),
             json!({"ok": true, "action": "current"})
         );
-        assert_eq!(
-            fs::metadata(&desktop).unwrap().modified().unwrap(),
-            modified,
-            "nothing rewritten"
-        );
+        assert_eq!(stamps(), before, "nothing rewritten");
 
         // The plugin moves, or the icon changes or goes: the entry follows.
         let moved = scratch.path("moved");
@@ -973,12 +978,14 @@ mod tests {
         assert_eq!(reply["modified"], json!([desktop]));
         assert_eq!(fs::read_to_string(&desktop).unwrap(), edited);
         assert_eq!(fs::read_to_string(&icon).unwrap(), "<svg>new</svg>");
-        let modified = fs::metadata(&desktop).unwrap().modified().unwrap();
+        let stamp = || {
+            let meta = fs::metadata(&desktop).unwrap();
+            (meta.ino(), meta.modified().unwrap())
+        };
+        let before = stamp();
         assert_eq!(ensure(&env, &moved).unwrap()["action"], "modified");
-        assert_eq!(
-            fs::metadata(&desktop).unwrap().modified().unwrap(),
-            modified
-        );
+        assert_eq!(stamp(), before, "the user's entry is not rewritten");
+        assert_eq!(fs::read_to_string(&desktop).unwrap(), edited);
 
         // A replaced icon stays too, even once the plugin ships none.
         install(&env, &moved).unwrap();

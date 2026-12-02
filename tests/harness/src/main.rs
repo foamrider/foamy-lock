@@ -9,19 +9,20 @@
 //! foamy-lock-harness placement [--host 4.5]
 //! foamy-lock-harness runtime [--host 4.5]
 //! foamy-lock-harness password [--host 4.5]
-//! foamy-lock-harness thumbnails [--host 4.5] [--preset NAME]... [--out DIR]
+//! foamy-lock-harness thumbnails [--host 4.5] [--preset NAME]... [--out DIR] [--check]
 //! foamy-lock-harness studio [--host 4.5] [--language CODE]
 //! foamy-lock-harness video [--host 4.5]
 //! ```
 //!
 //! `render` drives the real LockView through wide, narrow, failure, busy,
 //! artwork-fallback and right-to-left states with synthetic data, checks
-//! focus, the password binding, media transport, the unlock hint's fit and
+//! a media click, the failure and busy text, the unlock hint's fit and
 //! mirroring, and captures each state (`FOAMY_RENDER_OUT` keeps a copy).
-//! The language is an Omarchy language code (default `en`), whatever the
-//! desktop uses. Then the `video` cases: a video background's switching on
-//! the real view (what loads, poster first, what pauses it, giving up after
-//! an error or a stall), with generated clips.
+//! It runs English and Norwegian, or the one Omarchy language code
+//! `--language` names, whatever the desktop uses; plugin QML warnings fail
+//! it. Then the `video` cases: a video background's switching on the real
+//! view (what loads, poster first, what pauses it, giving up after an error
+//! or a stall), with generated clips.
 //!
 //! `parity` renders the current `LockView.qml` next to a baseline revision's
 //! (1.2.0 by default) in one offscreen Quickshell with the same synthetic
@@ -41,12 +42,13 @@
 //! `--preset` it also runs `styles`.
 //!
 //! `styles` puts every style of every element in each column of its row
-//! (1920×1080 and 800×1000, 12- and 24-hour time, typing and idle, primary
-//! and secondary) and checks that the field stays on screen, uncovered, live,
-//! focused and one size, that every element and its parts stay in place, the
-//! avatar square, and that nothing falls back; then it switches one view
-//! through every style, left-to-right and mirrored (each part must mirror),
-//! and back to the default, whose geometry must return exactly. Plugin QML
+//! (1920×1080 and 800×1000, in the clock formats, typing and
+//! primary/secondary states that can change its row) and checks that the
+//! field stays on screen, uncovered, live, focused and one size, that every
+//! element and its parts stay in place, the avatar square, and that nothing
+//! falls back; then it switches one view through every style, left-to-right
+//! and mirrored (each part must mirror), and back to the default, whose
+//! geometry must return exactly. Plugin QML
 //! warnings fail it. With `FOAMY_RENDER_OUT` it keeps two captures per case.
 //!
 //! `placement` puts the free-placement keys (scale, opacity, offset, glass,
@@ -69,21 +71,24 @@
 //! `password` drives the real LockView's password field with real key and
 //! mouse events: typing and editing keys on the read-only editor, and paste
 //! (Ctrl+V, Shift+Insert, middle-click) through kit/clipboard.sh against a
-//! wl-paste stand-in, with an endless, a stalled and a late clipboard and a
-//! read cancelled mid-way.
+//! wl-paste stand-in, with an endless and a late clipboard, and a read
+//! that an edit, Escape or authentication makes stale mid-way.
 //!
 //! `thumbnails` renders every selectable preset (or each `--preset`) at
 //! 1920×1080 with the synthetic data and a fixed dark theme, scaled to
 //! 480×270, into `previews/presets/<name>.png` (or `--out`); drawn
 //! backgrounds show their still frame. `FOAMY_RENDER_OUT` keeps full-size
-//! captures too.
+//! captures too. With `--check` it writes nothing and fails, naming the
+//! presets and how to re-render them, when a render differs in any byte
+//! from the file in previews/presets (or `--out`); tests/suite.sh runs it
+//! on the Omarchy host.
 //!
-//! `studio` runs Lock Studio (studio/) as the app, offscreen, from a root
-//! built like `foamy-lock-helper studio open` builds it, in a temporary HOME:
+//! `studio` runs Lock Studio (studio/) as the app, offscreen, from the root
+//! the bundled `foamy-lock-helper studio open` builds, in a temporary HOME:
 //! the window, focus, drawing, scripted drags (snapping, Shift, Alt, the
 //! password field's limits), resizes and keys compared as look JSON, the
-//! problem checker, captures (paths printed), costs, and `studio raise` over
-//! IPC.
+//! problem checker, captures (each logged as STUDIO_CAPTURE), and
+//! `studio raise` over IPC.
 //!
 //! Host: Omarchy 4.5, the only supported one: `FOAMY_HOST_45`, else
 //! `$OMARCHY_TEST_ROOT/shell`, else `/usr/share/omarchy/shell`.
@@ -118,7 +123,7 @@ fn main() -> ExitCode {
         Some("studio") => studio::run(&args[1..]),
         Some("video") => video::run(&args[1..]),
         _ => Err(format!(
-            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]",
+            "usage: foamy-lock-harness render [--host {hosts}] [--language CODE]\n       foamy-lock-harness parity [--host {hosts}] [--baseline REV]\n       foamy-lock-harness layout [--host {hosts}] [--preset NAME]\n       foamy-lock-harness styles [--host {hosts}]\n       foamy-lock-harness placement [--host {hosts}]\n       foamy-lock-harness runtime [--host {hosts}]\n       foamy-lock-harness password [--host {hosts}]\n       foamy-lock-harness thumbnails [--host {hosts}] [--preset NAME]... [--out DIR] [--check]\n       foamy-lock-harness studio [--host {hosts}] [--language CODE]\n       foamy-lock-harness video [--host {hosts}]",
             hosts = host::CHOICES.join("|")
         )),
     };

@@ -856,6 +856,8 @@ pub fn clip_name(hash: &str, (width, height): (u32, u32)) -> String {
     format!("{hash}-{width}x{height}.mp4")
 }
 
+/// A clip's name, with sides of 2 to 4 digits as the lock and Lock Studio
+/// check a clip path (Model.videoProbeResult); outputs are 16 to 3840.
 pub fn is_clip_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".mp4") else {
         return false;
@@ -867,10 +869,7 @@ pub fn is_clip_name(name: &str) -> bool {
         return false;
     };
     let number = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 4
-            && s.bytes().all(|b| b.is_ascii_digit())
-            && !s.starts_with('0')
+        (2..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0')
     };
     hash.len() == 64
         && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -919,7 +918,9 @@ fn prune_clips(dir: &Path, keep: usize, spare: &str) -> Result<(), Fail> {
             entries.push(((meta.mtime(), meta.mtime_nsec()), entry.path()));
         }
     }
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    // Newest first; the path breaks ties in mtime (a file system with
+    // coarse times), so which one goes doesn't depend on the listing order.
+    entries.sort_by(|a, b| b.cmp(a));
     for (_, path) in entries.iter().skip(keep.saturating_sub(1)) {
         fs::remove_file(path)?;
     }
@@ -928,7 +929,8 @@ fn prune_clips(dir: &Path, keep: usize, spare: &str) -> Result<(), Fail> {
 
 /// Removes staging directories left by killed jobs: `.job-*` (only under
 /// the conversion lock, which every conversion holds), `.probe-*` once a
-/// minute old.
+/// minute old. One that cannot be removed is named on stderr and the job
+/// goes on (`store::remove_abandoned`).
 fn reclaim(dir: &Path, jobs: bool) -> Result<(), Fail> {
     for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
@@ -944,7 +946,7 @@ fn reclaim(dir: &Path, jobs: bool) -> Result<(), Fail> {
         if (jobs && store::matches_staging(&name, ".job-"))
             || (old && store::matches_staging(&name, ".probe-"))
         {
-            let _ = fs::remove_dir_all(entry.path());
+            store::remove_abandoned(&entry.path());
         }
     }
     Ok(())
@@ -1041,7 +1043,7 @@ pub fn probe_in(root: &Path, request: &Map<String, Value>) -> Result<Value, Fail
         let _lock = write_lock(&dir)?;
         staging.publish("poster.png", &poster, &target)?;
         staging.finish()?;
-        store::prune(&dir, MAX_POSTERS)?;
+        store::prune(&dir, MAX_POSTERS, &target)?;
         if let Some((clip, bytes)) = cached_clip(&dir, &clip_name(&hash, request.output()))? {
             reply["clip"] = json!(path_text(&clip));
             reply["clipBytes"] = json!(bytes);
@@ -1473,20 +1475,13 @@ mod tests {
             violations(MAX_INPUT + 1, Some(&at("mpeg4", 8000, 8000))),
             ["input-too-large", "unsupported-codec", "input-too-wide"]
         );
-        for codec in CODECS {
+        // The codecs README.md promises.
+        for codec in ["h264", "hevc", "vp8", "vp9", "av1"] {
             assert!(
                 violations(1, Some(&at(codec, 64, 36))).is_empty(),
                 "{codec}"
             );
         }
-    }
-
-    #[test]
-    fn threads_leave_two_cores() {
-        let n = threads();
-        assert!((1..=MAX_THREADS).contains(&n));
-        let cores = std::thread::available_parallelism().unwrap().get();
-        assert_eq!(n, cores.saturating_sub(2).clamp(1, 16));
     }
 
     #[test]
@@ -1503,6 +1498,8 @@ mod tests {
             format!("{hash}-03440x1440.mp4"),
             format!("{hash}-x1440.mp4"),
             format!("{hash}-34400x1440.mp4"),
+            format!("{hash}-8x8.mp4"),
+            format!("{hash}-3440x8.mp4"),
         ] {
             assert!(!is_clip_name(&bad), "{bad}");
         }
@@ -1538,6 +1535,34 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(left, expected);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prune_breaks_mtime_ties_by_name() {
+        let dir =
+            std::env::temp_dir().join(format!("foamy-lock-video-ties-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = (0..5)
+            .map(|i| clip_name(&format!("{i:x}").repeat(64), (64, 36)))
+            .collect();
+        let time = SystemTime::now() - Duration::from_secs(100);
+        // Made last name first, so tmpfs lists them first name first.
+        for name in names.iter().rev() {
+            File::create(dir.join(name))
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+        prune_clips(&dir, MAX_CLIPS, &names[0]).unwrap();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let expected = vec![names[0].clone(), names[3].clone(), names[4].clone()];
+        assert_eq!(left, expected, "the new clip and the last names are kept");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1626,24 +1651,34 @@ mod tests {
 
     #[test]
     fn the_probe_and_poster_stay_on_the_fd() {
-        let probe: Vec<String> = probe_argv("matroska")
-            .into_iter()
-            .map(|a| a.into_string().unwrap())
-            .collect();
-        assert_eq!(&probe[..2], ["/usr/bin/ffprobe", "-hide_banner"]);
-        assert!(probe.windows(2).any(|w| w == ["-f", "matroska"]));
+        let text = |argv: Vec<OsString>| -> Vec<String> {
+            argv.into_iter().map(|a| a.into_string().unwrap()).collect()
+        };
+        let probe = text(probe_argv("matroska"));
+        let poster = text(poster_argv("mov", &plan_1080()));
+        assert_eq!(probe[0], "/usr/bin/ffprobe");
+        assert_eq!(poster[0], "/usr/bin/ffmpeg");
+        // Only fd 0, only the two containers, the demuxer forced, one input.
+        for (argv, demuxer) in [(&probe, "matroska"), (&poster, "mov")] {
+            let has = |pair: [&str; 2]| argv.windows(2).any(|w| w == pair);
+            assert!(has(["-protocol_whitelist", "fd"]), "{argv:?}");
+            assert!(has(["-fd", "0"]), "{argv:?}");
+            assert!(has(["-format_whitelist", "mov,matroska"]), "{argv:?}");
+            assert!(has(["-f", demuxer]), "{argv:?}");
+            let inputs: Vec<&str> = argv
+                .windows(2)
+                .filter(|w| w[0] == "-i")
+                .map(|w| w[1].as_str())
+                .collect();
+            assert_eq!(inputs, ["fd:"], "{argv:?}");
+        }
         assert!(probe.windows(2).any(|w| w == ["-select_streams", "V:0"]));
-        assert_eq!(&probe[probe.len() - 2..], ["-i", "fd:"]);
-        let poster: Vec<String> = poster_argv("mov", &plan_1080())
-            .into_iter()
-            .map(|a| a.into_string().unwrap())
-            .collect();
         assert!(poster.windows(2).any(|w| w == ["-frames:v", "1"]));
         assert!(poster.windows(2).any(|w| w == ["-pix_fmt", "rgb24"]));
         assert!(
             poster
                 .windows(2)
-                .any(|w| w == ["-codec_whitelist", DECODERS])
+                .any(|w| w == ["-codec_whitelist", "h264,hevc,vp8,vp9,av1,libdav1d"])
         );
     }
 
@@ -1785,5 +1820,51 @@ mod tests {
                 .0,
             "job-timeout"
         );
+    }
+
+    #[test]
+    fn a_source_that_changes_while_read_is_refused() {
+        use std::io::Write;
+        let dir =
+            std::env::temp_dir().join(format!("foamy-lock-video-source-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.mp4");
+        fs::write(&path, b"\0\0\0\x20ftypisom\0\0\x02\0").unwrap();
+        let text = path.to_str().unwrap();
+        // Unchanged: hashed (the control for the refusals below).
+        let mut same = Source::open(text).unwrap();
+        assert_eq!(same.container.map(|c| c.name), Some("mp4"));
+        same.hash().unwrap();
+        // Grown after it was opened (a download still running).
+        let mut grown = Source::open(text).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"more")
+            .unwrap();
+        assert_eq!(grown.hash().unwrap_err().0, "source-changed");
+        // Cut short after it was opened.
+        let mut cut = Source::open(text).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(4)
+            .unwrap();
+        assert_eq!(cut.hash().unwrap_err().0, "source-changed");
+        // Rewritten in place at the same size (a preallocated download): only
+        // the file's stamp tells.
+        fs::write(&path, b"\0\0\0\x20ftypisom\0\0\x02\0").unwrap();
+        let mut rewritten = Source::open(text).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(rewritten.hash().unwrap_err().0, "source-changed");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

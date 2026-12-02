@@ -235,6 +235,33 @@ case_missing_config_folder() {
   [[ $(cat "$dropin") == "$expected_dropin" ]] || fail "drop-in: $(cat "$dropin")"
 }
 
+# The helper's largest background, the largest picture stage gets: for a
+# 3840 x 2160 screen, a stored (uncompressed) RGB PNG of 24,887,323 bytes.
+# The publisher's own size caps must let it through.
+case_largest_background() {
+  new_root largest
+  local picture
+  picture=$root/cache/omarchy/foamy.lock/background/$(printf 'ab%.0s' {1..32}).png
+  mkdir -p -- "${picture%/*}"
+  python3 -I -c 'import struct, sys, zlib
+width, height = 3840, 2160
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+rows = (b"\0" + bytes(range(256)) * (width * 3 // 256)) * height
+sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    + chunk(b"IDAT", zlib.compress(rows, 0)) + chunk(b"IEND", b""))' >"$picture"
+  # Not smaller than the helper's own (Python's stored blocks add 5 bytes).
+  (($(stat -c %s -- "$picture") >= 24887323)) || fail "the picture is only $(stat -c %s -- "$picture") bytes"
+  # Through the environment: the path may hold any character.
+  export FOAMY_TEST_PICTURE=$picture
+  stage '.showsPicture = true | .look.background = {source: "picture", path: "/p/x.png"} | .background = env.FOAMY_TEST_PICTURE'
+  publish publish "$stage_dir"
+  expect ok
+  cmp -s -- "$picture" "$theme/background.png" || fail "background.png differs"
+  expect_installed "$stage_hash"
+  expect_no_leftovers
+}
+
 # What a run killed hard left behind goes on the next run.
 case_leftovers_removed() {
   new_root leftovers
@@ -784,7 +811,7 @@ case_busy() {
   done
 }
 
-cases=(good_publish theme_conf_escapes second_publish_replaces missing_config_folder
+cases=(good_publish theme_conf_escapes second_publish_replaces missing_config_folder largest_background
   leftovers_removed restore symlink_same_content symlink_other_content symlink_unreadable file_mismatch
   bad_manifest bad_snapshot bad_arguments not_ours failure_after_swap restore_rollback restore_leftover
   interrupted_recovered deadline term_after_rename rollback_exchange_fails rescue_kept restore_rollback_fails

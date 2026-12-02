@@ -44,6 +44,15 @@ test('status replies become reports, and anything else is an error', () => {
   const long = Login.statusReport(0, line(status({ theme: 'x'.repeat(300) })))
   assert.equal(long.theme.length, 64)
   assert.ok(long.theme.endsWith('…'))
+  // SDDM's config paths in the copy dialog: cut at 256 characters, shown
+  // whole up to there.
+  for (const key of ['themeSetIn', 'themeDir']) {
+    const cut = Login.statusReport(0, line(status({ [key]: '/' + 'd'.repeat(400) })))[key]
+    assert.equal(cut.length, 256, key)
+    assert.equal(cut, '/' + 'd'.repeat(254) + '…', key)
+    const whole = '/' + 'd'.repeat(255)
+    assert.equal(Login.statusReport(0, line(status({ [key]: whole })))[key], whole, key)
+  }
   const failures = [
     [1, line({ ok: false, code: 'IO', error: '/etc/sddm.conf: Permission denied' }), 'IO'],
     [124, '', 'timeout'], [137, '', 'timeout'], [-1, '', 'start-failed'], [127, '', 'helper-unavailable'],
@@ -99,10 +108,11 @@ test('a picture shows for the wallpaper and a custom image, by the preset when t
   assert.equal(Login.showsPicture(look({ preset: 'foamy', background: { source: 'picture', path: '/p.png' } })), true)
   assert.equal(Login.showsPicture(look({ preset: 'foamy', background: { source: 'aurora' } })), false)
   assert.equal(Login.showsPicture(look({ preset: 'foamy', background: { source: 'color', color: 'accent' } })), false)
-  for (const name of Layout.SELECTABLE_PRESETS) {
-    const source = Layout.preset(name).background.source
-    assert.equal(Login.showsPicture(Layout.preset(name)), source === 'omarchy' || source === 'picture', name)
-  }
+  // A preset's own background decides when the entry names none; the entry wins.
+  assert.equal(Login.showsPicture(look({ preset: 'zen' })), false, 'fireflies')
+  assert.equal(Login.showsPicture(look({ preset: 'terminal' })), false, 'a colour')
+  assert.equal(Login.showsPicture(look({ preset: 'corner' })), true, 'the wallpaper')
+  assert.equal(Login.showsPicture(look({ preset: 'zen', background: { source: 'omarchy' } })), true)
 })
 
 test('the background is the screen size, scaled down to 3840 × 2160 keeping its shape', () => {

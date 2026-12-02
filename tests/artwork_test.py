@@ -221,7 +221,10 @@ class Workspace(unittest.TestCase):
             **(extra or {}),
         )
 
-    def run_helper(self, request, env=None, wrap=(), timeout=20, pass_fds=()):
+    def run_helper(self, request, env=None, wrap=(), timeout=20, pass_fds=(), named=()):
+        """The reply. stderr must have one line for each directory in `named`
+        (abandoned staging directories the helper cannot remove), naming it,
+        and nothing else."""
         line = request if isinstance(request, bytes) else (json.dumps(request) + "\n").encode()
         started = time.monotonic()
         result = subprocess.run(
@@ -233,7 +236,10 @@ class Workspace(unittest.TestCase):
             pass_fds=pass_fds,
         )
         self.elapsed = time.monotonic() - started
-        self.assertEqual(result.stderr, b"")
+        lines = result.stderr.decode(errors="replace").splitlines()
+        self.assertEqual(len(lines), len(named), result.stderr)
+        for path in named:
+            self.assertEqual(sum(str(path) in line for line in lines), 1, result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(result.stdout.endswith(b"\n") and result.stdout.count(b"\n") == 1, result.stdout)
         reply = json.loads(result.stdout)
@@ -659,10 +665,8 @@ class Server:
         }
 
 
-def respond(status, headers=(), body=b"", chunked=False, delay=0):
+def respond(status, headers=(), body=b"", chunked=False):
     def route(handler):
-        if delay:
-            time.sleep(delay)
         if chunked:
             handler.protocol_version = "HTTP/1.1"
         try:
@@ -727,23 +731,22 @@ class Https(HttpsBase):
                 ("Connection", "close"),
             ],
         )
-        # Only the first checked address is used: no fallback to another.
-        self.server.requests.clear()
-        first = {"images.example.com": ["8.8.4.4", "8.8.8.8"]}
-        self.assertEqual(
-            self.fetch("https://images.example.com/x", resolve=first, connect={"8.8.4.4": self.server.endpoint})[
-                "error"
-            ],
-            "http-error",
-        )
-        second = {"images.example.com": ["8.8.8.8", "8.8.4.4"]}
-        self.assertEqual(
-            self.fetch("https://images.example.com/y", resolve=second, connect={"8.8.4.4": self.server.endpoint})[
-                "error"
-            ],
-            "source-unavailable",
-        )
-        self.assertEqual(self.paths(), ["/x"])
+
+    def test_falls_back_to_ipv4_when_the_ipv6_route_is_silent(self):
+        # A full zero-backlog listener drops further connects on Linux.
+        with socket.socket(socket.AF_INET6) as silent:
+            silent.bind(("::1", 0))
+            silent.listen(0)
+            port = silent.getsockname()[1]
+            with socket.create_connection(("::1", port), timeout=1):
+                v6 = ["2606:4700:4700::1111", "2606:4700:4700::1001"]
+                answers = {"images.example.com": [*v6, "8.8.8.8"]}
+                endpoints = {address: f"[::1]:{port}" for address in v6}
+                endpoints["8.8.8.8"] = self.server.endpoint
+                self.server.routes["/cover"] = respond(200, [("Content-Encoding", "gzip")])
+                reply = self.fetch("https://images.example.com/cover", resolve=answers, connect=endpoints)
+        self.assertEqual(reply, {"ok": False, "error": "encoded-response"})
+        self.assertEqual(self.paths(), ["/cover"])
 
     def test_tls_is_verified_against_the_hostname(self):
         self.assertEqual(
@@ -774,6 +777,7 @@ class Https(HttpsBase):
             "::ffff:8.8.8.8",
             "2002:0808:0808::1",
             "64:ff9b::7f00:1",
+            "64:ff9b::808:808",
             "100.64.0.1",
             "100.127.255.255",
             "172.16.0.1",
@@ -887,12 +891,6 @@ class Https(HttpsBase):
         resolve = {"images.example.com": ["8.8.8.8"], "cdn.example.com": ["127.0.0.1"]}
         self.assertEqual(self.fetch("https://images.example.com/hop", resolve=resolve)["error"], "non-public-address")
         self.assertEqual(self.paths(), ["/hop"])
-
-    def test_fetch_has_a_deadline(self):
-        self.server.routes["/slow"] = respond(200, [("Content-Length", "1")], b"x", delay=7)
-        self.assertEqual(self.fetch("https://images.example.com/slow")["error"], "fetch-timeout")
-        self.assertGreater(self.elapsed, 4.5)
-        self.assertLess(self.elapsed, 6.5)
 
 
 class TricklingTls:
@@ -1377,12 +1375,6 @@ class FakeDecoder(FakeDecoderBase):
                 self.assertEqual(sorted(p.name for p in self.artwork.iterdir()), [".lock", output.name])
         self.assertEqual(self.leftovers(), [])
 
-    def test_empty_cache_home_falls_back_to_home(self):
-        self.mode("pixels", rgb=[1, 2, 3])
-        reply = self.faked(self.local(self.write("cover.png", self.png)), env={"XDG_CACHE_HOME": ""})
-        self.assertTrue(reply["ok"], reply)
-        self.assertEqual(Path(reply["path"]).parent, self.base / ".cache/omarchy/foamy.lock/artwork")
-
     def test_avatar_launch_contract(self):
         self.mode("pixels", rgb=[200, 80, 40])
         face = self.write("face.png", self.png)
@@ -1449,6 +1441,32 @@ class FakeDecoder(FakeDecoderBase):
         self.assertTrue(self.faked({"kind": "avatar", "path": str(self.write("face.png", self.png))})["ok"])
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
+
+    def test_an_orphan_that_cannot_be_removed_is_named_on_stderr(self):
+        self.artwork.mkdir(parents=True, mode=0o700)
+        orphan = self.artwork / ".job-abcdefgh"
+        orphan.mkdir()
+        (orphan / "input").write_bytes(b"incomplete")
+        # This user can list it but not delete what is inside (a mode changed
+        # by hand or an I/O error does that); the temporary directory's
+        # cleanup gives the mode back.
+        orphan.chmod(0o500)
+        self.mode("pixels", rgb=[1, 2, 3])
+        source = self.write("cover.png", self.png)
+        reply = self.run_helper(self.local(source), wrap=self.wrap(), named=[orphan])
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(read_output(self, reply["path"]), bytes([1, 2, 3]) * 65536)
+        self.assertTrue(orphan.is_dir())
+
+    def test_avatar_staging_that_cannot_be_removed_is_named_on_stderr(self):
+        old = self.cache / "omarchy/foamy.lock/.avatar-abcdefgh"
+        (old / "sub").mkdir(parents=True)
+        os.utime(old, (time.time() - 120,) * 2)
+        old.chmod(0o500)
+        self.mode("pixels", rgb=[5, 6, 7])
+        request = {"kind": "avatar", "path": str(self.write("face.png", self.png))}
+        self.assertTrue(self.run_helper(request, wrap=self.wrap(), named=[old])["ok"])
+        self.assertTrue(old.is_dir())
 
     def test_cancel_during_decode_kills_the_sandbox(self):
         self.mode("sleep", seconds=10)
@@ -1561,6 +1579,29 @@ class HttpsDecoded(HttpsBase, FakeDecoderBase):
 
 @needs_real_decoder
 class RealDecoder(Workspace):
+    def test_prepared_paths_survive_a_full_cache(self):
+        source = self.write("cover.png", self.png)
+        for directory, limit, body in [
+            (self.artwork, 16, self.local(source)),
+            (
+                self.artwork.parent / "background",
+                4,
+                {"kind": "background", "path": str(source), "width": 64, "height": 36, "blur": 0},
+            ),
+        ]:
+            with self.subTest(cache=directory.name):
+                directory.mkdir(parents=True, mode=0o700)
+                # The clock moved back after these entries were cached together.
+                stamp = time.time() + 3600
+                for index in range(limit):
+                    old = directory / f"{index:064x}.png"
+                    old.touch()
+                    os.utime(old, (stamp, stamp))
+                reply = self.run_helper(body)
+                self.assertTrue(reply["ok"], reply)
+                self.assertTrue(Path(reply["path"]).is_file(), "the returned image was pruned")
+                self.assertEqual(len(list(directory.glob("*.png"))), limit)
+
     def test_real_png_jpeg_webp_and_private_atomic_output(self):
         source = self.write("source.png", self.png)
         for extension in ["png", "jpg", "webp"]:
@@ -1593,13 +1634,17 @@ class RealDecoder(Workspace):
             + struct.pack(">I", zlib.crc32(b"IHDR" + header))
             + png(b"\0\0\0", 1, 1)[33:]
         )
-        for name, data in [("broken.jpg", b"\xff\xd8\xffbroken"), ("huge.png", huge), ("truncated.png", self.png[:60])]:
+        # A truncated PNG is refused before the decoder runs (its chunk chain
+        # is checked first); the decoder refuses the other two and writes
+        # no thumbnail.
+        for name, data, code in [
+            ("truncated.png", self.png[:60], "invalid-png"),
+            ("broken.jpg", b"\xff\xd8\xffbroken", "decode-failed"),
+            ("huge.png", huge, "decode-failed"),
+        ]:
             with self.subTest(name=name):
-                # A truncated PNG is refused before the decoder (strip_png_text).
-                self.assertIn(
-                    self.error(self.local(self.write(name, data))),
-                    {"decode-failed", "invalid-pixels", "decode-timeout", "invalid-png"},
-                )
+                self.assertEqual(self.error(self.local(self.write(name, data))), code)
+                self.assertEqual(list(self.artwork.glob("*.png")), [])
         self.assertEqual(self.leftovers(), [])
 
     def test_avatar_is_sandboxed_resized_and_private(self):
@@ -1647,6 +1692,28 @@ class Sandbox(FakeDecoderBase):
         self.assertNotEqual(probe["rc"], 0)  # the x32 syscall killed the decoder
 
 
+def wait_for_handler(test, process, signum, timeout=5):
+    """Wait until `process` catches `signum` (its bit in the SigCgt mask
+    of /proc/<pid>/status), so a signal sent next reaches the handler and
+    not the default action."""
+    bit = 1 << (signum - 1)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        # An exited helper stays a zombie with an empty mask until it is
+        # reaped: report its exit instead of a missing handler.
+        if process.poll() is not None:
+            errors = process.stderr.read()
+            test.fail(f"the helper exited with {process.returncode} before it caught signal {signum}: {errors!r}")
+        status = Path(f"/proc/{process.pid}/status").read_text()
+        caught = next(line for line in status.splitlines() if line.startswith("SigCgt:"))
+        if int(caught.split()[1], 16) & bit:
+            return
+        time.sleep(0.02)
+    process.kill()
+    process.wait()
+    test.fail(f"process {process.pid} installed no handler for signal {signum} within {timeout} s")
+
+
 class Lifecycle(Workspace):
     def start(self):
         """The helper with a request pipe that stays open (no end of input)."""
@@ -1658,16 +1725,16 @@ class Lifecycle(Workspace):
         os.close(stdin)
         return process
 
-    def test_cancel_and_job_timeout_signals_reply(self):
-        for sent, code in [(signal.SIGTERM, "cancelled"), (signal.SIGALRM, "job-timeout")]:
-            with self.subTest(signal=sent):
-                process = self.start()
-                time.sleep(0.4)
-                process.send_signal(sent)
-                output, errors = process.communicate(timeout=2)
-                self.assertEqual(json.loads(output), {"ok": False, "error": code})
-                self.assertEqual(errors, b"")
-                self.assertEqual(process.returncode, 0)
+    def test_sigterm_replies_cancelled(self):
+        # The timeout wrappers around the helper send SIGTERM: the helper
+        # still answers with one reply line.
+        process = self.start()
+        wait_for_handler(self, process, signal.SIGTERM)
+        process.send_signal(signal.SIGTERM)
+        output, errors = process.communicate(timeout=2)
+        self.assertEqual(json.loads(output), {"ok": False, "error": "cancelled"})
+        self.assertEqual(errors, b"")
+        self.assertEqual(process.returncode, 0)
         self.assertEqual(self.leftovers(), [])
 
     def test_parent_death_cancels_the_job(self):

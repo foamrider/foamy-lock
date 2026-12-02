@@ -6,7 +6,13 @@
   "Clipboard paste timed out. Copy the text again.": "Clipboard paste timed out. Copy the text again.",
   "Clipboard text is too large or contains invalid characters.": "Clipboard text is too large or contains invalid characters.",
   "Could not paste clipboard text. Copy plain text and try again.": "Could not paste clipboard text. Copy plain text and try again.",
-  "Unlocking…": "Unlocking…",
+  "This plugin's helper isn't available for this CPU.": "This plugin's helper isn't available for this CPU.",
+  "Undo": "Undo",
+  "Redo": "Redo",
+  "Cut": "Cut",
+  "Copy": "Copy",
+  "Paste": "Paste",
+  "Select all": "Select all",
   "Connected": "Connected",
   "Sign-in required": "Sign-in required",
   "Limited connection": "Limited connection",
@@ -475,10 +481,6 @@
   "studio.tint.none": "Clear",
   "studio.tint.accent": "Accent",
   "studio.tint.solid": "Solid",
-  "studio.presetCount": {
-    "one": "%1 preset",
-    "other": "%1 presets"
-  },
   "studio.presetAsk": "Switch to %1?",
   "studio.presetAskBody": {
     "one": "You have %1 change. Keep it on %2, or replace it with the preset as it comes? Either can be undone.",

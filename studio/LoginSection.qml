@@ -94,7 +94,8 @@ Column {
 
   PaneNote {
     objectName: "studioLoginState"
-    color: section.loginState === "error" ? FoamyPalette.onSurface(FoamyPalette.error) : FoamyPalette.secondaryText
+    // On the inspector pane's menuFill.
+    color: section.loginState === "error" ? FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill) : FoamyPalette.secondaryText
     text: section.stateText()
     Accessible.role: section.loginState === "error" ? Accessible.AlertMessage : Accessible.StaticText
   }
@@ -117,7 +118,8 @@ Column {
   // Foamy's theme is in use, but this look couldn't be compared with it.
   PaneNote {
     objectName: "studioLoginCompare"
-    color: FoamyPalette.onSurface(FoamyPalette.warning)
+    // On the inspector pane's menuFill.
+    color: FoamyPalette.onSurface(FoamyPalette.warning, FoamyPalette.menuFill)
     text: section.loginState === "installed" && section.login && section.login.compareError && !section.login.busy ? FoamyI18n.t("studio.login.compareFailed", section.reasonText(section.login.compareError)) : ""
   }
 
@@ -161,7 +163,8 @@ Column {
   }
   PaneNote {
     objectName: "studioLoginResult"
-    color: section.resultGood ? FoamyPalette.secondaryText : FoamyPalette.onSurface(FoamyPalette.error)
+    // On the inspector pane's menuFill.
+    color: section.resultGood ? FoamyPalette.secondaryText : FoamyPalette.onSurface(FoamyPalette.error, FoamyPalette.menuFill)
     text: section.login && section.login.busy && section.login.op !== "check" ? "" : section.result
     Accessible.role: section.resultGood ? Accessible.StaticText : Accessible.AlertMessage
   }

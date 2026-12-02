@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-lock-helper`
 
-- `bin/aarch64/foamy-lock-helper`: sha256 `d6e3f2b1f220651847fcf8793133ce4f437847d5e4fd398dc33af158e48faab4`
-- `bin/x86_64/foamy-lock-helper`: sha256 `38e3c16ffdae3d7127ee987bce274afc9bd16c70f3951870a1eaadf00fc0f568`
-- `native/native.pin`: source `0b2d4dbfd137b085e23f3400a19761e79617fcd7aaab0d290993530ee5fa3bef`, toolchain 1.99.1
+- `bin/aarch64/foamy-lock-helper`: sha256 `ea8b0dec90457b5f4673767423b99fc26eab7d7af879306298bbcffaa8873ef4`
+- `bin/x86_64/foamy-lock-helper`: sha256 `3e141a9c507a9f96c046132da01b4347d4c72d62499ade846a0d09e608061f9b`
+- `native/native.pin`: source `43f33c0e031f0524a72234cb0e7c9d7127159fe19227f07eab3eae57d6d47bec`, toolchain 1.99.1
 
 ### Crates linked into `foamy-lock-helper`
 
@@ -59,7 +59,7 @@ First-party crates (not third-party code, listed for completeness):
 
 | Crate | Version | Source | License | Arches | Notices |
 |---|---|---|---|---|---|
-| foamy-helper | 0.1.2 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N12](#n12) |
+| foamy-helper | 0.1.3 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N12](#n12) |
 | foamy-lock-helper | 0.1.0 | `native/` (this plugin) | MIT | both | `LICENSE` |
 
 ### Toolchain code linked into `foamy-lock-helper`
@@ -811,7 +811,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### N12
 
-Shipped by: foamy-helper 0.1.2 (foamy-kit's LICENSE).
+Shipped by: foamy-helper 0.1.3 (foamy-kit's LICENSE).
 
 ```text
 MIT License

@@ -1,8 +1,10 @@
 //! The preset thumbnails: every selectable preset rendered at 1920×1080 with
 //! the synthetic data and a fixed theme, scaled to 480×270 into
-//! `previews/presets/<name>.png` (the catalog IPC points there).
+//! `previews/presets/<name>.png` (the catalog IPC points there). `--check`
+//! writes nothing: it fails when a render differs from the committed file.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,6 +17,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut choice = "4.5".to_string();
     let mut out = app::plugin_root().join("previews/presets");
     let mut only: Vec<String> = Vec::new();
+    let mut check = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -22,6 +25,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--host" => choice = value()?,
             "--out" => out = PathBuf::from(value()?),
             "--preset" => only.push(value()?),
+            "--check" => check = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
@@ -38,8 +42,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let (name, shell) = hosts.first().ok_or("no host shell")?;
     let full = app::render_out("thumbnails");
     let dir = render(name, shell, &chosen, full.is_some())?;
-    fs::create_dir_all(&out).map_err(app::io(out.display()))?;
+    if !check {
+        fs::create_dir_all(&out).map_err(app::io(out.display()))?;
+    }
     let out = out.canonicalize().unwrap_or(out);
+    let mut differ = Vec::new();
     for preset in &chosen {
         let source = dir.join(format!("thumb-{preset}.png"));
         let bytes = fs::read(&source).map_err(app::io(source.display()))?;
@@ -50,13 +57,39 @@ pub fn run(args: &[String]) -> Result<(), String> {
             ));
         }
         let target = out.join(format!("{preset}.png"));
-        fs::write(&target, &bytes).map_err(app::io(target.display()))?;
+        if !check {
+            fs::write(&target, &bytes).map_err(app::io(target.display()))?;
+            continue;
+        }
+        // Byte for byte: this host renders the same bytes every time, so a
+        // difference means the preset draws something else now, or Qt or a
+        // font changed. A missing file differs too.
+        let committed = match fs::read(&target) {
+            Ok(committed) => Some(committed),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("{}: {error}", target.display())),
+        };
+        if committed.as_deref() != Some(bytes.as_slice()) {
+            differ.push(preset.as_str());
+        }
     }
     if let Some(full) = full {
         app::copy_captures(&dir, &full)?;
     }
+    if !differ.is_empty() {
+        let again: String = differ.iter().map(|p| format!(" --preset {p}")).collect();
+        return Err(format!(
+            "{} of {} thumbnails differ from {}: {}. The new renders are thumb-<name>.png in {}. Re-render them with `tests/harness.sh thumbnails{again}` (all of them after a Qt or font update: `tests/harness.sh thumbnails`), look at them and commit them",
+            differ.len(),
+            chosen.len(),
+            out.display(),
+            differ.join(", "),
+            dir.display()
+        ));
+    }
+    let done = if check { "match" } else { "into" };
     println!(
-        "thumbnails: {} presets into {}",
+        "thumbnails: {} presets {done} {}",
         chosen.len(),
         out.display()
     );

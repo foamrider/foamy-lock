@@ -6,7 +6,13 @@
   "Clipboard paste timed out. Copy the text again.": "Innliming fra utklippstavlen tok for lang tid. Kopier teksten på nytt.",
   "Clipboard text is too large or contains invalid characters.": "Teksten på utklippstavlen er for stor eller inneholder ugyldige tegn.",
   "Could not paste clipboard text. Copy plain text and try again.": "Kunne ikke lime inn fra utklippstavlen. Kopier ren tekst og prøv igjen.",
-  "Unlocking…": "Låser opp…",
+  "This plugin's helper isn't available for this CPU.": "Denne utvidelsens hjelper er ikke tilgjengelig for denne prosessoren.",
+  "Undo": "Angre",
+  "Redo": "Gjør om",
+  "Cut": "Klipp ut",
+  "Copy": "Kopier",
+  "Paste": "Lim inn",
+  "Select all": "Merk alt",
   "Connected": "Tilkoblet",
   "Sign-in required": "Innlogging kreves",
   "Limited connection": "Begrenset tilkobling",
@@ -475,10 +481,6 @@
   "studio.tint.none": "Klart",
   "studio.tint.accent": "Aksent",
   "studio.tint.solid": "Heldekkende",
-  "studio.presetCount": {
-    "one": "%1 forhåndsvalg",
-    "other": "%1 forhåndsvalg"
-  },
   "studio.presetAsk": "Bytte til %1?",
   "studio.presetAskBody": {
     "one": "Du har %1 endring. Vil du beholde den på %2, eller erstatte den med forhåndsvalget slik det er? Begge kan angres.",

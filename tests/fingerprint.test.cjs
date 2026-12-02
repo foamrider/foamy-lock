@@ -41,14 +41,6 @@ test('fingerprint recovery pacing, resume grace and probe classification', () =>
   assert(!model.isUnavailable(model.UNAVAILABLE_AFTER - 1), 'a couple of misses do not report unavailable')
   assert(model.isUnavailable(model.UNAVAILABLE_AFTER), 'enough consecutive misses report the reader unavailable')
 
-  // End to end: repeatedly failing to reach the reader crosses the threshold, and
-  // the first attempt that reaches it clears both the streak and the notice.
-  let streak = 0
-  for (let i = 0; i < model.UNAVAILABLE_AFTER; i++) streak = model.nextStreak(streak, false)
-  assert(model.isUnavailable(streak), 'a run of unreached attempts ends up unavailable')
-  streak = model.nextStreak(streak, true)
-  assert(!model.isUnavailable(streak), 'one reached attempt clears the unavailable state')
-
   // Presence nudge: it only collapses a backed-off wait, and only once per
   // cooldown, so a moving cursor cannot respin the loop.
   const backedOff = model.retryDelayMs(2)

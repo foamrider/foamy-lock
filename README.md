@@ -118,6 +118,34 @@ uses to turn the display back on. The lock reads this from the compositor's inpu
 idle state (`ext-idle-notify`), ignoring idle inhibitors, so a fullscreen game or
 video behind the lock does not keep the display lit.
 
+A display that something else turns on without any input is blanked again too.
+Omarchy's idle service, for example, turns the display on when its own idle
+monitor, which respects idle inhibitors, reports activity, such as when an idle
+inhibitor appears. Hyprland sends no event for this, so while the lock has the
+display blanked, it reads Hyprland's monitor list, once when its own blank ends
+and then every 5 seconds: the `dpmsStatus` of each monitor in use, read inside
+the shell, with no command. When a display that a read has seen off is on again,
+the lock logs `wake: display lit while blanked`, wakes as it does on input (the
+fingerprint reader listens again), and blanks the display when the timer runs
+out. After a resume, a display lit this way still gets at least 15 seconds
+before it blanks; input starts the normal timer. The lock sees a resume from the
+wall clock, at whichever comes first after it: a late tick of its resume timer,
+or the end of a display read. So this holds also for a read that was waiting for
+its answer during the sleep, and for a sleep asked for while the lock screen was
+still lit. A read that Hyprland does not answer within 2 seconds
+(`display-watch: no-answer`, also each read while Quickshell's list has no
+monitor), or an answer without a DPMS state, such as one that empties the list
+(`display-watch: unreadable`), changes nothing; each lock logs only its first
+such read. With `blankAfterSec` set to `null`, nothing is read.
+
+A display that the read at the end of the lock's own blank finds still on (or a
+later read, while no read has seen it off) means that the blank did not take
+effect, for example because one of its steps ran into its deadline. A display
+that read finds off and a later read finds on was lit from outside. When the
+blank did not take effect, the lock does not wake. It logs
+`blank: display still lit after the lock's blank` once per lock and runs the
+blank again, at most twice; after that the display stays on until input.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
@@ -256,9 +284,8 @@ element draws exactly as its preset says.
 
 Each password style has a fixed size (its own, times `width` and `height`), so
 the field never moves while you type.
-Every style reads the same with CPU rendering, except the artwork: the media
-pill, art, hero and disc then show it as a plain square instead of a round or rounded one,
-and the card's thumbnail still needs GPU rendering. Only the drawn backgrounds
+Every style reads the same with CPU rendering, except the artwork, which shows
+as a plain square instead of a round or rounded one. Only the drawn backgrounds
 move (see below).
 
 The password field can't be hidden, and it stays in the middle or bottom row.
@@ -703,7 +730,8 @@ does not install that hook or change system services. Recovery follows
 while the daemon restarts. Device errors within two seconds of a finger prompt
 also back off; ordinary mismatches keep the fast retry. Display blanking pauses
 new attempts, lets an active attempt finish, and preserves pending retry delays.
-Input, an arriving display, or resume detection restarts the loop. Status includes
+Input, a display lit while blanked, an arriving display, or resume detection
+restarts the loop. Status includes
 `fingerprintUnavailable` and `fingerprintPaused`.
 
 ## Wallpaper
@@ -887,12 +915,15 @@ node --test tests/*.test.cjs
 python3 -I -B -m unittest discover -s tests -p artwork_test.py -v
 FOAMY_HELPER='["bin/aarch64/foamy-lock-helper"]' python3 -I -B -m unittest discover -s tests -p artwork_test.py
 python3 -I -B tests/artwork_runtime.py
-bash tests/harness.sh render                  # --language no renders in Norwegian
+bash tests/harness.sh render                  # English and Norwegian; --language CODE renders one language
 bash tests/harness.sh parity                  # geometry against 1.2.0 (needs the git history)
 bash tests/harness.sh layout                  # every preset, the style sweep and the placement cases (also: styles, placement alone)
 bash tests/harness.sh runtime                 # service, PAM, fingerprint, wallpaper and IPC flows
+bash tests/harness.sh password                # the password field: editing keys and bounded paste (Ctrl+V, Shift+Insert, middle click)
 bash tests/harness.sh thumbnails              # re-render previews/presets/*.png (480 × 270)
+bash tests/harness.sh thumbnails --check      # a fresh render against previews/presets, byte for byte
 bash tests/harness.sh studio                  # Lock Studio offscreen, saving against a fake omarchy-shell (--language no, ar)
+bash tests/greeter.sh                        # the login-screen theme in sddm-greeter-qt6, offscreen (--window needs FOAMY_TEST_DESKTOP=1)
 bash tests/kit-check.sh
 ```
 
@@ -942,17 +973,22 @@ property, so a host can supply samples (`liveSources: false` opens no PipeWire,
 Bluetooth or Hyprland connection). The tests replace those data sources in
 `LockView.qml` alone (`tests/harness/fixtures`).
 
-The render, parity, layout, styles, placement, runtime, studio and thumbnails commands run through `tests/harness.sh`, which builds and
+The render, parity, layout, styles, placement, runtime, password, studio and thumbnails commands run through `tests/harness.sh`, which builds and
 runs `tests/harness`: a development-only Rust crate (std only apart from `serde_json`
 for the runtime test's status replies, its own workspace, so the helper's `native.pin`
 doesn't cover it; built under `~/.cache/foamy-native`, never inside the plugin;
-`cargo test` covers its own PNG, argument, Service.qml patch and JSON helpers).
+`cargo test` checks that the real Service.qml and `LockView.qml` still have every
+pattern the harness patches, and the harness's other unit checks). Each run
+works in a new directory under `$TMPDIR`, kept as evidence, with Quickshell's IPC
+socket inside it; a `TMPDIR` so deep that the socket's path could pass the 107
+bytes a Unix socket path holds is refused (`tests/suite.sh` makes a short one).
 
 The parity test renders the current view next to 1.2.0's `LockView.qml` (from git) with the same synthetic
 data, and compares the position, size, visibility, text and font size of every
 named item, within 1 px, in nine states (sizes from 700 × 1200 to 3440 × 1440,
 12-hour time, failure, checking, hidden identity, no media or battery, fingerprint
-unavailable, no wallpaper, right-to-left). `--baseline REV` compares with another
+unavailable, no wallpaper, right-to-left), once the current view's geometry check
+has run and both views are still. `--baseline REV` compares with another
 revision.
 
 The layout test runs every preset in `Layout.SELECTABLE_PRESETS` (four
@@ -971,7 +1007,15 @@ its geometry exactly, and forces the fallback chain.
 The thumbnails show each preset at 1920 × 1080 with the synthetic data and a
 fixed dark theme, scaled to 480 × 270. The offscreen platform has no GPU, so
 they show CPU rendering: no blur, and the avatar's initial instead of a
-picture.
+picture. `tests/thumbnails.test.cjs` checks that every selectable preset has a
+480 × 270 thumbnail there and that none is left for a preset that can no longer be
+chosen; `thumbnails` waits for each preset's geometry check before it captures, and
+fails when the preset falls back. On the Omarchy host (not with `--ci`),
+`tests/suite.sh` runs `thumbnails --check`: it renders them again and fails,
+naming the presets, when a committed thumbnail differs in any byte from what
+its preset draws now. Re-render those with
+`tests/harness.sh thumbnails --preset NAME` (all of them after a Qt or font
+update), look at them and commit them.
 
 The placement cases (`placement`, also run by `layout` without `--preset`) put
 `scale`, `opacity`, `offset`, `glass`, `screens` and `align` on one view: an offset off
@@ -980,18 +1024,22 @@ the field moved above the top third, a scale that overflows, an offset mirrored
 right-to-left, a primary-only element on a secondary view, an element aligned in
 a side zone (mirrored) and in the centre column, the field's text alignment, zone shapes that keep
 fitting the un-offset zones and module shapes that follow their modules (offset,
-scale, late media and weather, mirrored), an absorbing box compared pixel for
+scale, late media, mirrored), an absorbing box compared pixel for
 pixel with the module's own surface, weather arriving after the check, the weather's
 glass, details and screens, and the status sources (made only while an item needs
-them, none with `liveSources: false`, an empty status hidden). Each expects its
+them, none with `liveSources: false`, an empty status hidden, a reading kept while the display sleeps and dropped once it is no longer
+listed, the keyboard pill's short layout name). Each expects its
 geometry code, and a view with `latchFallback: false` (for an editor) must report
 it without falling back.
 
 The style sweep (`styles`, also run by `layout` without `--preset`) shows every
 style of every element in each column of its row at 1920 × 1080 and 800 × 1000,
-in 12- and 24-hour time, typing and idle, on primary and secondary screens. The
-field must stay on screen, uncovered, live, focused and one size; every element
-and its parts must stay in place, the avatar square, and nothing may fall back.
+in the states that can change its row: 12- and 24-hour time for the date, clock,
+status and weather, typing and idle on primary and secondary screens for the account
+and the field, primary and secondary for the media, idle on the primary screen
+otherwise. The field must stay on screen, uncovered, live, focused and one size;
+every element and its parts must stay in place, the avatar square, and nothing
+may fall back.
 It also shows every status item at once in each status style and column, and the
 weather with its widest sample (every detail, a 64-character condition and an
 80-character place). It then switches one view through every style, left-to-right
@@ -1003,9 +1051,11 @@ checking, never moved). With `FOAMY_RENDER_OUT` it keeps two captures per case.
 The render test uses the real view with synthetic account, network, battery, and
 media data. It saves wide, narrow, error, and busy-state images in a temporary
 folder, including populated artwork and icon fallbacks; set `FOAMY_RENDER_OUT` to
-a directory to keep a copy. It is hermetic: a temporary home and config, English
-unless `--language CODE` picks another Omarchy language, whatever the desktop uses;
-it also checks that the unlock hint is never truncated or clipped. `preview.png` is the first
+a directory to keep a copy. It is hermetic: a temporary home and config, in English and Norwegian
+(the shipped catalogs) unless `--language CODE` picks one, whatever the desktop uses;
+it also checks that the unlock hint is never truncated or clipped. It clicks the media's
+next button, checks the failure and "Checking…" text in each language, and fails on plugin
+QML warnings. `preview.png` is the first
 1920 × 1080 capture with `artworkPath` cleared: the offscreen software renderer
 draws no masked artwork, so the screenshot shows the music icon. Artwork tests exercise
 the real sandbox with small synthetic images, a local TLS fixture, URL and file
@@ -1013,7 +1063,8 @@ restrictions, byte and decoder limits, caching, cancellation, and stale results.
 They require host support for unprivileged namespaces and a private session bus;
 a restricted agent/container sandbox may prevent these even when the desktop
 supports them. The runtime test runs the real `Service.qml` with an isolated home,
-runtime directory and session bus, simulated PAM, session-lock and view objects, and
+runtime directory and session bus, simulated PAM, session-lock and view objects, a
+stand-in for Hyprland's monitor list (the DPMS state the display commands set), and
 stand-in desktop commands, and drives it over `quickshell ipc`; it does not lock the
 desktop or authenticate a user. It also covers the weather: a stand-in
 `foamy.weather` target in IpcRegistry (no target: nothing is called; an older one

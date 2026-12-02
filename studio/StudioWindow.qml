@@ -185,8 +185,23 @@ FocusScope {
   // Every edit keeps the draft's link to the user preset it is based on;
   // `link` ("" for none) replaces it (picking a preset, Reset).
   function commit(next, link) {
+    // A text field that a new history hides (an undo takes the border away;
+    // a move or a removal brings a shape without one to the selected place)
+    // ends its edit while that history is being applied. The typed value
+    // was for the look that went away, and writing it now would leave the
+    // history ahead of the canvas (a binding loop on draft) and Redo gone:
+    // it is dropped.
+    if (historyChanging)
+      return
     previewDraft = null
-    history = Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link))
+    setHistory(Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link)))
+  }
+  // True while commit(), undo() or redo() writes `history`.
+  property bool historyChanging: false
+  function setHistory(next) {
+    historyChanging = true
+    history = next
+    historyChanging = false
   }
 
   // Any change to the draft or its history (edits, undo, redo, presets):
@@ -315,7 +330,9 @@ FocusScope {
     nameTarget = preset ? preset.id : ""
     nameDefault = preset ? preset.name : Draft.uniqueName(FoamyI18n.t("studio.presetName.default", basisLabel), userPresets)
     nameAsked = mode
-    nameField.show()
+    // Also drops the error of the last question's name (an Enter on an
+    // invalid one, or the edit that closing the question ended).
+    nameField.cancelEdit()
     nameField.field.selectAll()
     nameField.field.focusInput()
   }
@@ -625,10 +642,13 @@ FocusScope {
       }
     }
     function onCoverArtDone(report, mode) {
+      var text = studio.resultText(report, "coverArt")
       studio.notice = {
         kind: studio.resultKind(report),
-        text: studio.resultText(report, "coverArt")
+        text: text
       }
+      if (text !== "")
+        inspectorPage.coverArtFailed()
     }
     // A save that Apply waits for goes on to Apply (the draft is then based
     // on that preset); a refusal stops there, and the draft stays.
@@ -655,11 +675,11 @@ FocusScope {
   }
   function undo() {
     previewDraft = null
-    history = Draft.undo(history)
+    setHistory(Draft.undo(history))
   }
   function redo() {
     previewDraft = null
-    history = Draft.redo(history)
+    setHistory(Draft.redo(history))
   }
 
   function selectModule(name) {
@@ -1020,6 +1040,7 @@ FocusScope {
 
     // --- header -------------------------------------------------------------
     Rectangle {
+      objectName: "studioHeader"
       Layout.fillWidth: true
       Layout.preferredHeight: 52
       color: FoamyPalette.menuFill
@@ -1116,7 +1137,8 @@ FocusScope {
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
-            color: kind === "error" ? FoamyPalette.error : FoamyPalette.warning
+            // On the header's menuFill.
+            color: FoamyPalette.onSurface(kind === "error" ? FoamyPalette.error : FoamyPalette.warning, FoamyPalette.menuFill)
             font.family: FoamyStyle.fontFamily
             font.pixelSize: FoamyStyle.font.bodySmall
             font.weight: Font.DemiBold
@@ -1310,8 +1332,11 @@ FocusScope {
             implicitHeight: problemColumn.implicitHeight + 2 * FoamyStyle.gap
             radius: FoamyStyle.radiusSmall
             color: FoamyPalette.noteFill
+            // The note's faint tint as it shows on the window's background:
+            // the edge and the texts read on it.
+            readonly property color ground: Qt.tint(FoamyPalette.background, FoamyPalette.noteFill)
             border.width: FoamyStyle.borderWidth
-            border.color: studio.applyBlocked ? FoamyPalette.error : FoamyPalette.warning
+            border.color: FoamyPalette.onSurface(studio.applyBlocked ? FoamyPalette.error : FoamyPalette.warning, ground)
             Accessible.role: Accessible.AlertMessage
             Accessible.name: problemColumn.summary
 
@@ -1332,12 +1357,13 @@ FocusScope {
                 model: problemColumn.sorted.slice(0, 3)
                 Text {
                   required property var modelData
+                  objectName: "studioProblemLine"
                   textFormat: Text.PlainText
                   width: problemColumn.width
                   text: studio.problemText(modelData)
                   horizontalAlignment: Text.AlignLeft
                   wrapMode: Text.Wrap
-                  color: modelData.reference || modelData.advice ? FoamyPalette.onSurface(FoamyPalette.warning) : FoamyPalette.onSurface(FoamyPalette.error)
+                  color: FoamyPalette.onSurface(modelData.reference || modelData.advice ? FoamyPalette.warning : FoamyPalette.error, problemBar.ground)
                   font.family: FoamyStyle.fontFamily
                   font.pixelSize: FoamyStyle.font.bodySmall
                 }
@@ -1360,6 +1386,7 @@ FocusScope {
       // The inspector, or the scene page chosen in the library (or the
       // look as a whole when nothing is selected).
       Rectangle {
+        objectName: "studioInspectorPane"
         Layout.preferredWidth: 276
         Layout.fillHeight: true
         color: FoamyPalette.menuFill
@@ -1444,7 +1471,7 @@ FocusScope {
       textFormat: Text.PlainText
       anchors.centerIn: parent
       text: studio.libraryDrag ? studio.moduleLabel(studio.libraryDrag) : ""
-      color: FoamyPalette.onAccent
+      color: FoamyPalette.accentInk
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.caption
       font.weight: Font.DemiBold

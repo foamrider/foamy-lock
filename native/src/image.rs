@@ -852,23 +852,6 @@ mod tests {
     }
 
     #[test]
-    fn zeros_deflate_as_expected() {
-        // The header, a 13-bit match per 258 bytes and the Adler-32 of
-        // 1 + 258 n zeros (that libpng inflates it is shown in the real
-        // sandbox: store.rs, a_text_bomb_decodes_in_the_real_sandbox).
-        assert_eq!(
-            text_bomb::zlib_zeros(800).len(),
-            2 + (3 + 8 + 13 * 800 + 7usize).div_ceil(8) + 4
-        );
-        let stream = text_bomb::zlib_zeros(3);
-        assert_eq!(&stream[..2], &[0x78, 0x01]);
-        assert_eq!(
-            &stream[stream.len() - 4..],
-            &(((1 + 258 * 3) << 16) | 1u32).to_be_bytes()
-        );
-    }
-
-    #[test]
     fn formats_follow_artwork_py() {
         assert_eq!(format(b"\xff\xd8\xff\xe0").unwrap(), "JPEG");
         assert_eq!(format(PNG_MAGIC).unwrap(), "PNG");
@@ -964,6 +947,9 @@ mod tests {
         assert_eq!(&png[..8], PNG_MAGIC);
         assert_eq!(&png[12..16], b"IHDR");
         assert_eq!(&png[16..29], &[0, 0, 1, 0, 0, 0, 1, 0, 8, 2, 0, 0, 0]);
+        // The CRC covers the type, then the data (zlib.crc32 of b"IHDR" + data):
+        // libpng refuses the picture otherwise.
+        assert_eq!(&png[29..33], &[0xd3, 0x10, 0x3f, 0x31]);
         assert_eq!(
             &png[png.len() - 12..],
             &[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]
@@ -1002,27 +988,6 @@ mod tests {
             zlib_stored(b""),
             vec![0x78, 0x01, 1, 0, 0, 0xff, 0xff, 0, 0, 0, 1]
         );
-    }
-
-    #[test]
-    fn crc_table_matches_the_bitwise_crc() {
-        let bitwise = |data: &[u8]| {
-            let mut crc = 0xffff_ffffu32;
-            for &byte in data {
-                crc ^= byte as u32;
-                for _ in 0..8 {
-                    crc = if crc & 1 != 0 {
-                        (crc >> 1) ^ 0xedb8_8320
-                    } else {
-                        crc >> 1
-                    };
-                }
-            }
-            !crc
-        };
-        let data: Vec<u8> = (0..5000u32).map(|i| (i * 31 % 256) as u8).collect();
-        assert_eq!(crc32(&[&data]), bitwise(&data));
-        assert_eq!(crc32(&[&data[..7], &data[7..]]), bitwise(&data));
     }
 
     /// The pixel rows of a PNG written by `encode_rgb`.

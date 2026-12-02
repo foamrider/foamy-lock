@@ -111,6 +111,9 @@ function nextStreak(streak, usableAttempt, inResumeGrace) {
 // resume grace with no suspend behind it. That is tolerated: the grace only
 // pins the streak at the first tier, so even a loop stalling continuously
 // degrades to one attempt a second, still well under the storm it replaces.
+// For the lock's display watch such a stall is a resume while the display is
+// blanked: the reader then runs for the 15 s run-up under the dark display,
+// and one more blank follows.
 function spannedSleep(elapsedMs, expectedMs) {
   return elapsedMs > expectedMs + SLEEP_GAP_MS
 }

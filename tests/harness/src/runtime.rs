@@ -26,6 +26,7 @@ const SESSION_LOCK: &str = include_str!("../fixtures/mocks/SessionLock.qml");
 const PAM_CONTEXT: &str = include_str!("../fixtures/mocks/PamContext.qml");
 const LOCK_VIEW: &str = include_str!("../fixtures/mocks/LockView.qml");
 const IDLE_MONITOR: &str = include_str!("../fixtures/mocks/IdleMonitor.qml");
+const HYPRLAND: &str = include_str!("../fixtures/mocks/Hyprland.qml");
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 /// shell.json's default: the stock lock plugin is disabled.
 const STOCK_OFF: &[&str] = &["omarchy.lock"];
@@ -62,10 +63,14 @@ cat "$HOME/fingerprint-output" 2>/dev/null || echo no"#,
     // $HOME/wake-hang makes the wake hang (its pid in wake-pid);
     // $HOME/blank-slow holds the display-off step for that many seconds,
     // and $HOME/blank-hold holds it until the file is removed (either one's
-    // pid in blank-pid).
+    // pid in blank-pid). $HOME/dpms is the fake compositor's DPMS state
+    // (mocks/Hyprland.qml): the wake turns the display on first, and the
+    // display-off step turns it off once it is done, unless
+    // $HOME/blank-fails says that the step does not take effect.
     (
         "omarchy-system-wake",
         r#"printf "%s\n" "omarchy-system-wake" >> "$HOME/calls"
+echo on > "$HOME/dpms"
 if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; fi"#,
     ),
     (
@@ -76,7 +81,8 @@ if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; f
         "omarchy-brightness-display",
         r#"printf "%s\n" "omarchy-brightness-display" >> "$HOME/calls"
 if [ -e "$HOME/blank-slow" ]; then sleep "$(cat "$HOME/blank-slow")" & echo $! > "$HOME/blank-pid"; wait; fi
-if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi"#,
+if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi
+if [ "$1" = off ] && [ ! -e "$HOME/blank-fails" ]; then echo off > "$HOME/dpms"; fi"#,
     ),
 ];
 
@@ -138,11 +144,16 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testBlank: blankProcess
   property alias testIdleBlank: idleBlankTimer
   property alias testInputIdle: lockInputMonitor
+  property alias testDisplayWatch: displayPowerWatch
+  property QtObject testHyprland: Mock.Hyprland {}
   property alias testPasswd: passwdIdentityProc
   property alias testAccounts: accountsIdentityProc
   property alias testFingerprintCheck: fingerprintCheckProc
   property alias testPoster: posterProc
+  property alias testWallpaperProbe: wallpaperProbeProc
   property bool testPosterUnstartable: false
+  property bool testNoScreens: false
+  property alias testFingerprintReach: fingerprintReachTimer
   property bool testStaleLocked: false";
     let replacements = [
         ("import Quickshell.Wayland", "import \"mocks\" as Mock"),
@@ -156,6 +167,20 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
         ("  PamContext {", "  Mock.PamContext {"),
         ("LockView {", "Mock.LockView {"),
         ("  IdleMonitor {", "  Mock.IdleMonitor {"),
+        // The display watch reads the fake compositor (no Hyprland session
+        // reaches the test) every 0.5 s, each read answered within 0.25 s.
+        (
+            "readonly property var hyprlandIpc: hyprlandSession ? Hyprland : null",
+            "readonly property var hyprlandIpc: testHyprland",
+        ),
+        (
+            "readonly property int displayWatchMs: 5000",
+            "readonly property int displayWatchMs: 500",
+        ),
+        (
+            "readonly property int displayReadMs: 2000",
+            "readonly property int displayReadMs: 250",
+        ),
         ("  PanelWindow {", "  Rectangle {"),
         // A video wallpaper's still comes from the helper's video-probe; a
         // stand-in answers here ($HOME/fake-video-probe: missing is a
@@ -176,7 +201,7 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
         ),
         (
             "var screens = Quickshell.screens || []",
-            "var screens = [{ name: \"fixture\", width: 1920, height: 1080 }]",
+            "var screens = root.testNoScreens ? [] : [{ name: \"fixture\", width: 1920, height: 1080 }]",
         ),
         // The weather polls every 2.5 s and retries a pending reply after 0.2 s.
         (
@@ -316,20 +341,27 @@ struct Test {
     config: PathBuf,
     background: PathBuf,
     poster: PathBuf,
-    has_registry: bool,
 }
 
 impl Test {
     fn create(base: &Path, shell: &Path) -> R<Self> {
         let source = app::plugin_root();
         let commons = shell.join("Commons");
+        // Omarchy 4.5 routes `lock` and the weather peer through IpcRegistry;
+        // a shell without it is not one this plugin supports.
+        ensure!(
+            commons.join("IpcRegistry.qml").is_file(),
+            "{} has no IpcRegistry.qml: not an Omarchy 4.5 shell",
+            commons.display()
+        );
         let app = base.join("app");
         let mkdir = |path: &Path| fs::create_dir_all(path).map_err(app::io(path.display()));
         mkdir(&app.join("mocks"))?;
         link(&commons, &app.join("Commons"))?;
-        // The plugin's stamped kit (FoamyIpc, FoamyI18n), catalogs and elements
-        // (the preview banner), unmodified.
-        for name in ["kit", "i18n", "bin", "elements"] {
+        // The plugin's stamped kit (FoamyIpc, FoamyI18n), catalogs, elements
+        // (the preview banner) and preset thumbnails (the catalog names
+        // them), unmodified.
+        for name in ["kit", "i18n", "bin", "elements", "previews"] {
             link(source.join(name), &app.join(name))?;
         }
         // Model.js, FingerprintModel.js and any other script Service.qml may import.
@@ -351,6 +383,7 @@ impl Test {
         write(&app.join("mocks/PamContext.qml"), PAM_CONTEXT)?;
         write(&app.join("mocks/LockView.qml"), LOCK_VIEW)?;
         write(&app.join("mocks/IdleMonitor.qml"), IDLE_MONITOR)?;
+        write(&app.join("mocks/Hyprland.qml"), HYPRLAND)?;
         let pam = base.join("pam-password");
         write(&pam, "")?;
         let service = read(&source.join("Service.qml"))?;
@@ -418,7 +451,6 @@ impl Test {
             config,
             background,
             poster,
-            has_registry: commons.join("IpcRegistry.qml").exists(),
         };
         test.write_config(STOCK_OFF, json!({}))?;
         Ok(test)
@@ -466,11 +498,18 @@ impl Test {
     /// trimmed; a non-zero exit or 3 s without an answer is an error.
     fn ipc(&self, target: &str, method: &str, args: &[&str]) -> R<String> {
         let call = format!("ipc call {target} {method} {args:?}");
+        let mut command = vec!["call", target, method];
+        command.extend_from_slice(args);
+        self.quickshell_ipc(&call, &command)
+    }
+
+    /// `quickshell ipc -p <app> <command…>`, trimmed. A stuck instance must
+    /// fail the run, not hang it: after 3 s its process group is killed.
+    fn quickshell_ipc(&self, call: &str, command: &[&str]) -> R<String> {
         let mut child = Command::new("quickshell")
             .args(["ipc", "-p"])
             .arg(&self.app)
-            .args(["call", target, method])
-            .args(args)
+            .args(command)
             .env_clear()
             .envs(&self.env)
             .stdin(Stdio::null())
@@ -478,7 +517,7 @@ impl Test {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-            .map_err(app::io(&call))?;
+            .map_err(app::io(call))?;
         let mut stdout = child.stdout.take().ok_or("no stdout")?;
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
@@ -486,19 +525,42 @@ impl Test {
             let _ = sender.send(stdout.read_to_end(&mut output).map(|_| output));
         });
         let output = match receiver.recv_timeout(Duration::from_secs(3)) {
-            Ok(output) => output.map_err(app::io(&call))?,
+            Ok(output) => output.map_err(app::io(call))?,
             Err(_) => {
                 kill_group(&child, "KILL");
                 let _ = child.wait();
                 return Err(format!("{call}: timed out after 3 s"));
             }
         };
-        let status = child.wait().map_err(app::io(&call))?;
+        let status = child.wait().map_err(app::io(call))?;
         let output = String::from_utf8_lossy(&output).trim().to_string();
         if !status.success() {
             return Err(format!("{call}: {status}: {output}"));
         }
         Ok(output)
+    }
+
+    /// `quickshell ipc show`: each target and the names of what it offers
+    /// (`function name`, or the line as printed for anything else).
+    fn ipc_show(&self) -> R<BTreeMap<String, Vec<String>>> {
+        let shown = self.quickshell_ipc("ipc show", &["show"])?;
+        let mut targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut current = None;
+        for line in shown.lines().filter(|line| !line.trim().is_empty()) {
+            if let Some(target) = line.strip_prefix("target ") {
+                current = Some(target.trim().to_string());
+                targets.entry(target.trim().to_string()).or_default();
+                continue;
+            }
+            let target = current.clone().ok_or(format!("ipc show: {shown}"))?;
+            let member = line.trim();
+            let member = match member.strip_prefix("function ") {
+                Some(rest) => format!("function {}", rest.split('(').next().unwrap_or(rest)),
+                None => member.to_string(),
+            };
+            targets.entry(target).or_default().push(member);
+        }
+        Ok(targets)
     }
 
     fn test(&self, method: &str) -> R<String> {
@@ -530,7 +592,37 @@ impl Test {
     }
 
     fn refresh_wallpaper(&self) -> R {
-        self.test("wallpaperRefresh").map(drop)
+        self.refresh_wallpaper_state().map(drop)
+    }
+
+    /// The wallpaper state right after the refresh call.
+    fn refresh_wallpaper_state(&self) -> R<Value> {
+        self.test_json("wallpaperRefresh")
+    }
+
+    /// Wait until no display command runs or waits to run again (every
+    /// re-run goes through blankQueued, wakeAfterBlank or wakeQueued), so
+    /// none can start later on its own.
+    #[track_caller]
+    fn display_settled(&self) -> R<Value> {
+        let caller = Location::caller().line();
+        let mut last = Value::Null;
+        self.wait_for(|_| {
+            last = self.test_json("displayCommands")?;
+            Ok([
+                "wake",
+                "blank",
+                "blankQueued",
+                "wakeAfterBlank",
+                "wakeQueued",
+            ]
+            .iter()
+            .all(|flag| !truthy(&last[*flag])))
+        })
+        .map_err(|error| {
+            format!("runtime.rs:{caller}: display commands never settled ({error})")
+        })?;
+        Ok(last)
     }
 
     fn submit(&self, password: &str) -> R {
@@ -600,13 +692,21 @@ fn scenarios(test: &Test) -> R {
     weather(test)?;
     wallpaper(test)?;
     settings_and_password(test)?;
+    no_screen(test)?;
     fingerprint(test)?;
     stranded(test)?;
     display_commands(test)?;
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
+    blank_after_outside_light(test)?;
+    failed_blank(test)?;
+    display_watch_waits(test)?;
     probe_deadlines(test)?;
-    test.test("missingPam")?;
+    launcher(test)?;
+    // The password PAM file removed while the shell runs: no lock is
+    // taken ("missing-pam" is foamy-idle-suspend's contract).
+    unlink(&test.path("pam-password"))?;
+    test.wait_for(|s| Ok(!on(s, "passwordPam")?))?;
     ensure!(test.lock("lock")? == "missing-pam");
     ensure!(!on(&test.status()?, "locked")?);
     println!(
@@ -646,18 +746,14 @@ fn identity_conflict_registry(test: &Test) -> R {
     );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(!on(s, "conflict")?))?;
-    if test.has_registry {
-        registry(test)?;
-    } else {
-        ensure!(*at(&test.status()?, "ipcFastPath")? == json!(false));
-    }
+    registry(test)?;
     println!(
         "PASS: sandboxed avatar thumbnail, conflict flag from disabledPlugins, foamy.lock status target"
     );
     Ok(())
 }
 
-/// 4.5 only: the omarchy-shell socket's IpcRegistry.
+/// The omarchy-shell socket's IpcRegistry.
 fn registry(test: &Test) -> R {
     let direct = test.test_json("registryDirect")?;
     ensure!(
@@ -669,6 +765,46 @@ fn registry(test: &Test) -> R {
         "undeclared functions stay unreachable"
     );
     ensure!(*at(&test.status()?, "ipcRouteFirst")? == json!(true));
+    // What a caller can reach, decided on purpose: only these functions,
+    // over the shell socket's IpcRegistry and over qs ipc, and none of
+    // them unlocks. No other target (a raw IpcHandler never enters
+    // IpcRegistry, so only qs ipc shows one).
+    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status"];
+    let foamy_functions = [
+        "catalog",
+        "deletePreset",
+        "previewLook",
+        "previewPreset",
+        "renamePreset",
+        "saveLook",
+        "savePreset",
+        "setCoverArt",
+        "status",
+    ];
+    ensure!(
+        *at(&direct, "lockFunctions")? == json!(lock_functions)
+            && *at(&direct, "foamyFunctions")? == json!(foamy_functions),
+        "IpcRegistry's functions: {direct}"
+    );
+    let shown = test.ipc_show()?;
+    let listed = |target: &str| -> Vec<String> {
+        let mut names = shown.get(target).cloned().unwrap_or_default();
+        names.sort();
+        names
+    };
+    let functions = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|name| format!("function {name}"))
+            .collect()
+    };
+    let targets: Vec<&String> = shown.keys().filter(|target| *target != "test").collect();
+    ensure!(
+        targets == ["foamy.lock", "lock"]
+            && listed("lock") == functions(&lock_functions)
+            && listed("foamy.lock") == functions(&foamy_functions),
+        "qs ipc show: {shown:?}"
+    );
     ensure!(
         test.test("registryShadow")? == "true",
         "fixture put the stand-in handler first"
@@ -727,8 +863,9 @@ fn preview(test: &Test) -> R {
             && *at(&parts, "unlockHint")? == json!(false),
         "the preview's banner and view: {parts}"
     );
-    // Any key closes it; for previewHoldMs after, keys are still swallowed
-    // (accepted, the overlay stays closed) and the view and banner are gone.
+    // Any key closes it; for previewHoldMs after, the overlay's surface stays
+    // up with its key item focused, so the next key is still the overlay's,
+    // and the view and banner are gone.
     let closed = Instant::now();
     let keys = test.test_json("previewKeyTwice")?;
     let parts = at(&keys, "parts")?;
@@ -814,209 +951,130 @@ fn look(test: &Test) -> R {
     );
     ensure!(test.lock("hidePreview")? == "ok");
     ensure!(text(&test.status()?, "previewPreset")?.is_empty());
-    // catalog lists what an editor may offer; previewLook previews an unsaved look.
+    // catalog: what an editor reads (Lock Studio, README "Editors use three
+    // more calls"). The values come from Layout.js and are tested in
+    // tests/layout.test.cjs and tests/shapes.test.cjs; here only the keys
+    // and what Service itself puts together.
     let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-    let preset_count = app::selectable_presets()?.len();
+    ensure!(num(&catalog, "version")? == 6.0, "{}", catalog["version"]);
+    let mut keys: Vec<&str> = catalog
+        .as_object()
+        .ok_or("the catalog is not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
     ensure!(
-        at(&catalog, "presets")?
-            .as_array()
-            .is_some_and(|p| p.iter().any(|p| p["name"] == "foamy"))
-            && at(&catalog, "styles.password")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "pill") && s.iter().any(|s| s == "terminal"))
-            && at(&catalog, "styles.clock")?
-                .as_array()
-                .is_some_and(|s| s.len() == 12
-                    && s.iter().any(|s| s == "ring")
-                    && s.iter().any(|s| s == "serif"))
-            && at(&catalog, "styles.calendar")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "card"))
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| {
-                p.len() == preset_count
-                    && p.iter().all(|p| {
-                        p["thumbnail"].as_str().is_some_and(|t| {
-                            t.ends_with(&format!(
-                                "/previews/presets/{}.png",
-                                p["name"].as_str().unwrap_or("?")
-                            ))
-                        })
-                    })
-            })
-            && at(&catalog, "backgroundDecor")?
-                .as_array()
-                .is_some_and(|d| d.iter().any(|d| d == "cinema"))
-            && at(&catalog, "glassTints")?
-                .as_array()
-                .is_some_and(|t| t.iter().any(|t| t == "accent"))
-            && at(&catalog, "backgroundSources")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "aurora"))
-            && text(&catalog, "defaultPreset")? == "foamy",
-        "{catalog}"
+        keys == [
+            "backgroundAnimations",
+            "backgroundColors",
+            "backgroundDecor",
+            "backgroundDefaults",
+            "backgroundMotions",
+            "backgroundSources",
+            "coverArt",
+            "coverArtModes",
+            "defaultPreset",
+            "elementKeys",
+            "elementKeysFor",
+            "elementLimits",
+            "elements",
+            "glassTints",
+            "look",
+            "lookError",
+            "passwordZones",
+            "presets",
+            "screens",
+            "shapeKinds",
+            "shapeLimits",
+            "statusItems",
+            "styles",
+            "templates",
+            "userPreset",
+            "userPresetLimits",
+            "userPresets",
+            "userPresetsError",
+            "userPresetsInvalid",
+            "version",
+            "weather",
+            "zones",
+        ],
+        "the catalog's keys: {keys:?}"
     );
-    // Version 3: the weather, the new styles and each element's own keys.
+    // Every selectable preset, in order, with a thumbnail file that exists.
+    let presets = at(&catalog, "presets")?
+        .as_array()
+        .ok_or("presets is not a list")?;
+    let names: Vec<&str> = presets
+        .iter()
+        .map(|p| p["name"].as_str().unwrap_or("?"))
+        .collect();
     ensure!(
-        at(&catalog, "elements")?
-            .as_array()
-            .is_some_and(|e| e.last() == Some(&json!("weather")))
-            && at(&catalog, "styles.date")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "week"))
-            && at(&catalog, "styles.calendar")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "mini"))
-            && at(&catalog, "styles.weather")?
-                .as_array()
-                .is_some_and(|s| s.len() == 6)
-            && at(&catalog, "styles.media")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "disc"))
-            && text(
-                &catalog,
-                "elementLimits.password.options.reveal.defaults.pill"
-            )? == "typing"
-            && at(&catalog, "elementLimits.media.options.artwork.default")? == &json!(true)
-            && at(&catalog, "statusItems")?
-                .as_array()
-                .is_some_and(|s| s.len() == 8)
-            && at(&catalog, "elementKeysFor.password")?
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == "reveal"))
-            && at(&catalog, "elementKeysFor.weather")?
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == "location"))
-            && at(&catalog, "elementKeysFor.clock")?
-                .as_array()
-                .is_some_and(|k| !k.iter().any(|k| k == "reveal"))
-            && text(&catalog, "elementLimits.password.options.reveal.default")? == "always"
-            && at(&catalog, "elementLimits.weather.options.location.default")? == &json!(false)
-            && at(
-                &catalog,
-                "elementLimits.status.options.items.defaults.system"
-            )?
-            .as_array()
-            .is_some_and(|d| d.len() == 4)
-            && at(&catalog, "weather.target")?.is_boolean()
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| p
-                .iter()
-                .all(|p| p["look"]["elements"]["weather"]["hidden"] == true)),
-        "{catalog}"
+        names == app::selectable_presets()?,
+        "the catalog's presets: {names:?}"
     );
-    // Version 4: shapes, their limits and the templates; every preset's
-    // look has a list of shapes and never the older decor.
+    for preset in presets {
+        let name = preset["name"].as_str().unwrap_or("?");
+        let thumbnail = preset["thumbnail"].as_str().unwrap_or("");
+        ensure!(
+            thumbnail.ends_with(&format!("/previews/presets/{name}.png"))
+                && Path::new(thumbnail).is_file(),
+            "{name}'s thumbnail is not a file: {thumbnail:?}"
+        );
+    }
+    // Each element's own keys, for every element and only for it.
+    let elements = at(&catalog, "elements")?
+        .as_array()
+        .ok_or("elements is not a list")?;
+    let keys_for = at(&catalog, "elementKeysFor")?
+        .as_object()
+        .ok_or("elementKeysFor is not an object")?;
+    let mut listed: Vec<&str> = keys_for.keys().map(String::as_str).collect();
+    let mut named: Vec<&str> = elements.iter().filter_map(Value::as_str).collect();
+    listed.sort_unstable();
+    named.sort_unstable();
     ensure!(
-        at(&catalog, "shapeKinds")?
+        listed == named && named.len() == elements.len(),
+        "elementKeysFor {listed:?}, elements {named:?}"
+    );
+    let has = |element: &str, key: &str| {
+        keys_for[element]
             .as_array()
-            .is_some_and(|k| k.len() == 3 && k.iter().any(|k| k == "panel"))
-            && num(&catalog, "shapeLimits.limits.count")? == 4.0
-            && num(&catalog, "shapeLimits.limits.frosted")? == 2.0
-            && num(&catalog, "shapeLimits.defaults.box.radius")? == 24.0
-            && at(&catalog, "templates.cinema")?
-                .as_array()
-                .is_some_and(|t| t.len() == 2)
-            && at(&catalog, "templates.island")?
-                .as_array()
-                .is_some_and(|t| t.len() == 1 && t[0]["wrap"]["zones"] == json!(["top-center"]))
-            && at(&catalog, "presets")?.as_array().is_some_and(|p| {
-                p.iter().all(|p| {
-                    p["look"]["background"]["shapes"].is_array()
-                        && p["look"]["background"].get("decor").is_none()
-                })
-            }),
-        "{catalog}"
-    );
-    // Version 5: the field's shape and text keys, a range as min, max and step.
+            .is_some_and(|keys| keys.iter().any(|k| k == key))
+    };
     ensure!(
-        num(&catalog, "elementLimits.password.options.width.min")? == 0.75
-            && num(&catalog, "elementLimits.password.options.textSize.step")? == 0.05
-            && at(&catalog, "elementLimits.password.options.mask.values")?
-                .as_array()
-                .is_some_and(|v| v.len() == 4 && v[0] == "circle")
-            && at(&catalog, "elementKeysFor.password")?
-                .as_array()
-                .is_some_and(
-                    |k| ["width", "height", "textSize", "submit", "mask", "hint"]
-                        .iter()
-                        .all(|key| k.iter().any(|k| k == key))
-                ),
-        "{catalog}"
+        has("password", "reveal")
+            && has("password", "textAlign")
+            && !has("clock", "reveal")
+            && !has("clock", "textAlign"),
+        "elementKeysFor: {}",
+        catalog["elementKeysFor"]
     );
-    // Version 6: every element's align, and the field's textAlign.
+    // No foamy.weather target yet (the weather scenario registers one).
     ensure!(
-        at(&catalog, "elementKeys")?
-            .as_array()
-            .is_some_and(|k| k.iter().any(|k| k == "align"))
-            && at(&catalog, "elementLimits.media.align")? == &json!(["start", "center", "end"])
-            && at(&catalog, "elementLimits.password.options.textAlign.values")?
-                == &json!(["auto", "start", "center", "end"])
-            && text(&catalog, "elementLimits.password.options.textAlign.default")? == "auto",
-        "{catalog}"
+        *at(&catalog, "weather.target")? == json!(false),
+        "{}",
+        catalog["weather"]
     );
-    // Version 2: the placement keys and their limits, per element.
     ensure!(
-        num(&catalog, "version")? == 6.0
-            && at(&catalog, "elementKeys")?.as_array().is_some_and(|k| {
-                ["scale", "opacity", "offset", "glass", "screens"]
-                    .iter()
-                    .all(|key| k.iter().any(|k| k == key))
-                    && !k.iter().any(|k| k == "options")
-            })
-            && num(&catalog, "elementLimits.clock.scale.min")? == 0.5
-            && num(&catalog, "elementLimits.clock.scale.max")? == 2.0
-            && num(&catalog, "elementLimits.clock.scale.step")? == 0.05
-            && num(&catalog, "elementLimits.password.scale.min")? == 0.85
-            && num(&catalog, "elementLimits.password.opacity.min")? == 0.7
-            && num(&catalog, "elementLimits.password.glass.min")? == 0.08
-            && num(&catalog, "elementLimits.media.offset.max")? == 0.5
-            && at(&catalog, "elementLimits.date.glass")?.is_null()
-            && at(&catalog, "elementLimits.account.screens")?.is_null()
-            && at(&catalog, "elementLimits.calendar.screens")?
-                .as_array()
-                .is_some_and(|s| s.iter().any(|s| s == "primary")),
-        "{catalog}"
+        at(&catalog, "look")? == at(&test.status()?, "look")?,
+        "the catalog passes the saved look on: {}",
+        catalog["look"]
     );
     let custom =
         json!({"preset": "corner", "layout": {"media": {"zone": "bottom-center"}}}).to_string();
     ensure!(test.ipc("foamy.lock", "previewLook", &[&custom])? == "ok");
     ensure!(text(&test.status()?, "previewPreset")? == "corner");
     ensure!(test.lock("hidePreview")? == "ok");
-    // The placement keys preview, and their limits hold over IPC.
-    let placed = json!({"layout": {"clock": {"scale": 1.25, "opacity": 0.8,
-        "offset": {"x": 0.05, "y": -0.02}, "screens": "primary"}, "media": {"glass": 0.4}}})
-    .to_string();
-    ensure!(test.ipc("foamy.lock", "previewLook", &[&placed])? == "ok");
-    ensure!(test.lock("hidePreview")? == "ok");
-    for (look, error) in [
-        (
-            json!({"layout": {"password": {"scale": 2}}}),
-            "layout.password.scale must be",
-        ),
-        (
-            json!({"layout": {"clock": {"offset": {"x": 0.1}}}}),
-            "layout.clock.offset must be",
-        ),
-        (
-            json!({"layout": {"account": {"screens": "primary"}}}),
-            "layout.account.screens isn't",
-        ),
-        (
-            json!({"layout": {"date": {"glass": 0.5}}}),
-            "layout.date.glass isn't",
-        ),
-        (
-            json!({"layout": {"clock": {"options": {"seconds": true}}}}),
-            "layout.clock has an unknown key: options",
-        ),
-    ] {
-        let look = look.to_string();
-        for function in ["previewLook", "saveLook"] {
-            let reply = test.ipc("foamy.lock", function, &[&look])?;
-            ensure!(
-                reply.starts_with(&format!("invalid: {error}")),
-                "{function} {look}: {reply}"
-            );
-        }
+    // Both functions answer with the look parser's own error (the parser's
+    // rules are tested in tests/layout.test.cjs).
+    let look = json!({"layout": {"password": {"scale": 2}}}).to_string();
+    for function in ["previewLook", "saveLook"] {
+        let reply = test.ipc("foamy.lock", function, &[&look])?;
+        ensure!(
+            reply.starts_with("invalid: layout.password.scale must be"),
+            "{function} {look}: {reply}"
+        );
     }
     // saveLook writes the look keys through Omarchy's updateEntryInline and
     // keeps every other key of the entry.
@@ -1038,32 +1096,10 @@ fn look(test: &Test) -> R {
         "{saved}"
     );
     ensure!(test.ipc("foamy.lock", "saveLook", &[&save])? == "unchanged");
-    // The placement keys are saved as given, the other keys kept.
-    let moved = json!({"preset": "editorial", "layout": {"clock": {"hidden": true},
-        "date": {"scale": 1.5, "offset": {"x": 0.1, "y": 0}, "screens": "primary"}}})
-    .to_string();
-    ensure!(test.ipc("foamy.lock", "saveLook", &[&moved])? == "ok");
-    let saved = parse(&test.test("savedEntry")?)?;
-    ensure!(
-        num(&saved, "entry.layout.date.scale")? == 1.5
-            && num(&saved, "entry.layout.date.offset.x")? == 0.1
-            && text(&saved, "entry.layout.date.screens")? == "primary"
-            && *at(&saved, "entry.timeFormat")? == "12h",
-        "{saved}"
-    );
     let extra = json!({"preset": "zen", "timeFormat": "24h"}).to_string();
     ensure!(
         test.ipc("foamy.lock", "saveLook", &[&extra])?
             .starts_with("invalid: unknown key")
-    );
-    let hidden = json!({"layout": {"password": {"hidden": true}}}).to_string();
-    ensure!(
-        test.ipc("foamy.lock", "saveLook", &[&hidden])?
-            .starts_with("invalid: ")
-    );
-    ensure!(
-        test.ipc("foamy.lock", "previewLook", &[&hidden])?
-            .starts_with("invalid: ")
     );
     ensure!(test.ipc("foamy.lock", "previewLook", &["{not json"])? == "invalid-json");
     // JSON arguments over 64 KiB are refused before they are parsed (valid
@@ -1144,11 +1180,6 @@ fn look(test: &Test) -> R {
     Ok(())
 }
 
-/// User presets (`userPresets`): read item by item apart from the settings
-/// and the look, listed in status and catalog, previewed as `user:<id>`,
-/// and saved, renamed and deleted one at a time through Omarchy's
-/// updateEntryInline (the fake records each write; it never writes the
-/// file, so a second write in a row shows the first was taken as the entry).
 /// A video background: the real helper's video-probe (in its sandbox)
 /// gives the poster while unlocked; the clip is found only once it was
 /// converted (as Lock Studio does, with the size the lock asked for), and a
@@ -1235,9 +1266,19 @@ fn video(test: &Test) -> R {
             && text(&state, "video.poster")? == poster,
         "{state}"
     );
-    // Still: the same probe (the poster), no other job.
+    // Still: the same probe (its poster, and the clip the look won't
+    // play), never a picture job for the video.
     test.write_config(STOCK_OFF, entry("still", &clip))?;
-    test.wait_for(|s| Ok(text(s, "look.background.motion").is_err()))?;
+    let state = test.wait_for(|s| Ok(text(s, "look.background.motion").is_err()))?;
+    ensure!(
+        text(&state, "video.poster")? == poster
+            && text(&state, "video.clip")? == text(&reply, "clip")?
+            && *at(&state, "video.request")? == request
+            && text(&state, "video.error")?.is_empty()
+            && text(&state, "picturePath")?.is_empty()
+            && text(&state, "pictureError")?.is_empty(),
+        "a still video: {state}"
+    );
     // A video Omarchy wallpaper: its still is the real helper's sandboxed
     // video-probe poster (the stand-in hands over to it), in the same cache.
     write(
@@ -1279,6 +1320,11 @@ fn video(test: &Test) -> R {
     Ok(())
 }
 
+/// User presets (`userPresets`): read item by item apart from the settings
+/// and the look, listed in status and catalog, previewed as `user:<id>`,
+/// and saved, renamed and deleted one at a time through Omarchy's
+/// updateEntryInline (the fake records each write; it never writes the
+/// file, so a second write in a row shows the first was taken as the entry).
 fn user_presets(test: &Test) -> R {
     let mine = |id: &str, name: &str, preset: &str| json!({"id": id, "name": name, "look": {"preset": preset, "layout": {"media": {"hidden": true}}}});
     // A bad item is skipped and counted; the good one, the look and the
@@ -1385,6 +1431,13 @@ fn user_presets(test: &Test) -> R {
     );
     ensure!(test.ipc("foamy.lock", "renamePreset", &["b", "Bee"])? == "unchanged");
     ensure!(test.ipc("foamy.lock", "renamePreset", &["zz", "Bee"])? == "unknown-preset");
+    // A new name never starts with "-" (a caller's command line would read
+    // it as an option); called in the process, as `quickshell ipc` would.
+    let dashed = test.test("dashedRename")?;
+    ensure!(
+        dashed == "invalid: name must not start with -",
+        "renamePreset a --help: {dashed}"
+    );
     // saveLook links the look to it (a fifth key), and a look saved
     // without the key drops the link; the presets stay either way.
     let linked =
@@ -1424,28 +1477,14 @@ fn user_presets(test: &Test) -> R {
         "{saved}"
     );
     ensure!(test.ipc("foamy.lock", "deletePreset", &["b"])? == "unchanged");
-    // Strict parsing.
+    // Strict parsing: each function's own check (the item rules are tested
+    // in tests/user-presets.test.cjs).
     for (function, args, reply) in [
         ("savePreset", vec!["{nope"], "invalid-json"),
         (
             "savePreset",
             vec![r#"{"id":"Bad","name":"x","look":{}}"#],
             "invalid: id must be",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":" x","look":{}}"#],
-            "invalid: name must be",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":"x","look":{"userPreset":"a"}}"#],
-            "invalid: look has an unknown key",
-        ),
-        (
-            "savePreset",
-            vec![r#"{"id":"c","name":"x","look":{"layout":{"password":{"hidden":true}}}}"#],
-            "invalid: ",
         ),
         ("renamePreset", vec!["a", ""], "invalid: name must be"),
         ("deletePreset", vec!["../a"], "invalid: id must be"),
@@ -1458,7 +1497,8 @@ fn user_presets(test: &Test) -> R {
         let answer = test.ipc("foamy.lock", function, &args)?;
         ensure!(answer.starts_with(reply), "{function} {args:?}: {answer}");
     }
-    // Caps: 50 presets, and 256 KiB of them (items the lock skips count).
+    // A full list (50 presets) refuses a new one; the other caps are tested
+    // in tests/user-presets.test.cjs.
     let fifty: Vec<Value> = (0..50)
         .map(|i| mine(&format!("p{i}"), "Many", "zen"))
         .collect();
@@ -1474,28 +1514,6 @@ fn user_presets(test: &Test) -> R {
             "savePreset",
             &[&mine("new", "New", "zen").to_string()]
         )? == "full"
-    );
-    ensure!(
-        test.ipc(
-            "foamy.lock",
-            "savePreset",
-            &[&mine("p7", "Changed", "zen").to_string()]
-        )? == "ok"
-    );
-    let filler = json!({"junk": "x".repeat(262_100)});
-    test.write_config(STOCK_OFF, json!({"userPresets": [filler]}))?;
-    test.wait_for(|s| {
-        Ok(at(s, "userPresets")?
-            .as_array()
-            .is_some_and(|p| p.is_empty())
-            && num(s, "userPresetsInvalid")? == 1.0)
-    })?;
-    ensure!(
-        test.ipc(
-            "foamy.lock",
-            "savePreset",
-            &[&mine("new", "New", "zen").to_string()]
-        )? == "too-large"
     );
     // A shell.json Omarchy can't read is never written (persistShellConfig
     // skips it): write-failed, not ok.
@@ -1590,16 +1608,9 @@ fn cover_art(test: &Test) -> R {
             "{mode}: {written}"
         );
     }
-    // Only the three names: never a host, a list or another case.
-    for bad in [
-        "",
-        "Spotify",
-        "online",
-        "i.scdn.co",
-        "custom",
-        "spotify ",
-        "[\"i.scdn.co\"]",
-    ] {
+    // Only the three names: never a host or a list (the other names are
+    // tested in tests/model.test.cjs).
+    for bad in ["i.scdn.co", "[\"i.scdn.co\"]"] {
         let answer = test.ipc("foamy.lock", "setCoverArt", &[bad])?;
         ensure!(
             answer == "invalid: mode must be one of off, player, spotify",
@@ -1607,36 +1618,39 @@ fn cover_art(test: &Test) -> R {
         );
     }
     ensure!(saved(test)?["artworkHosts"] == json!([]));
-    // The catalog reads the mode back from the settings; hand-set hosts
-    // are custom.
-    for (settings, mode) in [
-        (json!({"artworkHosts": ["i.scdn.co"]}), "spotify"),
-        (
-            json!({"showArtwork": false, "artworkHosts": ["i.scdn.co"]}),
-            "off",
-        ),
-        (
-            json!({"artworkHosts": ["images.example.com", "i.scdn.co"]}),
-            "custom",
-        ),
-    ] {
-        test.write_config(STOCK_OFF, settings.clone())?;
-        test.wait_for(|s| {
-            Ok(at(s, "settings.artworkHosts")? == &settings["artworkHosts"]
-                && on(s, "settings.showArtwork")? == settings.get("showArtwork").is_none())
-        })?;
-        let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-        ensure!(
-            text(&catalog, "coverArt")? == mode,
-            "{mode}: {}",
-            catalog["coverArt"]
-        );
-    }
+    // The catalog reads the mode back from the settings: hand-set hosts
+    // are custom (Lock Studio shows a fourth choice for them).
+    let hosts = json!(["images.example.com", "i.scdn.co"]);
+    test.write_config(STOCK_OFF, json!({"artworkHosts": hosts}))?;
+    test.wait_for(|s| Ok(*at(s, "settings.artworkHosts")? == hosts))?;
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        text(&catalog, "coverArt")? == "custom",
+        "{}",
+        catalog["coverArt"]
+    );
     // Refused while locked (the harness's stand-in session lock).
     let before = saved(test)?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| on(s, "locked"))?;
     ensure!(test.ipc("foamy.lock", "setCoverArt", &["spotify"])? == "locked");
+    // Every other write and preview refuses too, each with its own check.
+    let item = json!({"id": "w", "name": "W", "look": {"preset": "zen"}}).to_string();
+    for (function, args) in [
+        ("saveLook", vec![r#"{"preset":"zen"}"#]),
+        ("savePreset", vec![item.as_str()]),
+        ("renamePreset", vec!["a", "W"]),
+        ("deletePreset", vec!["a"]),
+        ("previewLook", vec![r#"{"preset":"zen"}"#]),
+        ("previewPreset", vec!["zen"]),
+    ] {
+        let answer = test.ipc("foamy.lock", function, &args)?;
+        ensure!(answer == "locked", "{function} while locked: {answer}");
+    }
+    ensure!(
+        test.test("previewState")? == "false",
+        "no preview over the lock"
+    );
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     ensure!(saved(test)? == before, "written while locked");
@@ -1710,10 +1724,6 @@ fn weather(test: &Test) -> R {
         !shell_calls.exists(),
         "an absent Foamy Weather starts no process"
     );
-    if !test.has_registry {
-        println!("SKIP: weather peer (no IpcRegistry on this host)");
-        return Ok(());
-    }
     // A look without the weather never asks.
     peer(&reply(good.clone()), 60, true)?;
     ensure!(test.ipc("foamy.lock", "previewPreset", &["corner"])? == "ok");
@@ -1743,6 +1753,13 @@ fn weather(test: &Test) -> R {
             && on(&status, "weather.shown")?
             && !status.to_string().contains("Bergen"),
         "status never names the place: {status}"
+    );
+    // Lock Studio reads from the catalog whether Foamy Weather answers.
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        *at(&catalog, "weather")? == json!({"target": true, "state": "ok"}),
+        "the catalog's weather with a foamy.weather target: {}",
+        catalog["weather"]
     );
     // And again every poll interval while it shows.
     let polls = num(&state, "polls")?;
@@ -1775,13 +1792,8 @@ fn weather(test: &Test) -> R {
     let state = wait_weather(test, |w| Ok(text(w, "state")? == "ok"))?;
     ensure!(num(&state, "shown.temperature")? == 6.0, "{state}");
     hide()?;
-    // Too old (over three hours), not ok, or invalid: hidden.
-    let mut long = good.clone();
-    long["condition"] = json!("x".repeat(65));
-    let mut typed = good.clone();
-    typed["temperature"] = json!("6");
-    let mut controls = good.clone();
-    controls["location"] = json!("Ber\u{202e}gen");
+    // Too old (over three hours), not ok, or invalid (here too long to
+    // read): hidden. Each field's checks are tested in tests/model.test.cjs.
     for (reply, age, expected) in [
         (good.to_string(), 3 * 3600 + 60, "stale"),
         (
@@ -1789,15 +1801,6 @@ fn weather(test: &Test) -> R {
             0,
             "unavailable",
         ),
-        (
-            json!({"ok": false, "reason": "no-location"}).to_string(),
-            0,
-            "unavailable",
-        ),
-        (long.to_string(), 60, "invalid"),
-        (typed.to_string(), 60, "invalid"),
-        (controls.to_string(), 60, "invalid"),
-        ("<html>".to_string(), 0, "invalid"),
         ("x".repeat(5000), 0, "invalid"),
     ] {
         // Shown first, so each case has something to hide.
@@ -1848,6 +1851,12 @@ fn weather(test: &Test) -> R {
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     peer("none", 0, true)?;
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
+    ensure!(
+        *at(&catalog, "weather.target")? == json!(false),
+        "the catalog's weather once the target is gone: {}",
+        catalog["weather"]
+    );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| on(s, "look.elements.weather.hidden"))?;
     println!(
@@ -1882,9 +1891,16 @@ fn wallpaper(test: &Test) -> R {
     write(&image, read(&image)?.replace("16", "32"))?;
     test.refresh_wallpaper()?;
     test.wait_for(|_| Ok(version()? > before))?;
+    // Unchanged: the probe runs and ends, and the image is not reloaded.
     let before = version()?;
-    test.refresh_wallpaper()?;
-    ms(200);
+    ensure!(
+        on(&test.refresh_wallpaper_state()?, "probing")?,
+        "a refresh probes the wallpaper"
+    );
+    test.wait_for(|_| {
+        let state = test.wallpaper()?;
+        Ok(!on(&state, "probing")? && !on(&state, "probeQueued")?)
+    })?;
     ensure!(
         version()? == before,
         "unchanged wallpaper should reuse cache"
@@ -1976,14 +1992,23 @@ fn wallpaper(test: &Test) -> R {
     test.refresh_wallpaper()?;
     test.wait_for(source_is(&second_video))?;
     test.wait_for(path_is(&second_poster))?;
-    // Change the selection while extraction is still running; reject its stale output.
+    // Change the selection to a picture while extraction is still running;
+    // the stale job then fails. A picture shows no poster, so only the
+    // error can show a stale result that was not rejected.
+    unlink(&marker)?;
+    probe(": > \"$HOME/poster-started\"\nsleep 0.3\nexit 1")?;
     test.refresh_wallpaper()?;
-    ms(100);
+    test.wait_for(|_| Ok(marker.exists()))?;
     test.background(Some(&image))?;
     test.refresh_wallpaper()?;
     test.wait_for(source_is(&image))?;
-    ms(300);
-    ensure!(path()? == image.display().to_string());
+    test.wait_for(|_| Ok(!on(&test.test_json("posterState")?, "running")?))?;
+    let state = test.wallpaper()?;
+    ensure!(
+        text(&state, "error")?.is_empty()
+            && text(&state, "path")? == image.display().to_string(),
+        "the stale job's failure reached the picture: {state}"
+    );
     test.background(None)?;
     test.refresh_wallpaper()?;
     test.wait_for(error_is("wallpaper-unavailable"))?;
@@ -2044,11 +2069,12 @@ fn wallpaper(test: &Test) -> R {
     ensure!(path()? == "");
     fs::remove_dir(&bin).map_err(app::io(bin.display()))?;
     link(app::plugin_root().join("bin"), &bin)?;
-    test.refresh_wallpaper()?;
-    ms(300);
-    let state = test.wallpaper()?;
+    // A started probe would show in the refresh's own reply.
+    let state = test.refresh_wallpaper_state()?;
     ensure!(
-        *at(&state, "source")? == "" && *at(&state, "error")? == "helper-unavailable",
+        !on(&state, "probing")?
+            && *at(&state, "source")? == ""
+            && *at(&state, "error")? == "helper-unavailable",
         "an unavailable helper is not started again: {state}"
     );
     ensure!(
@@ -2109,10 +2135,12 @@ fn settings_and_password(test: &Test) -> R {
     })?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| on(s, "secure"))?;
-    ms(1100);
+    // The idle countdown is the only way to a blank; null leaves it off
+    // (not at the 30 s default).
+    let display = test.test_json("displayCommands")?;
     ensure!(
-        !calls.exists(),
-        "null blank timeout should not blank the display"
+        !on(&display, "blankArmed")? && !calls.exists(),
+        "null blank timeout should not blank the display: {display}"
     );
     write(&test.config, "{invalid")?;
     let state = test.wait_for(|s| on(s, "configError"))?;
@@ -2196,6 +2224,35 @@ fn settings_and_password(test: &Test) -> R {
     Ok(())
 }
 
+/// No real screen: the lock waits (pending) and never locks a 0x0 output;
+/// once a screen is there it locks.
+fn no_screen(test: &Test) -> R {
+    test.test_args("noScreens", &["true"])?;
+    ensure!(test.lock("lock")? == "ok");
+    let state = test.wait_for(|s| {
+        Ok(on(s, "requested")?
+            && on(s, "pending")?
+            && text(s, "lastEvent")? == "lock-pending: no-real-screen")
+    });
+    let state = match state {
+        Ok(state) => state,
+        Err(error) => {
+            test.test_args("noScreens", &["false"])?;
+            return Err(error);
+        }
+    };
+    ensure!(
+        !on(&state, "secure")? && num(&state, "activeSurfaces")? == 0.0,
+        "no lock without a screen: {state}"
+    );
+    test.test_args("noScreens", &["false"])?;
+    test.wait_for(|s| Ok(on(s, "secure")? && !on(s, "pending")?))?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    println!("PASS: without a real screen the lock waits, and locks once one is there");
+    Ok(())
+}
+
 fn fingerprint(test: &Test) -> R {
     let output = test.path("fingerprint-output");
     let field = |path: &str| -> R<f64> { num(&test.fingerprint()?, path) };
@@ -2206,16 +2263,49 @@ fn fingerprint(test: &Test) -> R {
     write(&output, ENROLLED)?;
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|s| Ok(on(s, "secure")? && on(s, "fingerprint")? && on(s, "authenticating")?))?;
-    for (streak, delay) in [(1.0, 1000.0), (2.0, 2000.0), (3.0, 4000.0)] {
-        test.wait_for(active)?;
-        test.test("fingerprintFail")?;
+    // A claim that never prompts is aborted at the reach bound (1 s here
+    // for one firing, 20 s in the shell) and counts as unreached: no silent
+    // hang. The retry it schedules, or the claim that retry started, keeps
+    // this state until the next 20 s bound.
+    test.wait_for(active)?;
+    let generation = field("generation")?;
+    test.test_args("fingerprintReach", &["1000"])?;
+    test.wait_for(|_| {
         let state = test.fingerprint()?;
+        Ok(num(&state, "generation")? == generation + 1.0
+            && num(&state, "streak")? == 1.0
+            && (on(&state, "retrying")? || on(&state, "active")?))
+    })
+    .map_err(|error| format!("the stuck claim was not aborted: {error}"))?;
+    ensure!(field("delay")? == 1000.0, "{}", test.fingerprint()?);
+    // The state the failure left, from the same call: the wake that follows
+    // must land inside the retry wait.
+    let fail = |streak: f64, delay: f64| -> R<Value> {
+        test.wait_for(active)?;
+        let state = parse(&test.test("fingerprintFail")?)?;
         ensure!(
             num(&state, "streak")? == streak,
-            "error plus completed must settle once"
+            "error plus completed must settle once: {state}"
         );
         ensure!(num(&state, "delay")? == delay, "{state}");
-    }
+        Ok(state)
+    };
+    let failed = fail(2.0, 2000.0)?;
+    // Input says the reader is worth trying now: a backed-off wait becomes
+    // a prompt retry, once per cooldown.
+    let due = num(&failed, "due")?;
+    let state = parse(&test.test("wake")?)?;
+    ensure!(
+        num(&state, "delay")? == 250.0 && on(&state, "retrying")? && num(&state, "due")? < due,
+        "input nudges the backed-off retry: {state}"
+    );
+    let failed = fail(3.0, 4000.0)?;
+    let due = num(&failed, "due")?;
+    let state = parse(&test.test("wake")?)?;
+    ensure!(
+        num(&state, "delay")? == 4000.0 && num(&state, "due")? == due,
+        "a second input within the cooldown leaves the wait: {state}"
+    );
     let state = test.status()?;
     ensure!(on(&state, "fingerprintUnavailable")? && on(&state, "secure")?);
     test.submit("incorrect")?;
@@ -2450,10 +2540,12 @@ fn display_commands(test: &Test) -> R {
     test.wait_for(|_| Ok(wakes() == before + 1))?;
     ensure!(running("blank")?, "the wake came during the blank");
     unlink(&hold)?;
-    test.wait_for(|_| Ok(!running("blank")? && !running("wake")? && wakes() == before + 2))?;
-    ms(400);
-    ensure!(wakes() == before + 2, "one wake again, not more");
-    ensure!(!on(&test.test_json("displayCommands")?, "blanked")?);
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2 && !on(&state, "blanked")?,
+        "one wake again, not more: {} wakes, {state}",
+        wakes() - before
+    );
 
     // A blank after that wake, still during the first blank: no wake again.
     unlink(&test.path("blank-pid"))?;
@@ -2470,10 +2562,12 @@ fn display_commands(test: &Test) -> R {
         "the second blank came while the first still ran"
     );
     unlink(&hold)?;
-    test.wait_for(|_| Ok(!running("blank")?))?;
-    ms(400);
-    ensure!(wakes() == before + 1, "a later blank stands");
-    ensure!(on(&test.test_json("displayCommands")?, "blanked")?);
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1 && on(&state, "blanked")?,
+        "a later blank stands: {} wakes, {state}",
+        wakes() - before
+    );
 
     // A blank while a wake runs waits for it: the wake's keyboard restore
     // would land after the blank's keyboard off. The wake is held (its sleep
@@ -2511,20 +2605,17 @@ fn display_commands(test: &Test) -> R {
     test.test("wake")?;
     unlink(&hang)?;
     release("wake-pid")?;
-    test.wait_for(|_| Ok(!running("wake")?))?;
-    ms(400);
-    let state = test.test_json("displayCommands")?;
+    let state = test.display_settled()?;
     ensure!(
-        displays() == blanks && !on(&state, "blanked")? && !on(&state, "blankQueued")?,
+        displays() == blanks && !on(&state, "blanked")?,
         "a later wake stands: {state}"
     );
 
     // Without overlap a wake runs once.
     let before = wakes();
     test.test("wake")?;
-    test.wait_for(|_| Ok(wakes() == before + 1 && !running("wake")?))?;
-    ms(400);
-    ensure!(wakes() == before + 1);
+    test.display_settled()?;
+    ensure!(wakes() == before + 1, "{} wakes", wakes() - before);
     println!(
         "PASS: hung wake and blank stopped at their deadlines with their children, later ones still run, a wake during a blank runs again after it, a blank during a wake runs after it unless a wake came"
     );
@@ -2533,19 +2624,42 @@ fn display_commands(test: &Test) -> R {
 
 /// After a resume the display gets Omarchy's 15 s run-up before it blanks,
 /// even with a shorter blankAfterSec: the panel lights seconds after the
-/// lock hears of the resume.
+/// lock hears of the resume. A display the watch sees lit, with no input,
+/// keeps that run-up, also when it reads it before the resume tick.
 fn blank_after_resume(test: &Test) -> R {
     let calls = test.path("calls");
-    let displays = || {
+    let count = |name: &str| {
         fs::read_to_string(&calls)
-            .map(|text| {
-                text.lines()
-                    .filter(|line| *line == "omarchy-brightness-display")
-                    .count()
-            })
+            .map(|text| text.lines().filter(|line| *line == name).count())
             .unwrap_or(0)
     };
+    let displays = || count("omarchy-brightness-display");
+    let wakes = || count("omarchy-system-wake");
     let display = || test.test_json("displayCommands");
+    // A fingerprint attempt is open for the whole lock; only a password
+    // check holds the display up, so the countdown still blanks it.
+    let output = test.path("fingerprint-output");
+    let previous = fs::read(&output).ok();
+    write(&output, ENROLLED)?;
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 1}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 1.0))?;
+    let blanks = displays();
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| {
+        Ok(on(s, "secure")? && on(s, "fingerprint")? && on(&test.fingerprint()?, "active")?)
+    })?;
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(
+        on(&test.fingerprint()?, "active")?,
+        "the blank keeps the fingerprint attempt"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    match previous {
+        Some(previous) => write(&output, previous)?,
+        None => unlink(&output)?,
+    }
+
     test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
     ensure!(test.lock("lock")? == "ok");
@@ -2574,13 +2688,120 @@ fn blank_after_resume(test: &Test) -> R {
     test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
     test.test("sleepGap")?;
     test.wait_for(|_| Ok(num(&display()?, "blankInterval")? == 15000.0))?;
+    // The resumed display is reported lit, and no input comes: the lock
+    // wakes and keeps the run-up, so nothing blanks after blankAfterSec.
+    test.display_settled()?;
+    let (woken, blanks) = (wakes(), displays());
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a display lit with no input after a resume keeps the run-up: {state}"
+    );
+    // Six of the watch's 0.5 s intervals: past blankAfterSec's 2 s.
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a display lit after a resume"
+    );
+
+    // The other order: the watch reads the display, lit by the resume,
+    // before the resume timer's first tick after the sleep. Input first,
+    // so the countdown that blanks the display leaves no run-up armed.
+    test.test("wake")?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        !on(&state, "blankArmed")?,
+        "no countdown before the resume: {state}"
+    );
+    let (woken, blanks) = (wakes(), displays());
+    test.test("resumeLitFirst")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a display read lit before the resume tick keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a display read lit before the resume tick"
+    );
+
+    // A sleep asked for while the lock is lit, so the resume timer does not
+    // run, and the countdown blanks the display before the machine sleeps.
+    // The display watch sees the sleep from its own late tick, and the
+    // display the resume lit keeps the run-up.
+    test.test("wake")?;
+    ensure!(test.lock("lock")? == "ok");
+    ensure!(
+        !on(&test.fingerprint()?, "resumeWatching")?,
+        "no resume watch for a sleep asked for while the lock is lit"
+    );
+    let blanks = displays();
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(displays() == blanks + 1 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    test.display_settled()?;
+    let (woken, blanks) = (wakes(), displays());
+    test.test("watchSleepGap")?;
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a display lit after a sleep the resume timer did not see keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a display lit after a sleep the resume timer did not see"
+    );
+
+    // A read in flight when the machine sleeps: its answer, the display lit
+    // by the resume, comes before the watch or the resume timer ticks again.
+    // Input first, so the countdown that blanks the display leaves no
+    // run-up armed, then a lock request, so the resume timer runs.
+    test.test("wake")?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        !on(&state, "blankArmed")?,
+        "no countdown before the sleep: {state}"
+    );
+    let (woken, blanks) = (wakes(), displays());
+    test.test("resumeReplyFirst")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "an answer that came across a sleep keeps the run-up: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after an answer that came across a sleep"
+    );
 
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
-        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch) the display gets the 15 s run-up, and blankAfterSec again after input"
+        "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch) the display gets the 15 s run-up, also when it is then reported lit with no input, whichever of the answer, the watch's tick and the resume tick comes first, and blankAfterSec again after input"
     );
     Ok(())
 }
@@ -2599,16 +2820,9 @@ fn blank_after_outside_wake(test: &Test) -> R {
     let wakes = || count("omarchy-system-wake");
     let displays = || count("omarchy-brightness-display");
     let display = || test.test_json("displayCommands");
-    let settled = || -> R {
-        test.wait_for(|_| {
-            let state = display()?;
-            Ok(!on(&state, "wake")? && !on(&state, "blank")?)
-        })
-        .map(drop)
-    };
-    let input_idle = |idle: bool| -> R {
-        test.test_args("inputIdle", &[if idle { "true" } else { "false" }])
-            .map(drop)
+    // The display commands right after the idle state changed.
+    let input_idle = |idle: bool| -> R<Value> {
+        parse(&test.test_args("inputIdle", &[if idle { "true" } else { "false" }])?)
     };
     test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
@@ -2627,12 +2841,13 @@ fn blank_after_outside_wake(test: &Test) -> R {
     // Input while lit is the lock surface's: no wake from the idle state.
     // (A wake first: a fresh 2 s countdown for the checks below.)
     test.test("wake")?;
-    settled()?;
-    let before = wakes();
+    test.display_settled()?;
     input_idle(true)?;
-    input_idle(false)?;
-    ms(400);
-    ensure!(wakes() == before, "no wake while the display is lit");
+    let state = input_idle(false)?;
+    ensure!(
+        !on(&state, "wake")? && !on(&state, "blanked")?,
+        "no wake while the display is lit: {state}"
+    );
 
     // The countdown blanks the display, and the user is idle.
     input_idle(true)?;
@@ -2660,21 +2875,470 @@ fn blank_after_outside_wake(test: &Test) -> R {
         "the input watch ends with the lock"
     );
     // After the unlock, input wakes nothing from the idle state.
-    settled()?;
-    ms(400);
-    let before = wakes();
+    test.display_settled()?;
     input_idle(true)?;
-    input_idle(false)?;
-    ms(400);
+    let state = input_idle(false)?;
     ensure!(
-        wakes() == before,
-        "no wake from the idle state after unlock"
+        !on(&state, "wake")?,
+        "no wake from the idle state after unlock: {state}"
     );
     test.write_config(STOCK_OFF, json!({}))?;
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
         "PASS: input outside the lock surface (the compositor's input idle state, past inhibitors) wakes a blanked lock and it blanks again; no wake from it while lit or after unlock"
     );
+    Ok(())
+}
+
+/// A display lit with no input while the lock has it blanked: Omarchy's
+/// idle service lights it (omarchy-system-wake) when its monitor, which
+/// respects idle inhibitors, sees activity, and the input idle state stays
+/// idle. The lock reads the fake compositor's DPMS state while blanked
+/// ($HOME/dpms, two monitors in mocks/Hyprland.qml), wakes, counts down once
+/// and blanks the display once more. A display reported off (also while an
+/// answer has reached only one monitor), a read without an answer and an
+/// unreadable one change nothing, and each lock logs its first failed read;
+/// nothing is read with blanking off or after the unlock.
+fn blank_after_outside_light(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let blanks = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    // The shell's event lines with `event` in them, in the whole run.
+    let log = test.path("runtime.log");
+    let events = |event: &str| {
+        fs::read_to_string(&log)
+            .map(|text| text.lines().filter(|line| line.contains(event)).count())
+            .unwrap_or(0)
+    };
+    let (lit, input) = (
+        "wake: display lit while blanked",
+        "wake: input while blanked",
+    );
+    let (no_answer, unreadable) = ("display-watch: no-answer", "display-watch: unreadable");
+    let logged = [lit, input, no_answer, unreadable].map(events);
+    let answer = |value: &str| test.test_args("hyprlandAnswer", &[value]).map(drop);
+    // `n` more reads of the watch, and the display commands then.
+    let reads = |n: f64| -> R<Value> {
+        let first = num(&display()?, "displayReads")?;
+        test.wait_for(|_| Ok(num(&display()?, "displayReads")? >= first + n))?;
+        display()
+    };
+    // The reads made over three of the watch's intervals.
+    let reads_meanwhile = || -> R<f64> {
+        let state = display()?;
+        let (first, ticks) = (num(&state, "displayReads")?, num(&state, "watchTicks")?);
+        test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 3.0))?;
+        Ok(num(&display()?, "displayReads")? - first)
+    };
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let state = display()?;
+    ensure!(
+        !on(&state, "displayWatched")?,
+        "no display watch while the lock has the display lit: {state}"
+    );
+
+    // The second monitor keeps a lit state from before the blank, as
+    // Quickshell's list can, until the first answer reaches it.
+    test.test("hyprlandStale")?;
+    // The countdown blanks the display (the fake display-off step turns the
+    // compositor's DPMS off); the watch starts once that blank is done.
+    let (blanked, woken) = (blanks(), wakes());
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 1 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    // Reported off over several reads, also the first, which reaches the
+    // first monitor while the second still shows the old lit state: no
+    // wake, no blank, no countdown.
+    let state = reads(4.0)?;
+    ensure!(
+        wakes() == woken
+            && blanks() == blanked + 1
+            && on(&state, "blanked")?
+            && !on(&state, "blankArmed")?,
+        "a display reported off changes nothing: {state}"
+    );
+
+    // The display lit from outside the lock, and no input.
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(wakes() == woken + 1 && !on(&state, "blanked")? && on(&state, "blankArmed")?)
+    })
+    .map_err(|error| format!("a display lit while blanked never woke the lock: {error}"))?;
+    ensure!(
+        num(&display()?, "blankInterval")? == 2000.0,
+        "the countdown is blankAfterSec, as after a wake"
+    );
+    // The countdown blanks it once more, and then it stays off.
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 2 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    reads(4.0)?;
+    ensure!(
+        wakes() == woken + 1 && blanks() == blanked + 2,
+        "one wake and one more blank for one lit display: {} wakes, {} blanks",
+        wakes() - woken,
+        blanks() - blanked - 1
+    );
+    ensure!(
+        events(lit) == logged[0] + 1 && events(input) == logged[1],
+        "one event line for the lit display, and no input"
+    );
+    // Every read so far was answered in time, so none is logged as failed.
+    ensure!(
+        events(no_answer) == logged[2] && events(unreadable) == logged[3],
+        "answered reads are logged as failed"
+    );
+
+    // A read without an answer changes nothing, even with the display lit,
+    // nor does an answer without a DPMS state; the first one is logged.
+    answer("none")?;
+    write(&test.path("dpms"), "on")?;
+    reads(4.0)?;
+    answer("garbled")?;
+    let state = reads(4.0)?;
+    ensure!(
+        wakes() == woken + 1 && on(&state, "blanked")? && !on(&state, "blankArmed")?,
+        "failed reads change nothing: {state}"
+    );
+    ensure!(
+        events(no_answer) == logged[2] + 1 && events(unreadable) == logged[3],
+        "the lock logs its first failed read only"
+    );
+    // Answered again: the lit display wakes the lock, which blanks it again.
+    answer("ok")?;
+    test.wait_for(|_| Ok(wakes() == woken + 2 && !on(&display()?, "blanked")?))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(blanks() == blanked + 3 && on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+
+    // Blanking turned off while blanked: nothing is read.
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": null}))?;
+    test.wait_for(|s| Ok(at(s, "settings.blankAfterSec")?.is_null()))?;
+    let state = display()?;
+    ensure!(
+        on(&state, "blanked")? && !on(&state, "displayWatched")?,
+        "no display watch with blanking off: {state}"
+    );
+    ensure!(reads_meanwhile()? == 0.0, "no read with blanking off");
+
+    // Blanking on again: the watch reads again, until the unlock.
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    reads(1.0)?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    ensure!(
+        !on(&display()?, "displayWatched")?,
+        "the display watch ends with the lock"
+    );
+    ensure!(reads_meanwhile()? == 0.0, "no read after unlock");
+
+    // The next lock logs its own first failed read: here an answer without
+    // a DPMS state comes first, and only once however many follow.
+    answer("garbled")?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(on(&state, "blanked")? && on(&state, "displayWatched")?)
+    })?;
+    reads(4.0)?;
+    ensure!(
+        events(unreadable) == logged[3] + 1 && events(no_answer) == logged[2] + 1,
+        "a new lock logs its first unreadable read once: {} unreadable, {} without an answer",
+        events(unreadable) - logged[3],
+        events(no_answer) - logged[2]
+    );
+    answer("ok")?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: a display lit with no input while blanked (the compositor's DPMS state) wakes the lock once and it blanks again; a display reported off, a read without an answer and an unreadable one change nothing (each lock logs its first); no read with blanking off or after unlock"
+    );
+    Ok(())
+}
+
+/// The lock reads the display once when its own blank ends. Off confirms
+/// the blank, so a display lit right after it is lit from outside. When the
+/// display-off step does not take effect ($HOME/blank-fails), that read
+/// finds the display lit. That is no wake from outside: the lock blanks
+/// again, twice at most, with no wake, and each lock logs it once. A display
+/// read off and lit later still wakes the lock, and so does one lit at a
+/// resume, with the resume's run-up.
+fn failed_blank(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let blanks = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    let log = test.path("runtime.log");
+    let events = |event: &str| {
+        fs::read_to_string(&log)
+            .map(|text| text.lines().filter(|line| line.contains(event)).count())
+            .unwrap_or(0)
+    };
+    let (failed, lit) = (
+        "blank: display still lit after the lock's blank",
+        "wake: display lit while blanked",
+    );
+    // `n` more reads of the watch, and the display commands then.
+    let reads = |n: f64| -> R<Value> {
+        let first = num(&display()?, "displayReads")?;
+        test.wait_for(|_| Ok(num(&display()?, "displayReads")? >= first + n))?;
+        display()
+    };
+    // A lock whose countdown blanks the display with the display-off step
+    // failing: no wake, and the blanks, counted over several reads after.
+    let failing_lock = || -> R<usize> {
+        test.wait_for(|s| on(s, "secure"))?;
+        let (blanked, woken) = (blanks(), wakes());
+        // The reads at each blank's end bring the next blank at once.
+        test.wait_for(|_| Ok(blanks() >= blanked + 3 || wakes() > woken))?;
+        ensure!(
+            wakes() == woken,
+            "a display left on by the lock's blank is no wake from outside: {} wakes",
+            wakes() - woken
+        );
+        test.display_settled()?;
+        let state = reads(4.0)?;
+        ensure!(
+            wakes() == woken && on(&state, "blanked")? && !on(&state, "blankArmed")?,
+            "the display stays blanked for the lock, with no wake: {state}"
+        );
+        Ok(blanks() - blanked)
+    };
+    // The read at the end of the lock's blank. With the watch's own reads a
+    // minute apart, that read is the only one: it sees the display off, so a
+    // display lit right after it is lit from outside and wakes the lock.
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    test.test_args("watchInterval", &["60000"])?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let (blanked, woken) = (blanks(), wakes());
+    let read = num(&display()?, "displayReads")?;
+    test.wait_for(|_| {
+        Ok(blanks() == blanked + 1 && num(&display()?, "displayReads")? == read + 1.0)
+    })
+    .map_err(|error| format!("no read at the end of the lock's blank: {error}"))?;
+    write(&test.path("dpms"), "on")?;
+    test.test("watchTick")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))
+        .map_err(|error| {
+            format!("a display lit right after the lock's blank never woke the lock: {error}")
+        })?;
+    test.test_args("watchInterval", &["0"])?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+
+    let logged = [failed, lit].map(events);
+    let fails = test.path("blank-fails");
+    write(&fails, "")?;
+    ensure!(test.lock("lock")? == "ok");
+    let blanked = failing_lock()?;
+    ensure!(
+        blanked == 3,
+        "a display left on by the lock's blank is blanked twice more: {blanked} blanks"
+    );
+    ensure!(
+        events(failed) == logged[0] + 1 && events(lit) == logged[1],
+        "one line for the failed blank, and no wake line"
+    );
+
+    // Read off, then lit from outside: a wake, as before.
+    unlink(&fails)?;
+    write(&test.path("dpms"), "off")?;
+    reads(2.0)?;
+    let woken = wakes();
+    write(&test.path("dpms"), "on")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    ensure!(
+        events(lit) == logged[1] + 1,
+        "the outside light's wake line"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+
+    // The next lock logs its own failed blank, and blanks twice more again.
+    write(&fails, "")?;
+    ensure!(test.lock("lock")? == "ok");
+    let blanked = failing_lock()?;
+    ensure!(
+        blanked == 3 && events(failed) == logged[0] + 2,
+        "a new lock: {blanked} blanks, {} failed-blank lines",
+        events(failed) - logged[0]
+    );
+
+    // A resume after the blanks ran out, the display still lit: that is the
+    // resume's, not the lock's blank failing. One wake, the resume's run-up,
+    // and no further blank.
+    let (woken, blanked) = (wakes(), blanks());
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    test.test("sleepGap")?;
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))
+        .map_err(|error| {
+            format!(
+                "a display lit at a resume after the blanks ran out never woke the lock: {error}"
+            )
+        })?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "the resume's run-up after the blanks ran out: {state}"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        wakes() == woken + 1 && blanks() == blanked && !on(&display()?, "blanked")?,
+        "one wake and no further blank after the resume"
+    );
+    unlink(&fails)?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: a display left on by the lock's own blank is no wake: two more blanks at most and one line per lock; read off and lit later, or lit at a resume, it wakes the lock"
+    );
+    Ok(())
+}
+
+/// The display watch does not read while the lock's own blank or wake runs,
+/// as those change the display themselves: a display-off step held for
+/// three watch intervals, and a wake held with a blank waiting for it,
+/// bring no read and no failed-blank line. Once they end, the blank's own
+/// read comes as usual.
+fn display_watch_waits(test: &Test) -> R {
+    let display = || test.test_json("displayCommands");
+    let log = test.path("runtime.log");
+    let failed_lines = || {
+        fs::read_to_string(&log)
+            .map(|text| {
+                text.lines()
+                    .filter(|line| line.contains("blank: display still lit after the lock's blank"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    // Three of the watch's intervals with no read and the watch stopped.
+    let held = |what: &str| -> R {
+        let state = display()?;
+        let (reads, ticks) = (num(&state, "displayReads")?, num(&state, "watchTicks")?);
+        ensure!(
+            !on(&state, "displayWatched")?,
+            "the display watch runs while {what}: {state}"
+        );
+        test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 3.0))?;
+        let state = display()?;
+        ensure!(
+            num(&state, "displayReads")? == reads && !on(&state, "displayWatched")?,
+            "the display watch read while {what}: {state}"
+        );
+        Ok(())
+    };
+    // The blank done and its own read made: the display watch runs again.
+    let read_after = |reads: f64| -> R {
+        test.wait_for(|_| {
+            let state = display()?;
+            Ok(!on(&state, "blank")?
+                && on(&state, "displayWatched")?
+                && num(&state, "displayReads")? > reads)
+        })
+        .map(drop)
+    };
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+    let failed = failed_lines();
+
+    // The countdown's blank, its display-off step held (within the blank's
+    // 3 s deadline here).
+    let hold = test.path("blank-hold");
+    write(&hold, "")?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    test.wait_for(|_| {
+        let state = display()?;
+        Ok(on(&state, "blank")? && on(&state, "blanked")?)
+    })?;
+    let reads = num(&display()?, "displayReads")?;
+    held("the lock's blank runs")?;
+    unlink(&hold)?;
+    read_after(reads)?;
+
+    // A wake held, with a blank waiting for it.
+    let (hang, pid) = (test.path("wake-hang"), test.path("wake-pid"));
+    if pid.exists() {
+        unlink(&pid)?;
+    }
+    write(&hang, "")?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(pid.exists() && on(&display()?, "wake")?))?;
+    let state = test.test_json("blankNow")?;
+    ensure!(
+        on(&state, "wake")?
+            && !on(&state, "blank")?
+            && on(&state, "blankQueued")?
+            && on(&state, "blanked")?,
+        "the blank waits for the wake: {state}"
+    );
+    let reads = num(&state, "displayReads")?;
+    held("the lock's wake runs, with a blank waiting for it")?;
+    unlink(&hang)?;
+    let _ = Command::new("kill").arg(read(&pid)?.trim()).status();
+    read_after(reads)?;
+    ensure!(
+        failed_lines() == failed,
+        "a held blank or wake was taken for a failed blank"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: the display watch does not read while the lock's own blank or wake runs (a held display-off step, a held wake with a blank waiting), and then reads the blank as usual"
+    );
+    Ok(())
+}
+
+/// Lock Studio's launcher entry: the Service runs the helper's
+/// `studio ensure` once, 20 s after the shell starts, in the shell's data
+/// home, and reports its action.
+fn launcher(test: &Test) -> R {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut state = test.status()?;
+    while text(&state, "launcher")?.is_empty() && Instant::now() < deadline {
+        ms(250);
+        state = test.status()?;
+    }
+    let entry = test.path(".local/share/applications/foamy-lock-studio.desktop");
+    ensure!(
+        text(&state, "launcher")? == "installed" && entry.is_file(),
+        "the launcher entry: {}, {} is a file: {}",
+        state["launcher"],
+        entry.display(),
+        entry.is_file()
+    );
+    println!("PASS: the Lock Studio launcher entry is installed in the shell's data home");
     Ok(())
 }
 
@@ -2763,113 +3427,38 @@ fn probe_deadlines(test: &Test) -> R {
 mod tests {
     use super::*;
 
-    const SERVICE: &str = "import Quickshell.Wayland
-Item {
-  id: root
-  readonly property bool locked: lockRequested
-  WlSessionLock {
-    WlSessionLockSurface {
-      LockView {
-      }
-    }
-  }
-  IdleMonitor {
-  }
-  PamContext { config: \"/etc/pam.d/omarchy-lock-password\" }
-  PamContext { config: \"/etc/pam.d/omarchy-lock-fingerprint\" }
-  PanelWindow {
-    anchors {
-      top: true
-      bottom: true
-      left: true
-      right: true
-    }
-    WlrLayershell.layer: WlrLayer.Overlay
-    exclusionMode: ExclusionMode.Ignore
-      WlrLayershell.deeper: kept
-    LockView { }
-  }
-  function screens() { var screens = Quickshell.screens || [] }
-  readonly property int weatherPollMs: 900000
-  readonly property int weatherRetryMs: 10000
-  readonly property var wakeDeadline: [\"timeout\", \"--kill-after=1s\", \"15s\"]
-  readonly property var blankDeadline: [\"timeout\", \"--kill-after=1s\", \"10s\"]
-  readonly property var identityDeadline: [\"timeout\", \"--kill-after=1s\", \"5s\"]
-  readonly property var fingerprintProbeDeadline: [\"timeout\", \"--kill-after=1s\", \"10s\"]
-  readonly property var posterProbeCommand: FoamyNative.command(FoamyNative.localPath(Qt.resolvedUrl(\".\")), \"foamy-lock-helper\", [\"video-probe\"])
-  Process {
-    command: [\"timeout\", \"--kill-after=1s\", \"65s\"].concat(root.posterProbeCommand)
-  }
-}
-";
-
+    /// The real Service.qml still has every pattern the runtime patches (so
+    /// `--fast` sees the drift the full suite would), and the patched copy
+    /// reaches nothing of the session: no session lock, PAM, idle monitor,
+    /// layer shell, host PAM file or Hyprland IPC for the display watch.
     #[test]
     fn service_patch() {
-        let patched = patch_service(SERVICE, Path::new("/tmp/pam")).unwrap();
-        assert!(patched.starts_with("import \"mocks\" as Mock\n"));
-        assert!(patched.contains("property alias testResume: fingerprintResumeTimer\n"));
-        assert!(patched.contains("locked: testStaleLocked || lockRequested"));
-        assert!(patched.contains("weatherPollMs: 2500") && patched.contains("weatherRetryMs: 200"));
-        assert!(
-            patched.contains(r#"wakeDeadline: ["timeout", "--kill-after=1s", "3s"]"#)
-                && patched.contains(r#"blankDeadline: ["timeout", "--kill-after=1s", "3s"]"#)
-                && patched.contains(r#"identityDeadline: ["timeout", "--kill-after=1s", "2s"]"#)
-                && patched
-                    .contains(r#"fingerprintProbeDeadline: ["timeout", "--kill-after=1s", "2s"]"#)
-        );
-        assert!(patched.contains("command: root.testPosterUnstartable ? ["));
-        assert!(patched.contains("root.home + \"/fake-video-probe\"]"));
-        assert_eq!(
-            patched
-                .matches("Mock.PamContext { config: \"/tmp/pam\" }")
-                .count(),
-            2
-        );
-        assert_eq!(patched.matches("Mock.LockView {").count(), 2);
-        assert_eq!(patched.matches("  Mock.IdleMonitor {").count(), 1);
-        assert!(patched.contains("property alias testInputIdle: lockInputMonitor\n"));
-        assert!(
-            patched
-                .contains("  Rectangle {\n    width: 800; height: 600\n      WlrLayershell.deeper")
-        );
-        assert!(!patched.contains("exclusionMode") && !patched.contains("WlrLayer.Overlay"));
-        assert!(patched.contains("[{ name: \"fixture\", width: 1920, height: 1080 }]"));
-        let error = patch_service(
-            &SERVICE.replace("PanelWindow", "Window"),
+        let real = read(&app::plugin_root().join("Service.qml")).unwrap();
+        let patched = patch_service(&real, Path::new("/tmp/pam")).unwrap();
+        for real_only in [
+            "import Quickshell.Wayland",
+            "WlSessionLock",
+            "PanelWindow",
+            "WlrLayer",
+            "ExclusionMode",
+            "/etc/pam.d/",
+            "hyprlandSession ? Hyprland : null",
+        ] {
+            assert!(!patched.contains(real_only), "{real_only} is left");
+        }
+        for mocked in ["PamContext {", "IdleMonitor {", "LockView {"] {
+            assert_eq!(
+                patched.matches(mocked).count(),
+                patched.matches(&format!("Mock.{mocked}")).count(),
+                "a {mocked} outside the mocks"
+            );
+        }
+        assert_eq!(patched.matches("Mock.PamContext {").count(), 2);
+        assert_eq!(patched.matches("Mock.SessionLock {").count(), 1);
+        let drifted = patch_service(
+            &real.replace("  PanelWindow {", "  Window {"),
             Path::new("/tmp/pam"),
         );
-        assert!(error.unwrap_err().contains("PanelWindow"));
-    }
-
-    #[test]
-    fn python_truthiness() {
-        for value in [
-            json!(null),
-            json!(false),
-            json!(0),
-            json!(""),
-            json!([]),
-            json!({}),
-        ] {
-            assert!(!truthy(&value), "{value}");
-        }
-        for value in [
-            json!(true),
-            json!(1),
-            json!("x"),
-            json!([0]),
-            json!({"a": 0}),
-        ] {
-            assert!(truthy(&value), "{value}");
-        }
-    }
-
-    #[test]
-    fn dotted_paths() {
-        let value = json!({"settings": {"blankAfterSec": null, "timeFormat": "12h"}});
-        assert!(at(&value, "settings.blankAfterSec").unwrap().is_null());
-        assert_eq!(text(&value, "settings.timeFormat").unwrap(), "12h");
-        assert!(at(&value, "settings.missing").is_err());
-        assert!(num(&value, "settings.timeFormat").is_err());
+        assert!(drifted.unwrap_err().contains("PanelWindow"));
     }
 }

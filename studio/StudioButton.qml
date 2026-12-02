@@ -70,7 +70,7 @@ Rectangle {
       text: button.text
       textFormat: Text.PlainText
       elide: Text.ElideRight
-      color: button.primary ? FoamyPalette.onAccent : FoamyPalette.text
+      color: button.primary ? FoamyPalette.accentInk : FoamyPalette.text
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.body
       font.weight: button.primary ? Font.DemiBold : Font.Normal
@@ -84,7 +84,7 @@ Rectangle {
       textFormat: Text.PlainText
       elide: Text.ElideRight
       horizontalAlignment: button.horizontalAlignment === Text.AlignHCenter ? Text.AlignLeft : Text.AlignRight
-      color: button.primary ? FoamyPalette.onAccent : FoamyPalette.mutedText
+      color: button.primary ? FoamyPalette.accentInk : FoamyPalette.mutedText
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.bodySmall
     }

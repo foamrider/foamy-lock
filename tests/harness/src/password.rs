@@ -2,9 +2,11 @@
 //! mouse events (password.qml), and paste through kit/clipboard.sh against a
 //! wl-paste stand-in on PATH. The editor stays read-only (Qt never reads the
 //! clipboard on a change), typing and editing keys, Ctrl+V, Shift+Insert
-//! and middle-click paste, an endless and a stalled clipboard, a reply that
-//! arrives after an edit, and authentication starting mid-read (the read
-//! stops, and its wl-paste, which ignores TERM, must be gone).
+//! and middle-click paste, an endless clipboard, a reply that arrives after
+//! an edit or Escape, authentication starting mid-read (the reply never
+//! lands), and a cancelled read whose wl-paste ignores TERM: kit/clipboard.sh
+//! must kill the whole read, so that wl-paste is gone. The kit's own tests
+//! cover its 2 s deadline.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -25,12 +27,11 @@ if [[ ${0##*/} == clipboard-fixture ]]; then
   exit 0
 fi
 mode=$(<"$state")
-printf '%s' "$$" >"$state.pid"
 printf '%s ' "$@" >"$state.args"
+printf '%s' "$$" >"$state.pid"
 case $mode in
   stream) while :; do printf '%4096s' ''; done ;;
-  stall) exec sleep 30 ;;
-  ignore) trap '' TERM; exec sleep 30 ;;
+  ignore) trap '' TERM; sleep 1.5; : >"$state.late"; exec sleep 30 ;;
   delayed) sleep 0.4; printf late ;;
   emoji) printf 'a\xf0\x9f\x98\x80b' ;;
   *) printf s3cret ;;
@@ -136,6 +137,15 @@ fn run_host(name: &str, shell: &Path) -> Result<(), String> {
             base.display()
         ));
     }
+    // The cancelled read's wl-paste ignores TERM: only a kill of the whole
+    // read ends it before its 30 s sleep. Left running, it writes
+    // clipboard-mode.late after 1.5 s, before the kit's 2 s deadline.
+    if state.with_extension("late").exists() {
+        return Err(format!(
+            "the cancelled paste's read kept running past the cancel; log: {}",
+            base.display()
+        ));
+    }
     let pids: Vec<&str> = output
         .lines()
         .filter_map(|line| {
@@ -143,7 +153,11 @@ fn run_host(name: &str, shell: &Path) -> Result<(), String> {
                 .map(|(_, pid)| pid.trim())
         })
         .collect();
-    if pids.len() != 1 || !pids[0].bytes().all(|b| b.is_ascii_digit()) || !gone(pids[0]) {
+    if pids.len() != 1
+        || pids[0].is_empty()
+        || !pids[0].bytes().all(|b| b.is_ascii_digit())
+        || !gone(pids[0])
+    {
         return Err(format!(
             "the cancelled paste's wl-paste is still running ({pids:?}); log: {}",
             base.display()

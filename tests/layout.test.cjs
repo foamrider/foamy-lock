@@ -153,12 +153,7 @@ test('every style is accepted on its own element and only there', () => {
 test('every new background key, decoration and tint is accepted', () => {
   for (const source of Layout.BACKGROUND_SOURCES.filter(s => s !== 'picture'))
     assert.ok(Layout.parseLook({background: {source}}).valid, source)
-  // An older look's decoration still reads, as its shapes (tests/shapes.test.cjs).
-  for (const decor of Layout.DECORATIONS) {
-    const result = Layout.parseLook({background: {decor}})
-    assert.ok(result.valid, decor)
-    assert.deepEqual(result.look.background.shapes, Layout.template(decor), decor)
-  }
+  // An older look's decoration: see tests/shapes.test.cjs.
   for (const tint of Layout.GLASS_TINTS) assert.equal(Layout.parseLook({glass: {tint}}).look.glass.tint, tint)
   // A preset's own glass merges under the user's.
   assert.deepEqual(Layout.parseLook({preset: 'neon', glass: {opacity: 0.5}}).look.glass, {opacity: 0.5, tint: 'accent'})
