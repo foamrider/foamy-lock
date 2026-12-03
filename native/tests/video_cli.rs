@@ -499,8 +499,11 @@ fn a_conversion_can_be_cancelled_and_one_runs_at_a_time() {
         json!({"ok": false, "error": "busy"})
     );
     let asked = Instant::now();
-    // SAFETY: kill(2) on our own child.
-    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&child),
+        rustix::process::Signal::TERM,
+    )
+    .unwrap();
     let mut rest = String::new();
     std::io::Read::read_to_string(&mut stdout, &mut rest).unwrap();
     let status = child.wait().unwrap();
