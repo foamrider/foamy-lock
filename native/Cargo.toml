@@ -12,9 +12,12 @@ foamy-helper = { path = "../kit/rust/foamy-helper", features = ["sandbox", "tls"
 # The one JSON request and reply.
 serde_json = "1"
 # openat/fstat/mkdir without following symlinks, getrandom, PR_SET_PDEATHSIG,
-# the signal pipe.
-rustix = { version = "1.1", default-features = false, features = ["std", "fs", "pipe", "process", "rand"] }
-# Signal mask and sigtimedwait for the cancel/deadline thread, close_range.
+# setsid, the signal pipe and its poll (event) in the cancel/deadline thread,
+# SIGTERM to a child in the tests.
+rustix = { version = "1.1", default-features = false, features = ["std", "event", "fs", "pipe", "process", "rand"] }
+# The signal handler, sigaction and the signal mask for the cancel/deadline
+# thread, close_range and its fcntl fallback, getpwuid_r, open(2) flag and
+# errno constants.
 libc = "0.2.153"
 # Content-addressed thumbnail names; pure Rust (Graviola's SHA-256 would need AVX).
 sha2 = { version = "0.10", default-features = false }
