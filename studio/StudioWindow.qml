@@ -1865,7 +1865,7 @@ FocusScope {
     objectName: "studioLoginDialog"
     visible: studio.loginAsked !== ""
     title: studio.loginAsked === "restore" ? FoamyI18n.t("studio.login.ask.restore.title") : FoamyI18n.t("studio.login.copy")
-    body: studio.loginAsked === "restore" ? FoamyI18n.t("studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root") : studio.loginAsked === "copy" ? studio.loginCopyBody() : ""
+    body: studio.loginAsked === "restore" ? FoamyI18n.t(lockLogin.sectionState === "greetd" ? "studio.login.ask.restore.bodyGreetd" : "studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root") : studio.loginAsked === "copy" ? studio.loginCopyBody() : ""
     onDismissed: studio.answerLogin(false)
 
     FoamyButton {

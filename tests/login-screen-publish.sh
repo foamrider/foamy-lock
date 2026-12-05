@@ -301,6 +301,51 @@ case_restore() {
   expect ok
 }
 
+# A switch to greetd can leave only the old SDDM drop-in on disk.
+case_restore_without_sddm() {
+  new_root restore-without-sddm
+  stage
+  ln -sfn /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
+  rmdir -- "$themes" "${themes%/*}"
+  printf '%s\n' "$expected_dropin" >"$dropin"
+  jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": true}' <<<"$(status)" >/dev/null \
+    || fail "status did not offer the remaining drop-in for restore"
+  local before
+  before=$(system_state)
+  at_pause() {
+    # A concurrent copy after SDDM is installed again must wait for restore.
+    mkdir -p -- "$themes"
+    publish publish "$stage_dir"
+    expect BUSY
+    rmdir -- "$themes" "${themes%/*}"
+  }
+  publish_term_at restore-dropin restore
+  expect TIMEOUT
+  [[ $(system_state) == "$before" ]] || fail "interrupted restore changed the old drop-in"
+
+  ln -s "$root/missing-sddm" "${themes%/*}"
+  publish restore
+  expect IO
+  [[ -L ${themes%/*} && -f $dropin ]] || fail "restore changed a path with a symlink ancestor"
+  unlink -- "${themes%/*}"
+
+  printf '# edited\n' >>"$dropin"
+  before=$(system_state)
+  publish restore
+  expect NOT_OURS
+  [[ $(system_state) == "$before" ]] || fail "restore changed an edited drop-in"
+
+  printf '%s\n' "$expected_dropin" >"$dropin"
+  publish restore
+  expect ok
+  [[ ! -e $dropin && ! -e ${themes%/*} ]] || fail "drop-in remains or SDDM folders recreated"
+  jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": false}' <<<"$(status)" >/dev/null \
+    || fail "status after restore: $(status)"
+  [[ -z $(find "$confd" -mindepth 1 -print -quit) ]] || fail "restore left temporary files"
+  publish restore
+  expect ok
+}
+
 # A symlink is read with the user's rights: one to a file with the listed
 # content is copied as a plain file; one to other content or to a file the
 # user can't read is refused.
@@ -812,7 +857,7 @@ case_busy() {
 }
 
 cases=(good_publish theme_conf_escapes second_publish_replaces missing_config_folder largest_background
-  leftovers_removed restore symlink_same_content symlink_other_content symlink_unreadable file_mismatch
+  leftovers_removed restore restore_without_sddm symlink_same_content symlink_other_content symlink_unreadable file_mismatch
   bad_manifest bad_snapshot bad_arguments not_ours failure_after_swap restore_rollback restore_leftover
   interrupted_recovered deadline term_after_rename rollback_exchange_fails rescue_kept restore_rollback_fails
   untrusted_folder busy)

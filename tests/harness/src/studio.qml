@@ -1196,6 +1196,47 @@ Item {
         }
       },
       {
+        // Omarchy 4.6 replaced SDDM with greetd's login screen: the page
+        // says Lock Studio can't copy to it, offers no Copy, and a copy made
+        // while SDDM was in use (its theme folder) can still be removed.
+        name: "login: under greetd, no Copy, and an SDDM copy left behind can be removed",
+        wait: 0,
+        run: function (next) {
+          sh('cd "$1/etc/systemd/system"; mv display-manager.service dm.away; ln -s /usr/lib/systemd/system/greetd.service display-manager.service; mkdir -p "$2"; : > "$2/Main.qml"', [systemRoot, theme()], function () {
+            login.refresh()
+            waitFor(function () {
+              return loginIdle() && login.sectionState === "greetd" && login.status.managed.theme
+            }, function () {
+              return "greetd, the folder there: " + login.sectionState + " " + json(login.status)
+            }, function () {
+              var row = find(studio.library, "studioSceneLogin")
+              var restore = loginButton("studioLoginRestore")
+              expect(row.visible && row.detail === FoamyI18n.t("studio.login.detail.greetd"), "the row: " + row.detail)
+              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.greetd") && loginText("studioLoginManaged") === FoamyI18n.t("studio.login.managedGreetd"), "the state and the note: " + loginText("studioLoginState"))
+              expect(!loginButton("studioLoginCopy").visible && !login.canCopy && restore.visible && restore.enabled, "Remove, no Copy")
+              studio.askLogin("copy")
+              expect(studio.loginAsked === "", "no copy to ask for")
+              restore.clicked()
+              var dialog = find(studio, "studioLoginDialog")
+              expect(dialog.visible && dialog.body === FoamyI18n.t("studio.login.ask.restore.bodyGreetd") + "\n\n" + FoamyI18n.t("studio.login.ask.root"), "the restore dialog: " + dialog.body)
+              captureSizes("studio-login-greetd", function () {
+                studio.answerLogin(false)
+                confirmLogin("restore", "ok", function () {
+                  expectResult("done", "", FoamyI18n.t("studio.login.result.restore.done"))
+                  expect(login.sectionState === "greetd" && !restore.visible && loginText("studioLoginManaged") === "" && loginText("studioLoginState") === FoamyI18n.t("studio.login.state.greetd"), "removed, the page stays: " + login.sectionState)
+                  sh('test ! -e "$2"; cd "$1/etc/systemd/system"; rm display-manager.service; mv dm.away display-manager.service', [systemRoot, theme()], function () {
+                    login.refresh()
+                    waitFor(function () {
+                      return loginIdle() && login.sectionState === "not-installed"
+                    }, "SDDM again", next)
+                  })
+                })
+              })
+            })
+          })
+        }
+      },
+      {
         // The first copy (nothing installed, so no key watch runs): a look
         // applied while the publisher waits at its prompt is compared once
         // the copy is done, not shown as matching.

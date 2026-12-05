@@ -34,13 +34,20 @@ test('the stage limits and colour keys match stage.rs', () => {
   assert.match(stage, new RegExp(`MAX_HEIGHT: u32 = ${Login.MAX_HEIGHT};`))
   const statusRs = fs.readFileSync(path.join(__dirname, '../native/src/studio/login_screen/status.rs'), 'utf8')
   for (const state of Login.STATES) assert.ok(statusRs.includes(`"${state}"`), state)
+  for (const reason of Login.REASONS) assert.ok(statusRs.includes(`Some("${reason}")`), reason)
 })
 
 test('status replies become reports, and anything else is an error', () => {
   assert.deepEqual(plain(Login.statusReport(0, line(status()))), status())
   const installed = status({ state: 'installed', theme: 'foamy-lock', installed: { plugin: '1.2.0', hash: HASH } })
   assert.deepEqual(plain(Login.statusReport(0, 'noise\n' + line(installed))), installed)
-  assert.equal(Login.statusReport(0, line(status({ state: 'unavailable', reason: 'not-sddm', theme: '', themeSetIn: null }))).state, 'unavailable')
+  const unavailable = Login.statusReport(0, line(status({ state: 'unavailable', reason: 'not-sddm', theme: '', themeSetIn: null })))
+  assert.equal(unavailable.state, 'unavailable')
+  assert.equal(unavailable.reason, 'not-sddm')
+  const greetd = status({ state: 'unavailable', reason: 'greetd', theme: '', themeSetIn: null, managed: { theme: true, dropin: false } })
+  assert.deepEqual(plain(Login.statusReport(0, line(greetd))), greetd)
+  // Only an unavailable reply has a reason.
+  assert.equal(Login.statusReport(0, line(status())).reason, undefined)
   const long = Login.statusReport(0, line(status({ theme: 'x'.repeat(300) })))
   assert.equal(long.theme.length, 64)
   assert.ok(long.theme.endsWith('…'))
@@ -66,7 +73,10 @@ test('status replies become reports, and anything else is an error', () => {
     [0, line(status({ managed: undefined })), 'unexpected'], [0, line(status({ managed: null })), 'unexpected'],
     [0, line(status({ managed: { theme: true } })), 'unexpected'],
     [0, line(status({ managed: { theme: 'yes', dropin: false } })), 'unexpected'],
-    [0, line(['a']), 'unexpected']
+    [0, line(['a']), 'unexpected'],
+    [0, line(status({ state: 'unavailable' })), 'unexpected'],
+    [0, line(status({ state: 'unavailable', reason: 'gdm' })), 'unexpected'],
+    [0, line(status({ reason: 'greetd' })), 'unexpected']
   ]
   for (const [exit, text, code] of failures)
     assert.deepEqual(plain(Login.statusReport(exit, text)), { ok: false, code }, `${exit} ${text}`)
@@ -76,7 +86,10 @@ test('the section state follows status and the compared hash', () => {
   const installed = Login.statusReport(0, line(status({ state: 'installed', installed: { plugin: '1', hash: HASH } })))
   const cases = [
     [null, '', '', 'checking'], [null, 'IO', '', 'error'], [installed, 'IO', HASH, 'error'],
-    [Login.statusReport(0, line(status({ state: 'unavailable' }))), '', '', 'hidden'],
+    [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'not-sddm' }))), '', '', 'hidden'],
+    [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greeter-missing' }))), '', '', 'hidden'],
+    // Omarchy 4.6's greetd login screen: the page says why nothing is copied.
+    [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greetd' }))), '', '', 'greetd'],
     [Login.statusReport(0, line(status())), '', '', 'not-installed'],
     [installed, '', '', 'installed'], [installed, '', HASH, 'current'], [installed, '', 'b'.repeat(64), 'outdated'],
     [Login.statusReport(0, line(status({ state: 'overridden', installed: { plugin: '1', hash: HASH } }))), '', HASH, 'overridden'],
@@ -95,6 +108,8 @@ test('Remove is offered whenever Foamy\'s files are there, whatever SDDM uses', 
     ['not-installed', managed(false, true), true], ['not-installed', managed(true, true), true],
     ['current', installed, true], ['outdated', installed, true], ['installed', installed, true],
     ['overridden', managed(true, false), true], ['broken', managed(false, true), true],
+    // A copy made while SDDM was in use, left when greetd took over.
+    ['greetd', managed(false, false), false], ['greetd', managed(true, false), true], ['greetd', managed(false, true), true],
     // A failed or first check, or SDDM not in use: nothing to act on.
     ['error', installed, false], ['checking', null, false], ['hidden', managed(false, false), false]
   ]
@@ -298,6 +313,10 @@ test('the publisher\'s ok counts only when status agrees', () => {
   assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status({ managed: { theme: false, dropin: true } }))), ''), 'unconfirmed')
   assert.equal(Login.confirmed('restore', installed(HASH), ''), 'unconfirmed')
   assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status({ state: 'broken' }))), ''), 'unconfirmed')
+  // Under greetd, a removed SDDM copy leaves none of its files.
+  const greetd = managed => Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greetd', managed })))
+  assert.equal(Login.confirmed('restore', greetd({ theme: false, dropin: false }), ''), 'done')
+  assert.equal(Login.confirmed('restore', greetd({ theme: true, dropin: false }), ''), 'unconfirmed')
   assert.equal(Login.confirmed('restore', null, ''), 'unconfirmed')
 })
 

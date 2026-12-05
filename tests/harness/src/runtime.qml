@@ -233,6 +233,14 @@ ShellRoot {
       service.resumeFingerprint()
       return "ok"
     }
+    // omarchy-system-lid-open's `lock wake` right after a resume, before
+    // either timer fires: age both clocks and deliver the wake in one turn.
+    function wakeAfterSleep(): string {
+      blankGap()
+      watchSleepGap()
+      service.testResume.lastTickMs -= 10000
+      return service.testLockIpc.wake()
+    }
     function sleepGap(): string {
       service.testResume.lastTickMs -= 10000
       return "ok"
@@ -424,6 +432,10 @@ ShellRoot {
       shell.stock = Qt.createQmlObject('import qs.Commons; ShellIpc { target: "lock"; function status(): string { return "stock" } function lock(): string { return "stock" } function isLocked(): string { return "stock" } }', service, "StockLock")
       found.unregister(shell.stock)
       found.handlers.unshift(shell.stock)
+      // 4.6: a ShellIpc enables itself only while it leads its target, and
+      // checks that again when the registry's revision changes.
+      if (typeof found.touch === "function")
+        found.touch()
       return String(found.handlerFor("lock") === shell.stock)
     }
     function registryRoute(): string {

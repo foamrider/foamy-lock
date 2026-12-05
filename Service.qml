@@ -1037,7 +1037,7 @@ Item {
       idleBlankTimer.restart()
   }
 
-  function runWake() {
+  function runWake(runUpMs) {
     displayBlanked = false
     blankAfterWake = false
     if (blankProcess.running)
@@ -1045,9 +1045,26 @@ Item {
     if (!wakeProcess.running)
       wakeProcess.running = true
     if (lockRequested)
-      armBlankTimer()
+      armBlankTimer(runUpMs)
     resumeFingerprint()
     nudgeFingerprint()
+  }
+
+  // A wake that `lock wake` asks for: Omarchy 4.6's omarchy-system-lid-open
+  // when the lid opens (it lights the display itself unless the answer is
+  // "ok"). A full wake, as input is, but no sign of the user at the keyboard
+  // yet. Either the fingerprint resume timer or the lit screen's blank
+  // countdown can span sleep. Read them before the wake rearms the countdown.
+  function runRequestedWake() {
+    var now = Date.now()
+    var displaySlept = displayPowerWatch.running && FingerprintModel.spannedSleep(now - displayPowerWatch.lastSeenMs, displayPowerWatch.interval + displayPowerRead.interval)
+    if (displaySlept || (fingerprintResumeTimer.running && FingerprintModel.spannedSleep(now - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)))
+      noteResume()
+    var runUp = displaySlept ? idleBlankTimer.resumeMs : 0
+    if (!displaySlept && idleBlankTimer.running)
+      runUp = idleBlankTimer.spannedSleep() ? idleBlankTimer.resumeMs : idleBlankTimer.runUpMs
+    logEvent("wake: requested")
+    runWake(runUp)
   }
 
   // A keypress, touch, or cursor move is the user saying the reader is worth
@@ -1219,11 +1236,8 @@ Item {
       retryBlank()
       return
     }
-    var runUp = idleBlankTimer.running ? idleBlankTimer.runUpMs : 0
     logEvent("wake: display lit while blanked")
-    runWake()
-    if (runUp > 0)
-      armBlankTimer(runUp)
+    runWake(idleBlankTimer.running ? idleBlankTimer.runUpMs : 0)
   }
 
   // A failed or unreadable read changes nothing; the watch reads again.
@@ -2110,11 +2124,14 @@ Item {
     interval: Math.max(root.settings.blankAfterSec === null ? 30000 : root.settings.blankAfterSec * 1000, runUpMs)
     repeat: false
     property double armedAt: 0
+    function spannedSleep() {
+      return FingerprintModel.spannedSleep(Date.now() - armedAt, interval)
+    }
     onTriggered: {
       // A countdown frozen by suspend fires right after resume, which would
       // blank the freshly woken unlock screen under the user. Wall-clock time
       // exposes the gap: take a fresh run-up instead of blanking.
-      if (Date.now() - armedAt > interval + 2000) {
+      if (spannedSleep()) {
         root.armBlankTimer(resumeMs)
         return
       }
@@ -2417,8 +2434,8 @@ Item {
   // Keep the host IPC contract used by Omarchy lock and idle commands. On 4.5
   // FoamyIpc also registers with IpcRegistry, so omarchy-shell reaches this
   // over the shell socket, including omarchy-system-sleep-lock's pre-suspend
-  // poll. Only lock, isLocked, status, preview and hidePreview exist: nothing
-  // here can unlock.
+  // poll. Only lock, isLocked, wake, status, preview and hidePreview exist:
+  // nothing here can unlock.
   FoamyIpc {
     id: lockIpc
     target: "lock"
@@ -2437,6 +2454,17 @@ Item {
 
     function isLocked(): string {
       return root.currentlyLocked() ? "true" : "false"
+    }
+
+    // Omarchy 4.6's omarchy-system-lid-open: "ok" when the lock woke the
+    // display (and the reader, and its countdown blanks it again), anything
+    // else and the script runs omarchy-system-wake itself. Unlocked there is
+    // nothing of the lock's to wake.
+    function wake(): string {
+      if (!root.currentlyLocked())
+        return "unlocked"
+      root.runRequestedWake()
+      return "ok"
     }
 
     function status(): string {

@@ -231,6 +231,7 @@ pub fn quickshell_env(base: &Path, host_shell: &Path) -> Vec<(String, String)> {
         &home,
         &base.join("runtime"),
         &home.join(".config/omarchy/language"),
+        host_shell,
     );
     env.extend(
         [

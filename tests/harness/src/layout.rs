@@ -40,7 +40,7 @@ fn old_decoration() -> Result<String, String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut only: Option<String> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
