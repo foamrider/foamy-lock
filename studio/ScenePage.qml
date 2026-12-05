@@ -956,8 +956,11 @@ FocusScope {
             visible: scene.shapeKind === "box"
             text: FoamyI18n.t("studio.shape.padX")
             StepField {
+              editOwner: scene.shapeOwner
               objectName: "studioShapePadX"
               name: FoamyI18n.t("studio.shape.padX")
+              from: 0
+              to: LockLayout.SHAPE_LIMITS.pad.box.max
               value: scene.shapeKind === "box" ? scene.shapeValue("pad").x : 0
               onCommitted: function (v) {
                 scene.setShape("pad.x", v)
@@ -969,8 +972,11 @@ FocusScope {
             visible: scene.shapeKind === "box"
             text: FoamyI18n.t("studio.shape.padY")
             StepField {
+              editOwner: scene.shapeOwner
               objectName: "studioShapePadY"
               name: FoamyI18n.t("studio.shape.padY")
+              from: 0
+              to: LockLayout.SHAPE_LIMITS.pad.box.max
               value: scene.shapeKind === "box" ? scene.shapeValue("pad").y : 0
               onCommitted: function (v) {
                 scene.setShape("pad.y", v)
@@ -982,8 +988,11 @@ FocusScope {
             visible: scene.shapeKind === "panel"
             text: FoamyI18n.t("studio.shape.pad")
             StepField {
+              editOwner: scene.shapeOwner
               objectName: "studioShapePad"
               name: FoamyI18n.t("studio.shape.pad")
+              from: 0
+              to: LockLayout.SHAPE_LIMITS.pad.panel.max
               value: scene.shapeKind === "panel" ? scene.shapeValue("pad") : 0
               onCommitted: function (v) {
                 scene.setShape("pad", v)
@@ -1022,9 +1031,14 @@ FocusScope {
                 width: parent.width
                 spacing: FoamyStyle.gapSmall
                 StepField {
+                  editOwner: scene.shapeOwner + "/" + scene.boundUnit(boundRow.modelData)
                   objectName: "studioShapeSize-" + boundRow.modelData
                   visible: scene.boundUnit(boundRow.modelData) !== "off"
                   name: FoamyI18n.t("studio.shape." + boundRow.modelData)
+                  readonly property bool percent: scene.boundUnit(boundRow.modelData) === "screen"
+                  from: percent ? LockLayout.SHAPE_LIMITS.size.screen.min * 100 : LockLayout.SHAPE_LIMITS.size.px.min
+                  to: percent ? LockLayout.SHAPE_LIMITS.size.screen.max * 100 : LockLayout.SHAPE_LIMITS.size.px.max
+                  stepSize: percent ? 0.1 : 1
                   value: scene.boundValue(boundRow.modelData)
                   onCommitted: function (v) {
                     scene.setBound(boundRow.modelData, scene.boundUnit(boundRow.modelData), v)
@@ -1064,9 +1078,12 @@ FocusScope {
             visible: scene.shape !== null && (scene.shapeKind !== "box" || scene.shapeValue("stretch") === "across")
             text: FoamyI18n.t("studio.shape.inset")
             StepField {
+              editOwner: scene.shapeOwner
               objectName: "studioShapeInset"
               name: FoamyI18n.t("studio.shape.inset")
-              value: scene.shape ? scene.shapeValue("inset") : 0
+              from: 0
+              to: scene.shape ? LockLayout.SHAPE_LIMITS.inset[scene.shapeKind].max : 0
+              value: scene.shapeValue("inset") ?? 0
               onCommitted: function (v) {
                 scene.setShape("inset", v)
               }
@@ -1188,8 +1205,11 @@ FocusScope {
             visible: scene.shapeKind !== "frame" && scene.borderValue("width") > 0
             text: FoamyI18n.t("studio.shape.borderWidth")
             StepField {
+              editOwner: scene.shapeOwner
               objectName: "studioShapeBorderWidth"
               name: FoamyI18n.t("studio.shape.borderWidth")
+              from: 1
+              to: LockLayout.SHAPE_LIMITS.border.max
               value: scene.shape ? scene.borderValue("width") : 0
               onCommitted: function (v) {
                 if (v >= 1)
@@ -1234,6 +1254,10 @@ FocusScope {
   readonly property var shapes: look.background.shapes || []
   readonly property int shapeIndex: app && app.selectedShape >= 0 && app.selectedShape < shapes.length ? app.selectedShape : -1
   readonly property var shape: shapeIndex >= 0 ? shapes[shapeIndex] : null
+  // Shapes have no stored IDs. A slot survives edits to its properties, but
+  // a list change or a move can put another shape with the same value there.
+  property int shapeOrderRevision: 0
+  readonly property string shapeOwner: [app ? app.lookRevision : 0, shapeIndex, shapeKind, shapes.length, shapeOrderRevision].join("/")
   readonly property string shapeKind: shape ? shape.kind : ""
   readonly property var shapeDefaults: shape ? LockLayout.SHAPE_DEFAULTS[shape.kind] : ({})
   // A template that had no room, or "around" without a module ("" when none).
@@ -1293,6 +1317,7 @@ FocusScope {
     app.selectShape(at)
   }
   function moveShape(index, to) {
+    ++shapeOrderRevision
     commit(Draft.moveShape(app.draft, index, to))
     app.selectShape(to)
   }
@@ -1307,7 +1332,7 @@ FocusScope {
   }
   function boundValue(bound) {
     var unit = boundUnit(bound)
-    return unit === "off" ? 0 : unit === "px" ? shape.size[bound].px : Math.round(shape.size[bound].screen * 100)
+    return unit === "off" ? 0 : unit === "px" ? shape.size[bound].px : Math.round(shape.size[bound].screen * 1000) / 10
   }
   readonly property var boundStarts: ({
       min: {

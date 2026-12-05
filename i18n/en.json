@@ -77,6 +77,7 @@
   "studio.presetName.rename": "Rename",
   "studio.edited": "edited",
   "studio.undo": "Undo",
+  "studio.number.range": "Enter a value from %1 to %2 in steps of %3.",
   "studio.redo": "Redo",
   "studio.withKeys": "%1 (%2)",
   "studio.reset": "Reset",

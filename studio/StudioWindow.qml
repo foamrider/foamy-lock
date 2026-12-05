@@ -194,12 +194,17 @@ FocusScope {
     if (historyChanging)
       return
     previewDraft = null
-    setHistory(Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link)))
+    setHistory(Draft.push(history, Draft.carry(next, link === undefined ? Draft.linkOf(draft) : link)), link === undefined)
   }
   // True while commit(), undo() or redo() writes `history`.
   property bool historyChanging: false
-  function setHistory(next) {
+  // Edits rebuild the look's objects. Preserve inline drafts on ordinary edits;
+  // a preset, restore, undo or redo replaces the look they belonged to.
+  property int lookRevision: 0
+  function setHistory(next, keepOwners) {
     historyChanging = true
+    if (!keepOwners && next !== history)
+      ++lookRevision
     history = next
     historyChanging = false
   }
@@ -207,6 +212,8 @@ FocusScope {
   // Any change to the draft or its history (edits, undo, redo, presets):
   // written to disk a moment later; the header's last message is out of date.
   onHistoryChanged: {
+    if (!historyChanging)
+      ++lookRevision
     if (session !== "ready")
       return
     notice = null
@@ -656,7 +663,7 @@ FocusScope {
       var entry = op === "save" ? studio.applyAfterPreset : null
       studio.applyAfterPreset = null
       if (entry && report.saved) {
-        studio.history = Draft.relink(studio.history, request.id)
+        studio.setHistory(Draft.relink(studio.history, request.id), true)
         studio.applyEntry(entry)
         return
       }
