@@ -272,7 +272,10 @@ case_leftovers_removed() {
   # temporary drop-in.
   cp -a -- "$theme" "$themes/.foamy-lock.old-def456"
   printf '%s' "${expected_dropin:0:12}" >"$confd/.99-zz-foamy-lock.conf.Xy12Ab"
+  : >"$confd/.99-zz-foamy-lock.conf.Qw34Er"
+  cp -- "$dropin" "$confd/.99-zz-foamy-lock.conf.old-Ab12Cd"
   : >"$confd/.99-zz-foamy-lock.conf.old-Qw34Er"
+  head -c 12 -- "$dropin" >"$confd/.99-zz-foamy-lock.conf.old-Zz12Ab"
   # Not provably ours: kept. An admin's backup under a matching name, a
   # folder that isn't a complete theme, another hidden folder.
   printf '[Theme]\nCurrent=breeze\n' >"$confd/.99-zz-foamy-lock.conf.backup"
@@ -280,9 +283,11 @@ case_leftovers_removed() {
   stage '.timeFormat = "12h"'
   publish publish "$stage_dir"
   expect ok
+  [[ -f $confd/.99-zz-foamy-lock.conf.old-Qw34Er && ! -s $confd/.99-zz-foamy-lock.conf.old-Qw34Er ]] || fail "lost an empty edited backup"
+  cmp -s -- "$confd/.99-zz-foamy-lock.conf.old-Zz12Ab" <(head -c 12 -- "$dropin") || fail "lost a shortened backup"
   local left
   left=$(find "$themes" "$confd" -mindepth 1 -maxdepth 1 -name '.*' | sort | tr '\n' ' ')
-  [[ $left == "$confd/.99-zz-foamy-lock.conf.backup $themes/.foamy-lock.new-abc123 $themes/.other " ]] \
+  [[ $left == "$confd/.99-zz-foamy-lock.conf.backup $confd/.99-zz-foamy-lock.conf.old-Qw34Er $confd/.99-zz-foamy-lock.conf.old-Zz12Ab $themes/.foamy-lock.new-abc123 $themes/.other " ]] \
     || fail "left behind or removed: $left"
 }
 
@@ -336,12 +341,15 @@ case_restore_without_sddm() {
   [[ $(system_state) == "$before" ]] || fail "restore changed an edited drop-in"
 
   printf '%s\n' "$expected_dropin" >"$dropin"
+  local backup="$confd/.99-zz-foamy-lock.conf.old-Ab12Cd"
+  head -c 10 -- "$dropin" >"$backup"
   publish restore
   expect ok
   [[ ! -e $dropin && ! -e ${themes%/*} ]] || fail "drop-in remains or SDDM folders recreated"
+  cmp -s -- "$backup" <(printf '%.10s' "$expected_dropin") || fail "greetd cleanup lost an edited backup"
   jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": false}' <<<"$(status)" >/dev/null \
     || fail "status after restore: $(status)"
-  [[ -z $(find "$confd" -mindepth 1 -print -quit) ]] || fail "restore left temporary files"
+  [[ -z $(find "$confd" -mindepth 1 ! -path "$backup" -print -quit) ]] || fail "restore left temporary files"
   publish restore
   expect ok
 }

@@ -424,11 +424,11 @@ transaction() {
   # Whether the drop-in is exactly the one this publisher writes. Only call
   # it as a condition.
   dropin_ok() {
-    local text
-    [[ -f $dropin && ! -L $dropin ]] || return 1
-    (($(stat -c %s -- "$dropin") == ${#dropin_text})) || return 1
+    local path=${1:-$dropin} text
+    [[ -f $path && ! -L $path ]] || return 1
+    (($(stat -c %s -- "$path") == ${#dropin_text})) || return 1
     # The size matches, so a NUL (which bash drops) makes the text differ.
-    text=$(head -c $((${#dropin_text} + 1)) -- "$dropin" 2>/dev/null && printf x) || return 1
+    text=$(head -c $((${#dropin_text} + 1)) -- "$path" 2>/dev/null && printf x) || return 1
     [[ ${text%x} == "$dropin_text" ]]
   }
 
@@ -481,7 +481,7 @@ transaction() {
   theme_present=
   dropin_present=
   [[ ! -e $confd && ! -L $confd ]] || trusted_dir "$confd"
-  local leftover text
+  local leftover
   if [[ $mode == publish || -e $themes || -L $themes ]]; then
     # Older installed copies lock the themes directory for the whole transaction.
     lock_dir "$themes"
@@ -505,8 +505,8 @@ transaction() {
     fi
     context="cannot remove what an earlier run left behind"
     # Only what is provably this publisher's goes, under mktemp's names: a
-    # theme folder that passes theme_ok, a drop-in file whose text is ours
-    # or the start of it (a write cut short). Anything else stays; it is
+    # verified theme, complete drop-in backup, or interrupted staging write.
+    # Anything else stays; it is
     # hidden, and SDDM skips hidden entries. A rescue folder never goes:
     # it can be the only copy of a previous theme (see "Rescue folders").
     while IFS= read -r -d '' leftover; do
@@ -528,11 +528,17 @@ transaction() {
   if [[ -d $confd ]]; then
     context="cannot remove what an earlier run left behind"
     while IFS= read -r -d '' leftover; do
-      (($(stat -c %s -- "$leftover") <= ${#dropin_text})) || continue
-      text=$(head -c ${#dropin_text} -- "$leftover" && printf x) || continue
-      if [[ $dropin_text == "${text%x}"* ]]; then
-        rm -f -- "$leftover"
+      if [[ ${leftover##*/} == .99-zz-foamy-lock.conf.old-* ]]; then
+        # Old backups were complete when moved aside. A prefix means someone edited it.
+        dropin_ok "$leftover" || continue
+      else
+        # A staged write can be interrupted before its final byte.
+        local size
+        size=$(stat -c %s -- "$leftover") || continue
+        ((size <= ${#dropin_text})) || continue
+        cmp -s -n "$size" -- "$leftover" <(printf '%s' "$dropin_text") || continue
       fi
+      rm -f -- "$leftover"
     done < <(find "$confd" -mindepth 1 -maxdepth 1 -type f -uid "$EUID" -regextype posix-extended \
       -regex '.*/\.99-zz-foamy-lock\.conf\.(old-)?[A-Za-z0-9]{6}' -print0)
   fi

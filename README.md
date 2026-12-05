@@ -10,7 +10,7 @@ The screenshot uses synthetic account and media details and a neutral wallpaper.
 
 ## Install
 
-Requires Omarchy 4.5 (checked against 4.5.0), Omarchy's Quickshell build and the existing
+Requires Omarchy 4.5 or 4.6, Omarchy's Quickshell build and the existing
 `/etc/pam.d/omarchy-lock-password` service. Fingerprint unlock also requires
 Omarchy's fingerprint setup and an enrolled fingerprint. The plugin does not
 install or change PAM configuration. The layout uses Adwaita Sans, URW Gothic,
