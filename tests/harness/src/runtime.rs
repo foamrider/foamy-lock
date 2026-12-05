@@ -35,7 +35,7 @@ const PROBE_ERROR: &str = "D-Bus activation failed\n";
 
 /// Every command that could affect the desktop, replaced; identity probes
 /// also answer with test data. (name, script body after `#!/bin/sh`.)
-const COMMANDS: [(&str, &str); 9] = [
+const COMMANDS: [(&str, &str); 11] = [
     // FoamyPeerIpc's fallback for a target IpcRegistry can't run: recorded,
     // and answered as omarchy-shell answers a missing function.
     (
@@ -60,29 +60,85 @@ cat "$HOME/fingerprint-output" 2>/dev/null || echo no"#,
         "omarchy-hyprland-session-lock-stranded",
         "printf \"%s\\n\" \"$1\" > \"$HOME/stranded-parent\"\nexit \"$(cat \"$HOME/stranded-result\" 2>/dev/null || echo 1)\"",
     ),
-    // $HOME/wake-hang makes the wake hang (its pid in wake-pid);
-    // $HOME/blank-slow holds the display-off step for that many seconds,
-    // and $HOME/blank-hold holds it until the file is removed (either one's
-    // pid in blank-pid). $HOME/dpms is the fake compositor's DPMS state
-    // (mocks/Hyprland.qml): the wake turns the display on first, and the
+    // omarchy-system-wake as Omarchy ships it: display on, keyboard restore,
+    // the clamshell check, each step's status ignored. $HOME/wake-plan says
+    // what each run does, one line per run, taken in order (none: works):
+    // "exit127" ends at once with 127, as a missing command does;
+    // "hang-early" hangs before display on until its deadline kills it;
+    // "hang-restore" hangs in the keyboard restore, after display on;
+    // "hold-early" waits before display on until $HOME/wake-held is
+    // removed, "hold-dark" too and then runs as "dark"; "dark" runs every
+    // step, but display on has no effect. $HOME/wake-hang makes every
+    // keyboard restore hang (a hang's or hold's pid in wake-pid). $HOME/blank-slow holds the display-off step for that
+    // many seconds, and $HOME/blank-hold holds it until the file is removed
+    // (either one's pid in blank-pid). $HOME/dpms is the fake compositor's
+    // DPMS state (mocks/Hyprland.qml): display on lights it, and the
     // display-off step turns it off once it is done, unless
     // $HOME/blank-fails says that the step does not take effect.
+    // $HOME/keyboard is the keyboard backlight: the blank's first step
+    // turns it off, the wake's restore lights it. Blanks are counted as
+    // "omarchy-brightness-display" lines, display on as
+    // "omarchy-brightness-display on".
     (
         "omarchy-system-wake",
         r#"printf "%s\n" "omarchy-system-wake" >> "$HOME/calls"
-echo on > "$HOME/dpms"
-if [ -e "$HOME/wake-hang" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; fi"#,
+step=
+if [ -s "$HOME/wake-plan" ]; then step=$(head -n 1 "$HOME/wake-plan"); sed -i 1d "$HOME/wake-plan"; fi
+case $step in
+exit127) exit 127 ;;
+hang-early) sleep 60 & echo $! > "$HOME/wake-pid"; wait ;;
+hold-early) touch "$HOME/wake-held"; (while [ -e "$HOME/wake-held" ]; do sleep 0.05; done) & echo $! > "$HOME/wake-pid"; wait ;;
+hold-dark) touch "$HOME/wake-held"; (while [ -e "$HOME/wake-held" ]; do sleep 0.05; done) & echo $! > "$HOME/wake-pid"; wait
+FAKE_DISPLAY_ON_FAILS=1; export FAKE_DISPLAY_ON_FAILS ;;
+hang-restore) FAKE_RESTORE_HANGS=1; export FAKE_RESTORE_HANGS ;;
+dark) FAKE_DISPLAY_ON_FAILS=1; export FAKE_DISPLAY_ON_FAILS ;;
+esac
+omarchy-brightness-display on
+omarchy-brightness-keyboard restore
+omarchy-hyprland-monitor-clamshell >/dev/null 2>&1 || true"#,
     ),
     (
         "omarchy-brightness-keyboard",
-        r#"printf "%s\n" "omarchy-brightness-keyboard" >> "$HOME/calls""#,
+        r#"if [ "$1" = restore ]; then
+printf "%s\n" "omarchy-brightness-keyboard restore" >> "$HOME/calls"
+if [ -e "$HOME/wake-hang" ] || [ -n "$FAKE_RESTORE_HANGS" ]; then sleep 60 & echo $! > "$HOME/wake-pid"; wait; fi
+echo lit > "$HOME/keyboard"
+exit 0
+fi
+printf "%s\n" "omarchy-brightness-keyboard" >> "$HOME/calls"
+if [ "$1" = off ]; then echo off > "$HOME/keyboard"; fi"#,
     ),
     (
         "omarchy-brightness-display",
-        r#"printf "%s\n" "omarchy-brightness-display" >> "$HOME/calls"
+        r#"if [ "$1" = on ]; then
+printf "%s\n" "omarchy-brightness-display on" >> "$HOME/calls"
+if [ -z "$FAKE_DISPLAY_ON_FAILS" ]; then echo on > "$HOME/dpms"; fi
+exit 0
+fi
+printf "%s\n" "omarchy-brightness-display" >> "$HOME/calls"
 if [ -e "$HOME/blank-slow" ]; then sleep "$(cat "$HOME/blank-slow")" & echo $! > "$HOME/blank-pid"; wait; fi
 if [ -e "$HOME/blank-hold" ]; then (while [ -e "$HOME/blank-hold" ]; do sleep 0.05; done) & echo $! > "$HOME/blank-pid"; wait; fi
 if [ "$1" = off ] && [ ! -e "$HOME/blank-fails" ]; then echo off > "$HOME/dpms"; fi"#,
+    ),
+    // The lock's wake check, `hyprctl monitors all -j` (anything else fails,
+    // as hyprctl without a Hyprland session does): $HOME/monitors.json when
+    // the test gives one, else two monitors in use with $HOME/dpms's state.
+    // $HOME/check-hold holds it until removed. Each run is a "hyprctl
+    // monitors" line in $HOME/checks.
+    (
+        "hyprctl",
+        r#"if [ "$1 $2 $3" != "monitors all -j" ]; then exit 1; fi
+if [ -e "$HOME/check-hold" ]; then (while [ -e "$HOME/check-hold" ]; do sleep 0.05; done) & wait; fi
+printf "%s\n" "hyprctl monitors" >> "$HOME/checks"
+if [ -e "$HOME/monitors.json" ]; then cat "$HOME/monitors.json"; [ ! -e "$HOME/monitor-query-error" ]; exit $?; fi
+lit=true
+if [ "$(cat "$HOME/dpms" 2>/dev/null)" = off ]; then lit=false; fi
+printf '[{"name":"DP-1","disabled":false,"dpmsStatus":%s},{"name":"DP-2","disabled":false,"dpmsStatus":%s}]\n' "$lit" "$lit""#,
+    ),
+    // The wake's last step: recorded, never the real one.
+    (
+        "omarchy-hyprland-monitor-clamshell",
+        r#"printf "%s\n" "omarchy-hyprland-monitor-clamshell" >> "$HOME/calls""#,
     ),
 ];
 
@@ -142,6 +198,7 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testLockIpc: lockIpc
   property alias testWake: wakeProcess
   property alias testBlank: blankProcess
+  property alias testDisplayCommands: displayCommands
   property alias testIdleBlank: idleBlankTimer
   property alias testInputIdle: lockInputMonitor
   property alias testDisplayWatch: displayPowerWatch
@@ -152,6 +209,7 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
   property alias testPoster: posterProc
   property alias testWallpaperProbe: wallpaperProbeProc
   property bool testPosterUnstartable: false
+  property bool testWakeUnstartable: false
   property bool testNoScreens: false
   property alias testFingerprintReach: fingerprintReachTimer
   property bool testStaleLocked: false";
@@ -188,6 +246,12 @@ fn patch_service(service: &str, pam: &Path) -> R<String> {
         (
             r#"readonly property var posterProbeCommand: FoamyNative.command(FoamyNative.localPath(Qt.resolvedUrl(".")), "foamy-lock-helper", ["video-probe"])"#,
             r#"readonly property var posterProbeCommand: ["bash", "-c", "exec \"$0\" video-probe", root.home + "/fake-video-probe"]"#,
+        ),
+        // A wake that can't start (no exited(), only `running` going false),
+        // switched on by testWakeUnstartable.
+        (
+            r#"    command: root.wakeDeadline.concat(["bash", "-c", "omarchy-system-wake"])"#,
+            r#"    command: root.testWakeUnstartable ? [root.home + "/no-such-command"] : root.wakeDeadline.concat(["bash", "-c", "omarchy-system-wake"])"#,
         ),
         // A poster probe that can't start (no exited(), only `running` going
         // false), switched on by testPosterUnstartable.
@@ -600,24 +664,19 @@ impl Test {
         self.test_json("wallpaperRefresh")
     }
 
-    /// Wait until no display command runs or waits to run again (every
-    /// re-run goes through blankQueued, wakeAfterBlank or wakeQueued), so
-    /// none can start later on its own.
+    /// Wait until no display command runs or waits to run again (a re-run
+    /// waits while the commands are unsettled), so none can start later on
+    /// its own.
     #[track_caller]
     fn display_settled(&self) -> R<Value> {
         let caller = Location::caller().line();
         let mut last = Value::Null;
         self.wait_for(|_| {
             last = self.test_json("displayCommands")?;
-            Ok([
-                "wake",
-                "blank",
-                "blankQueued",
-                "wakeAfterBlank",
-                "wakeQueued",
-            ]
-            .iter()
-            .all(|flag| !truthy(&last[*flag])))
+            Ok(["wake", "blank", "unsettled"]
+                .iter()
+                .all(|flag| !truthy(&last[*flag]))
+                && last["phase"] == "idle")
         })
         .map_err(|error| {
             format!("runtime.rs:{caller}: display commands never settled ({error})")
@@ -696,6 +755,8 @@ fn scenarios(test: &Test) -> R {
     fingerprint(test)?;
     stranded(test)?;
     display_commands(test)?;
+    wake_recovery(test)?;
+    wake_request_boundaries(test)?;
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
     blank_after_outside_light(test)?;
@@ -2182,13 +2243,16 @@ fn settings_and_password(test: &Test) -> R {
             && *at(&state, "avatarRenderPath")? == "",
         "{state}"
     );
-    let blanked =
-        || fs::read_to_string(&calls).is_ok_and(|text| text.contains("omarchy-brightness-display"));
+    // A blank's display-off line (a wake's display on is "… on").
+    let blanked = || {
+        fs::read_to_string(&calls)
+            .is_ok_and(|text| text.lines().any(|line| line == "omarchy-brightness-display"))
+    };
     let deadline = Instant::now() + Duration::from_secs(3);
     while !blanked() && Instant::now() < deadline {
         ms(50);
     }
-    ensure!(read(&calls)?.contains("omarchy-brightness-display"));
+    ensure!(blanked());
     ensure!(
         on(&test.status()?, "secure")?,
         "blanking must not unlock the session"
@@ -2483,9 +2547,10 @@ fn display_commands(test: &Test) -> R {
         }
     }
 
-    // A wake that hangs.
+    // A wake that hangs (in its keyboard restore, once): its deadline stops
+    // it with what it started, and as a failed wake it runs once more.
     let hang = test.path("wake-hang");
-    write(&hang, "")?;
+    write(&test.path("wake-plan"), "hang-restore\n")?;
     let before = wakes();
     test.test("wake")?;
     test.wait_for(|_| {
@@ -2493,16 +2558,20 @@ fn display_commands(test: &Test) -> R {
     })?;
     ensure!(alive("wake-pid")?, "the hung wake is running");
     let started = Instant::now();
-    test.wait_for(|_| Ok(!running("wake")?))?;
+    test.wait_for(|_| Ok(!alive("wake-pid")?))?;
     ensure!(
         started.elapsed() < Duration::from_millis(5000),
         "the wake deadline stops it: {:?}",
         started.elapsed()
     );
-    test.wait_for(|_| Ok(!alive("wake-pid")?))?;
-    unlink(&hang)?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2 && !on(&state, "blanked")?,
+        "the hung wake runs once more: {} wakes, {state}",
+        wakes() - before
+    );
     test.test("wake")?;
-    test.wait_for(|_| Ok(wakes() == before + 2 && !running("wake")?))?;
+    test.wait_for(|_| Ok(wakes() == before + 3 && !running("wake")?))?;
     ensure!(!on(&test.test_json("displayCommands")?, "blanked")?);
 
     // A blank that hangs.
@@ -2548,7 +2617,9 @@ fn display_commands(test: &Test) -> R {
         wakes() - before
     );
 
-    // A blank after that wake, still during the first blank: no wake again.
+    // A blank after that wake, still during the first blank: no wake again,
+    // and the later blank runs once the first ends, as the wake's keyboard
+    // restore came after the first blank's keyboard off.
     unlink(&test.path("blank-pid"))?;
     write(&hold, "")?;
     let before = wakes();
@@ -2564,10 +2635,18 @@ fn display_commands(test: &Test) -> R {
     );
     unlink(&hold)?;
     let state = test.display_settled()?;
+    let lights = (
+        read(&test.path("dpms"))?.trim().to_string(),
+        read(&test.path("keyboard"))?.trim().to_string(),
+    );
     ensure!(
-        wakes() == before + 1 && on(&state, "blanked")?,
-        "a later blank stands: {} wakes, {state}",
-        wakes() - before
+        wakes() == before + 1
+            && on(&state, "blanked")?
+            && displays() == blanks + 2
+            && lights == ("off".to_string(), "off".to_string()),
+        "a later blank stands: {} wakes, {} blanks, {lights:?}, {state}",
+        wakes() - before,
+        displays() - blanks
     );
 
     // A blank while a wake runs waits for it: the wake's keyboard restore
@@ -2587,7 +2666,11 @@ fn display_commands(test: &Test) -> R {
     test.wait_for(|_| Ok(test.path("wake-pid").exists() && running("wake")?))?;
     let state = test.test_json("blankNow")?;
     ensure!(
-        on(&state, "wake")? && !on(&state, "blank")? && on(&state, "blankQueued")?,
+        on(&state, "wake")?
+            && !on(&state, "blank")?
+            && on(&state, "unsettled")?
+            && *at(&state, "wanted")? == "blank"
+            && *at(&state, "phase")? == "settling",
         "the blank waits for the wake: {state}"
     );
     ensure!(displays() == blanks, "no display off while the wake runs");
@@ -2602,7 +2685,7 @@ fn display_commands(test: &Test) -> R {
     let blanks = displays();
     test.test("wake")?;
     test.wait_for(|_| Ok(test.path("wake-pid").exists() && running("wake")?))?;
-    ensure!(on(&test.test_json("blankNow")?, "blankQueued")?);
+    ensure!(on(&test.test_json("blankNow")?, "unsettled")?);
     test.test("wake")?;
     unlink(&hang)?;
     release("wake-pid")?;
@@ -2617,8 +2700,752 @@ fn display_commands(test: &Test) -> R {
     test.test("wake")?;
     test.display_settled()?;
     ensure!(wakes() == before + 1, "{} wakes", wakes() - before);
+
+    // A blank asked for while a wake runs beside a held blank: the held
+    // blank's keyboard off came before the wake's restore, so the later
+    // blank runs once both have ended, in either order, and leaves the
+    // display off and the keyboard dark.
+    let effects = || -> R<(String, String)> {
+        Ok((
+            read(&test.path("dpms"))?.trim().to_string(),
+            read(&test.path("keyboard"))?.trim().to_string(),
+        ))
+    };
+    for wake_ends_first in [true, false] {
+        let order = if wake_ends_first {
+            "wake ends first"
+        } else {
+            "held blank ends first"
+        };
+        for name in ["wake-pid", "blank-pid"] {
+            let _ = fs::remove_file(test.path(name));
+        }
+        let (before, blanks) = (wakes(), displays());
+        write(&hold, "")?;
+        test.test("blank")?;
+        test.wait_for(|_| Ok(test.path("blank-pid").exists() && running("blank")?))?;
+        ensure!(effects()?.1 == "off", "{order}: the held blank turned the keyboard off");
+        write(&hang, "")?;
+        test.test("wake")?;
+        test.wait_for(|_| Ok(test.path("wake-pid").exists() && running("wake")?))?;
+        ensure!(effects()?.0 == "on", "{order}: the wake lit the display at once");
+        let state = test.test_json("blankNow")?;
+        ensure!(
+            *at(&state, "phase")? == "overlapping"
+                && on(&state, "unsettled")?
+                && displays() == blanks + 1,
+            "{order}: the later blank waits: {state}"
+        );
+        unlink(&hang)?;
+        if wake_ends_first {
+            release("wake-pid")?;
+            test.wait_for(|_| Ok(!running("wake")? && effects()?.1 == "lit"))?;
+            let state = test.test_json("displayCommands")?;
+            ensure!(
+                on(&state, "blank")?
+                    && *at(&state, "phase")? == "settling"
+                    && displays() == blanks + 1,
+                "{order}: no blank beside the held one: {state}"
+            );
+            unlink(&hold)?;
+        } else {
+            unlink(&hold)?;
+            test.wait_for(|_| Ok(!running("blank")? && effects()?.0 == "off"))?;
+            let state = test.test_json("displayCommands")?;
+            ensure!(
+                on(&state, "wake")?
+                    && *at(&state, "phase")? == "settling"
+                    && displays() == blanks + 1,
+                "{order}: no blank beside the wake: {state}"
+            );
+            release("wake-pid")?;
+        }
+        let state = test.display_settled()?;
+        ensure!(
+            effects()? == ("off".to_string(), "off".to_string())
+                && on(&state, "blanked")?
+                && displays() == blanks + 2
+                && wakes() == before + 1,
+            "{order}: the later blank runs once, after both: {:?}, {} blanks, {} wakes, {state}",
+            effects()?,
+            displays() - blanks,
+            wakes() - before
+        );
+    }
+
+    // A wake beside a held blank, both held: the blank ends first, then
+    // the wake, with the wake still wanted. The wake runs once more, for the
+    // overlap (the blank's display off came after its display on), not as a
+    // failed wake's retry, and leaves the display on and the keyboard lit.
+    let log = test.path("runtime.log");
+    let retries = || {
+        fs::read_to_string(&log)
+            .map(|all| all.lines().filter(|line| line.contains(", trying again")).count())
+            .unwrap_or(0)
+    };
+    for name in ["wake-pid", "blank-pid"] {
+        let _ = fs::remove_file(test.path(name));
+    }
+    let (before, blanks, tries) = (wakes(), displays(), retries());
+    write(&hold, "")?;
+    test.test("blank")?;
+    test.wait_for(|_| Ok(test.path("blank-pid").exists() && running("blank")?))?;
+    write(&hang, "")?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(test.path("wake-pid").exists() && running("wake")?))?;
+    unlink(&hold)?;
+    test.wait_for(|_| Ok(!running("blank")? && effects()?.0 == "off"))?;
+    ensure!(running("wake")?, "the wake still runs after the blank");
+    unlink(&hang)?;
+    release("wake-pid")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2
+            && displays() == blanks + 1
+            && retries() == tries
+            && !on(&state, "blanked")?
+            && effects()? == ("on".to_string(), "lit".to_string()),
+        "a wake beside a held blank stands: {} wakes, {} blanks, {} retries, {:?}, {state}",
+        wakes() - before,
+        displays() - blanks,
+        retries() - tries,
+        effects()?
+    );
+
+    // The same request while its command runs alone is that command.
+    let _ = fs::remove_file(test.path("blank-pid"));
+    let blanks = displays();
+    write(&hold, "")?;
+    test.test("blank")?;
+    test.wait_for(|_| Ok(test.path("blank-pid").exists() && running("blank")?))?;
+    let state = test.test_json("blankNow")?;
+    ensure!(
+        *at(&state, "phase")? == "blanking" && !on(&state, "unsettled")?,
+        "a second blank joins the first: {state}"
+    );
+    unlink(&hold)?;
+    test.display_settled()?;
+    ensure!(displays() == blanks + 1, "{} blanks", displays() - blanks);
+    let _ = fs::remove_file(test.path("wake-pid"));
+    let before = wakes();
+    write(&hang, "")?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(test.path("wake-pid").exists() && running("wake")?))?;
+    test.test("wake")?;
+    ensure!(*at(&test.test_json("displayCommands")?, "phase")? == "waking");
+    unlink(&hang)?;
+    release("wake-pid")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1 && effects()? == ("on".to_string(), "lit".to_string()),
+        "a second wake joins the first: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
     println!(
-        "PASS: hung wake and blank stopped at their deadlines with their children, later ones still run, a wake during a blank runs again after it, a blank during a wake runs after it unless a wake came"
+        "PASS: hung wake and blank stopped at their deadlines with their children, later ones still run, a wake during a blank runs at once and again after it, a blank during a wake runs after it unless a wake came, a blank during an overlap runs once after both end in either order (display off, keyboard dark), and the same request while its command runs alone joins it"
+    );
+    Ok(())
+}
+
+/// A wake that fails: omarchy-system-wake ignores its steps' statuses, so
+/// the lock takes no exit, 127 or its deadline as a failed wake, reads the
+/// display once where it can, and runs a failed wake again at most twice per
+/// request, unless a blank came after it. Each run is the fake wake
+/// (wake-plan), each display the fake compositor's, with both monitors in
+/// use unless the lid is closed (both disabled).
+fn wake_recovery(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let blanks = || count("omarchy-brightness-display");
+    let log = test.path("runtime.log");
+    let logged = |text: &str| {
+        fs::read_to_string(&log)
+            .map(|all| all.lines().filter(|line| line.contains(text)).count())
+            .unwrap_or(0)
+    };
+    let plan = |steps: &[&str]| -> R {
+        write(
+            &test.path("wake-plan"),
+            steps.iter().map(|step| format!("{step}\n")).collect::<String>(),
+        )
+    };
+    let effects = || -> R<(String, String)> {
+        Ok((
+            read(&test.path("dpms"))?.trim().to_string(),
+            read(&test.path("keyboard"))?.trim().to_string(),
+        ))
+    };
+    let pair = |display: &str, keyboard: &str| (display.to_string(), keyboard.to_string());
+    let result = |state: &Value| -> R<String> { Ok(text(state, "wakeResult")?.to_string()) };
+    // Each case starts from a blanked display and dark keyboard.
+    let dark = || -> R {
+        test.test("blank")?;
+        test.display_settled()?;
+        ensure!(effects()? == pair("off", "off"), "blanked: {:?}", effects()?);
+        Ok(())
+    };
+    let retried = |failure: &str| logged(&format!("wake: {failure}, trying again"));
+    let any_retry = || logged(", trying again");
+    let gave_up = |failure: &str| logged(&format!("wake: {failure}, giving up until the next wake"));
+    let monitors = test.path("monitors.json");
+    let check_hold = test.path("check-hold");
+    let phase = |state: &Value| -> R<String> { Ok(text(state, "phase")?.to_string()) };
+    for name in [
+        "wake-pid",
+        "wake-held",
+        "wake-plan",
+        "wake-hang",
+        "blank-hold",
+        "blank-slow",
+        "monitors.json",
+        "check-hold",
+    ] {
+        let _ = fs::remove_file(test.path(name));
+    }
+
+    // A wake that works runs once and reads as one.
+    dark()?;
+    let (before, tries) = (wakes(), retried("display-off"));
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1
+            && result(&state)? == "ok"
+            && effects()? == pair("on", "lit")
+            && retried("display-off") == tries,
+        "a working wake: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+
+    // Transient failures: one deadline before display on, one 127; each
+    // runs once more and the display lights.
+    for (step, failure) in [("hang-early", "timed-out"), ("exit127", "launch-failed")] {
+        dark()?;
+        let (before, tries, gave) = (wakes(), retried(failure), gave_up(failure));
+        plan(&[step])?;
+        test.test("wake")?;
+        let state = test.display_settled()?;
+        ensure!(
+            wakes() == before + 2
+                && result(&state)? == "ok"
+                && effects()? == pair("on", "lit")
+                && retried(failure) == tries + 1
+                && gave_up(failure) == gave,
+            "{step}: one more run lights the display: {} wakes, {:?}, {state}",
+            wakes() - before,
+            effects()?
+        );
+    }
+
+    // A wake that never starts: three tries, then the lock gives up and
+    // says so, in its log and in status, and runs nothing more by itself.
+    dark()?;
+    let (tries, gave) = (retried("launch-failed"), gave_up("launch-failed"));
+    test.test_args("wakeUnstartable", &["true"])?;
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(
+        result(&state)? == "failed"
+            && retried("launch-failed") == tries + 2
+            && gave_up("launch-failed") == gave + 1
+            && effects()? == pair("off", "off"),
+        "an unstartable wake gives up after two more tries: {:?}, {state}",
+        effects()?
+    );
+    ensure!(*at(&test.status()?, "displayWake")? == "failed");
+    ms(800);
+    ensure!(
+        retried("launch-failed") == tries + 2 && gave_up("launch-failed") == gave + 1,
+        "no try after giving up"
+    );
+    // The next wake asked for is one run again.
+    test.test_args("wakeUnstartable", &["false"])?;
+    let before = wakes();
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1 && result(&state)? == "ok" && effects()? == pair("on", "lit"),
+        "a wake after giving up: {} wakes, {state}",
+        wakes() - before
+    );
+
+    // A wake that exits 0 with the display still off: three runs in all,
+    // then nothing until the next request.
+    dark()?;
+    let (before, tries, gave) = (wakes(), retried("display-off"), gave_up("display-off"));
+    plan(&["dark", "dark", "dark"])?;
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 3
+            && result(&state)? == "failed"
+            && retried("display-off") == tries + 2
+            && gave_up("display-off") == gave + 1
+            && effects()?.0 == "off",
+        "a dark wake gives up after three runs: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+    ms(800);
+    ensure!(wakes() == before + 3, "no run after giving up: {}", wakes() - before);
+
+    // A blank asked for while the second run is held: that run ends, the
+    // blank runs after it, and no third run comes.
+    dark()?;
+    let (before, blanked, tries, gave) = (wakes(), blanks(), retried("display-off"), gave_up("display-off"));
+    plan(&["dark", "hold-early"])?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(test.path("wake-held").exists() && wakes() == before + 2))?;
+    let state = test.test_json("displayCommands")?;
+    ensure!(
+        on(&state, "wake")? && result(&state)? == "retrying",
+        "the second run: {state}"
+    );
+    // A wake asked for meanwhile joins it.
+    test.test("wake")?;
+    let state = test.test_json("blankNow")?;
+    ensure!(
+        on(&state, "unsettled")? && *at(&state, "wanted")? == "blank" && result(&state)?.is_empty(),
+        "the blank waits for the run: {state}"
+    );
+    unlink(&test.path("wake-held"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2
+            && blanks() == blanked + 1
+            && on(&state, "blanked")?
+            && effects()? == pair("off", "off")
+            && retried("display-off") == tries + 1
+            && gave_up("display-off") == gave,
+        "a later blank stands: {} wakes, {} blanks, {:?}, {state}",
+        wakes() - before,
+        blanks() - blanked,
+        effects()?
+    );
+
+    // A wake has to light every monitor in use: an external one on with
+    // the laptop panel in use and off is a failed wake, three runs in all.
+    // With the panel disabled (a closed lid in clamshell mode) the external
+    // one is enough; with every monitor disabled nothing can be read, so a
+    // wake that ran (exit 0) stands.
+    for (list, runs, outcome) in [
+        (
+            r#"[{"name":"DP-1","disabled":false,"dpmsStatus":true},{"name":"eDP-1","disabled":false,"dpmsStatus":false}]"#,
+            3,
+            "failed",
+        ),
+        (
+            r#"[{"name":"DP-1","disabled":false,"dpmsStatus":true},{"name":"eDP-1","disabled":true,"dpmsStatus":false}]"#,
+            1,
+            "ok",
+        ),
+        (
+            r#"[{"name":"eDP-1","disabled":true,"dpmsStatus":false}]"#,
+            1,
+            "ok",
+        ),
+    ] {
+        dark()?;
+        write(&monitors, list)?;
+        let (before, tries) = (wakes(), retried("display-off"));
+        test.test("wake")?;
+        let state = test.display_settled()?;
+        unlink(&monitors)?;
+        ensure!(
+            wakes() == before + runs
+                && result(&state)? == outcome
+                && retried("display-off") == tries + runs - 1,
+            "{list}: {} wakes, {state}",
+            wakes() - before
+        );
+    }
+
+    // A wake cut off at its deadline after display on, before the keyboard
+    // restore: a failure though the display reads lit. Once: the next run
+    // restores the keyboard. Every time: three runs, then it gives up with
+    // the display on and the keyboard still dark.
+    dark()?;
+    let (before, tries) = (wakes(), retried("timed-out"));
+    plan(&["hang-restore"])?;
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2
+            && result(&state)? == "ok"
+            && retried("timed-out") == tries + 1
+            && effects()? == pair("on", "lit"),
+        "a restore cut off once: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+    dark()?;
+    let (before, tries, gave) = (wakes(), retried("timed-out"), gave_up("timed-out"));
+    plan(&["hang-restore", "hang-restore", "hang-restore"])?;
+    test.test("wake")?;
+    // Each run takes its 3 s deadline; wait for them one by one.
+    test.wait_for(|_| Ok(wakes() >= before + 2))?;
+    test.wait_for(|_| Ok(wakes() >= before + 3))?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 3
+            && result(&state)? == "failed"
+            && retried("timed-out") == tries + 2
+            && gave_up("timed-out") == gave + 1
+            && effects()? == pair("on", "off"),
+        "a restore always cut off: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+
+    // A wake asked for again while the first is checked, or while its
+    // second run is held, joins it with the tries it has left: three runs
+    // in all, never more.
+    dark()?;
+    write(&check_hold, "")?;
+    let before = wakes();
+    plan(&["dark", "dark", "dark"])?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(phase(&test.test_json("displayCommands")?)? == "checking"))?;
+    test.test("wake")?;
+    let state = test.test_json("displayCommands")?;
+    ensure!(
+        wakes() == before + 1 && phase(&state)? == "checking",
+        "a wake while checked joins: {state}"
+    );
+    unlink(&check_hold)?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 3 && result(&state)? == "failed",
+        "three runs for both: {} wakes, {state}",
+        wakes() - before
+    );
+    dark()?;
+    let before = wakes();
+    plan(&["dark", "hold-dark", "dark", "dark"])?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(test.path("wake-held").exists() && wakes() == before + 2))?;
+    test.test("wake")?;
+    unlink(&test.path("wake-held"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 3 && result(&state)? == "failed",
+        "a wake while retried joins: {} wakes, {state}",
+        wakes() - before
+    );
+    let _ = fs::remove_file(test.path("wake-plan"));
+
+    // Locked: `lock wake` (lid open) answers at once though its wake runs
+    // into the deadline, and the run after it lights the display. Input
+    // after a wake that gave up is one more wake.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    dark()?;
+    let before = wakes();
+    plan(&["hang-early"])?;
+    let asked = Instant::now();
+    ensure!(test.lock("wake")? == "ok");
+    ensure!(
+        asked.elapsed() < Duration::from_millis(1500),
+        "lock wake answers at once: {:?}",
+        asked.elapsed()
+    );
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2 && result(&state)? == "ok" && effects()? == pair("on", "lit"),
+        "lock wake recovers: {} wakes, {state}",
+        wakes() - before
+    );
+    dark()?;
+    plan(&["dark", "dark", "dark"])?;
+    test.test("wake")?;
+    let state = test.display_settled()?;
+    ensure!(result(&state)? == "failed", "{state}");
+    let (before, input) = (wakes(), logged("wake: input after a failed wake"));
+    test.test_args("inputIdle", &["true"])?;
+    test.test_args("inputIdle", &["false"])?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1
+            && logged("wake: input after a failed wake") == input + 1
+            && result(&state)? == "ok"
+            && effects()? == pair("on", "lit"),
+        "input wakes once: {} wakes, {state}",
+        wakes() - before
+    );
+    // Input with the wake working changes nothing.
+    test.test_args("inputIdle", &["true"])?;
+    test.test_args("inputIdle", &["false"])?;
+    ms(300);
+    ensure!(wakes() == before + 1, "no wake on input while awake");
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.display_settled()?;
+
+    // A late answer to the display watch's read (the display lit at its
+    // request) never settles a wake's check: the check has its own query.
+    // The watch needs a blank timeout (60 s: no countdown blank meanwhile).
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 60}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 60.0))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    dark()?;
+    test.wait_for(|_| on(&test.test_json("displayCommands")?, "displayWatched"))?;
+    test.test_args("hyprlandHold", &["true"])?;
+    write(&test.path("dpms"), "on")?;
+    test.test("watchTick")?;
+    write(&test.path("dpms"), "off")?;
+    write(&check_hold, "")?;
+    let (before, tries) = (wakes(), retried("display-off"));
+    plan(&["dark"])?;
+    test.test_args("inputIdle", &["true"])?;
+    test.test_args("inputIdle", &["false"])?;
+    test.wait_for(|_| Ok(phase(&test.test_json("displayCommands")?)? == "checking"))?;
+    test.test_args("hyprlandHold", &["false"])?;
+    ms(300);
+    let state = test.test_json("displayCommands")?;
+    ensure!(
+        phase(&state)? == "checking" && wakes() == before + 1,
+        "the watch's late answer settled the check: {state}"
+    );
+    unlink(&check_hold)?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2
+            && retried("display-off") == tries + 1
+            && result(&state)? == "ok"
+            && effects()? == pair("on", "lit"),
+        "the check's own answer counts: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": null}))?;
+    test.wait_for(|s| Ok(at(s, "settings.blankAfterSec")?.is_null()))?;
+
+    // Unlock is a restore of its own. Its run waits for a lock-time retry
+    // still held (never two wakes at once), then runs with its own tries;
+    // the lock's wake is no longer judged (password unlock).
+    dark()?;
+    let (before, gave) = (wakes(), gave_up("display-off"));
+    plan(&["dark", "hold-early"])?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(test.path("wake-held").exists() && wakes() == before + 2))?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    let state = test.test_json("displayCommands")?;
+    ensure!(
+        wakes() == before + 2 && on(&state, "wake")? && result(&state)? == "pending" && on(&state, "unsettled")?,
+        "the restore waits for the held run: {state}"
+    );
+    unlink(&test.path("wake-held"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 3
+            && result(&state)? == "ok"
+            && gave_up("display-off") == gave
+            && effects()? == pair("on", "lit"),
+        "the restore after unlock: {} wakes, {:?}, {state}",
+        wakes() - before,
+        effects()?
+    );
+
+    // A lock-time check still running at unlock no longer counts; the
+    // restore runs at once (fingerprint unlock).
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    dark()?;
+    write(&check_hold, "")?;
+    let (before, tries) = (wakes(), retried("display-off"));
+    plan(&["dark"])?;
+    test.test("wake")?;
+    test.wait_for(|_| Ok(phase(&test.test_json("displayCommands")?)? == "checking"))?;
+    test.test("fingerprintMatch")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.wait_for(|_| Ok(wakes() == before + 2))?;
+    unlink(&check_hold)?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 2
+            && retried("display-off") == tries
+            && result(&state)? == "ok"
+            && effects()? == pair("on", "lit"),
+        "the restore after a fingerprint unlock: {} wakes, {} retries, {state}",
+        wakes() - before,
+        retried("display-off") - tries
+    );
+
+    // A blank asked for during the restore: the restore's run ends, the
+    // blank runs after it, and nothing runs again.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    dark()?;
+    let (before, blanked, tries) = (wakes(), blanks(), any_retry());
+    plan(&["hold-early"])?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.wait_for(|_| Ok(test.path("wake-held").exists()))?;
+    test.test("blankNow")?;
+    unlink(&test.path("wake-held"))?;
+    let state = test.display_settled()?;
+    ensure!(
+        wakes() == before + 1
+            && blanks() == blanked + 1
+            && result(&state)?.is_empty()
+            && any_retry() == tries
+            && effects()? == pair("off", "off"),
+        "a blank after the restore stands: {} wakes, {} blanks, {state}",
+        wakes() - before,
+        blanks() - blanked
+    );
+    test.test("wake")?;
+    test.display_settled()?;
+
+    // A wake that gave up before a lock is no failure of the new lock:
+    // status says so, and input with the display lit wakes nothing.
+    test.test_args("wakeUnstartable", &["true"])?;
+    test.test("wake")?;
+    test.display_settled()?;
+    test.test_args("wakeUnstartable", &["false"])?;
+    ensure!(*at(&test.status()?, "displayWake")? == "failed");
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 60}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 60.0))?;
+    ensure!(test.lock("lock")? == "ok");
+    let state = test.wait_for(|s| on(s, "secure"))?;
+    ensure!(*at(&state, "displayWake")? == "", "a new lock: {state}");
+    let before = wakes();
+    test.test_args("inputIdle", &["true"])?;
+    test.test_args("inputIdle", &["false"])?;
+    ms(300);
+    ensure!(wakes() == before, "input after a new lock woke");
+
+    // A check with no answer from the compositor ends at its deadline (2 s,
+    // and 1 s to kill it): the display is unknown, so a wake that ran
+    // stands. It takes nothing from the display watch's warnings: the
+    // watch's first read without an answer is still logged.
+    write(&check_hold, "")?;
+    let warned = logged("display-watch: no-answer");
+    test.test("wake")?;
+    test.wait_for(|_| Ok(phase(&test.test_json("displayCommands")?)? == "checking"))?;
+    let started = Instant::now();
+    let state = test.display_settled()?;
+    ensure!(
+        started.elapsed() < Duration::from_millis(4500) && result(&state)? == "ok",
+        "a check without an answer ends: {:?}, {state}",
+        started.elapsed()
+    );
+    unlink(&check_hold)?;
+    ensure!(logged("display-watch: no-answer") == warned);
+    dark()?;
+    test.wait_for(|_| on(&test.test_json("displayCommands")?, "displayWatched"))?;
+    test.test_args("hyprlandAnswer", &["none"])?;
+    test.test("watchTick")?;
+    test.wait_for(|_| Ok(logged("display-watch: no-answer") == warned + 1))?;
+    test.test_args("hyprlandAnswer", &["ok"])?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.display_settled()?;
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": null}))?;
+    test.wait_for(|s| Ok(at(s, "settings.blankAfterSec")?.is_null()))?;
+    println!(
+        "PASS: a wake that fails (no start, 127, its deadline before display on, a display still off after exit 0) runs again at most twice per request and lights the display after a transient failure, gives up with a log line and status displayWake failed, runs nothing by itself afterwards, yields to a later blank, joins a duplicate request, trusts a closed lid's disabled monitors, keeps lock wake immediate, input after giving up wakes once, a wake needs every monitor in use lit, a known failure stands though the display reads lit, a duplicate joins a check or a held run without new tries, the watch's late answer never settles a check, unlock is a restore of its own after a held lock-time run, past a lock-time check, and yields to a later blank, a check without an answer ends at its deadline and leaves the watch's warning to the watch, and a new lock starts without an earlier failure"
+    );
+    Ok(())
+}
+
+/// Duplicate lid-open events cannot extend a wake while its command is ending
+/// or while an overlapping blank is still running. The monitor reply has a
+/// byte limit even when its prefix is complete JSON.
+fn wake_request_boundaries(test: &Test) -> R {
+    let wake_count = || {
+        fs::read_to_string(test.path("calls"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| *line == "omarchy-system-wake")
+            .count()
+    };
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": null}))?;
+    test.wait_for(|s| Ok(on(s, "passwordPam")? && at(s, "settings.blankAfterSec")?.is_null()))?;
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    test.test("blank")?;
+    test.display_settled()?;
+    let before = wake_count();
+    write(&test.path("wake-plan"), "dark\ndark\ndark\n")?;
+    test.test("duplicateAfterThirdWake")?;
+    ensure!(test.lock("wake")? == "ok");
+    let state = test.display_settled()?;
+    let ending = (
+        wake_count() - before,
+        text(&state, "wakeResult")?.to_owned(),
+    );
+
+    let before = wake_count();
+    let hold = test.path("blank-hold");
+    write(&hold, "")?;
+    test.test("blank")?;
+    test.wait_for(|_| on(&test.test_json("displayCommands")?, "blank"))?;
+    for _ in 0..3 {
+        ensure!(test.lock("wake")? == "ok");
+        test.wait_for(|_| {
+            let state = test.test_json("displayCommands")?;
+            Ok(on(&state, "blank")? && !on(&state, "wake")? && on(&state, "unsettled")?)
+        })?;
+    }
+    unlink(&hold)?;
+    let state = test.display_settled()?;
+    let overlap = (
+        wake_count() - before,
+        text(&state, "wakeResult")?.to_owned(),
+    );
+
+    let monitors = test.path("monitors.json");
+    let dark = r#"[{"disabled":false,"dpmsStatus":false}]"#;
+    let mut readings = Vec::new();
+    for (size, failed) in [(65536, false), (65537, false), (dark.len(), true)] {
+        if failed {
+            write(&test.path("monitor-query-error"), "")?;
+        }
+        write(
+            &monitors,
+            format!("{dark}{}", " ".repeat(size - dark.len())),
+        )?;
+        let before = wake_count();
+        ensure!(test.lock("wake")? == "ok");
+        let state = test.display_settled()?;
+        readings.push((
+            wake_count() - before,
+            text(&state, "wakeResult")?.to_owned(),
+        ));
+    }
+    unlink(&test.path("monitor-query-error"))?;
+    unlink(&monitors)?;
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.display_settled()?;
+
+    println!(
+        "Wake attempts and results: after exit {ending:?}, during overlap {overlap:?}, at the limit, oversized and failed {readings:?}"
+    );
+    ensure!(
+        ending == (3, "failed".into()),
+        "duplicate at exit reset the retry budget: {ending:?}"
+    );
+    ensure!(
+        overlap == (2, "ok".into()),
+        "duplicate before blank completion started an extra wake: {overlap:?}"
+    );
+    ensure!(
+        readings == [(3, "failed".into()), (1, "ok".into()), (1, "ok".into())],
+        "wrong result for bounded or failed monitor replies: {readings:?}"
+    );
+    println!(
+        "PASS: duplicate wakes share completion and overlapping blank recovery, and oversized monitor replies use the command result"
     );
     Ok(())
 }
@@ -3412,7 +4239,7 @@ fn display_watch_waits(test: &Test) -> R {
     ensure!(
         on(&state, "wake")?
             && !on(&state, "blank")?
-            && on(&state, "blankQueued")?
+            && on(&state, "unsettled")?
             && on(&state, "blanked")?,
         "the blank waits for the wake: {state}"
     );

@@ -196,6 +196,8 @@ Item {
   // blank's lock for up to that blank's deadline, and checks the clamshell.
   readonly property var wakeDeadline: ["timeout", "--kill-after=1s", "15s"]
   readonly property var blankDeadline: ["timeout", "--kill-after=1s", "10s"]
+  // A wake's display check: hyprctl answers in milliseconds.
+  readonly property var wakeCheckDeadline: ["timeout", "--kill-after=1s", "2s"]
   // The account and fingerprint probes are finite jobs too: getent can hang
   // on a network NSS, and busctl and fprintd-list wait up to D-Bus's ~25 s
   // per call. A probe cut off reads as no answer (the name and avatar stay;
@@ -203,15 +205,6 @@ Item {
   // still run.
   readonly property var identityDeadline: ["timeout", "--kill-after=1s", "5s"]
   readonly property var fingerprintProbeDeadline: ["timeout", "--kill-after=1s", "10s"]
-  // A wake asked for while a blank runs: the blank's display off can land
-  // after the wake's display on, so the wake runs again once the blank is
-  // done (wakeQueued: once the wake still running then is done).
-  property bool wakeAfterBlank: false
-  property bool wakeQueued: false
-  // A blank asked for while a wake runs: the wake's keyboard restore can land
-  // after the blank's keyboard off, leaving the backlight lit under a dark
-  // display, so the blank waits for the wake (unless a wake comes first).
-  property bool blankAfterWake: false
   // The display watch (displayPowerWatch) reads Hyprland's monitor list
   // through Quickshell's in-process IPC (null outside a Hyprland session):
   // every displayWatchMs while the lock has the display blanked, each read
@@ -241,6 +234,7 @@ Item {
   // times per blank (retryBlank), and each lock logs it once.
   property bool blankUnconfirmed: false
   readonly property int blankRetries: 2
+  readonly property int wakeRetries: 2
   property int blankRetriesLeft: 0
   property bool blankFailureLogged: false
 
@@ -933,6 +927,9 @@ Item {
     endPreviewHold()
     lockRequested = true
     displayBlanked = false
+    // A wake that gave up before this lock is no failure of this one.
+    if (displayCommands.wakeResult === "failed")
+      displayCommands.wakeResult = ""
     displayWatchProblemLogged = false
     blankFailureLogged = false
     armBlankTimer()
@@ -1023,7 +1020,8 @@ Item {
     idleBlankTimer.stop()
     sessionLock.locked = false
     logEvent("unlocked")
-    runWake()
+    // The restore after unlock is a request of its own (requestDisplay).
+    runWake(0, true)
   }
 
   // `runUpMs`: the least time before the display blanks (a resume's
@@ -1037,13 +1035,9 @@ Item {
       idleBlankTimer.restart()
   }
 
-  function runWake(runUpMs) {
+  function runWake(runUpMs, fresh) {
     displayBlanked = false
-    blankAfterWake = false
-    if (blankProcess.running)
-      wakeAfterBlank = true
-    if (!wakeProcess.running)
-      wakeProcess.running = true
+    requestDisplay("wake", fresh)
     if (lockRequested)
       armBlankTimer(runUpMs)
     resumeFingerprint()
@@ -1148,46 +1142,181 @@ Item {
     blankUnconfirmed = true
     blankRetriesLeft = blankRetries
     pauseFingerprint()
-    if (wakeProcess.running)
-      blankAfterWake = true
-    else if (!blankProcess.running)
-      blankProcess.running = true
+    requestDisplay("blank")
   }
 
-  // blankProcess's end (also when it couldn't start): a wake that came
-  // meanwhile runs again, unless a blank came after it. A display still
+  // Every wake and blank goes through here; displayCommands owns what runs.
+  // A wake starts at once, also beside a blank still running (the display
+  // lights without waiting up to that blank's deadline); that overlap leaves
+  // the display unknown, since either one's steps can land last. A blank
+  // never starts beside another command: a wake's keyboard restore, or an
+  // overlapped blank's display off, could land after it. A request that the
+  // command running already carries out is dropped. Whatever is left (an
+  // overlap, a blank behind a wake) runs once, as the latest request, when
+  // the last command ends (displayCommandEnded).
+  //
+  // A wake request owns up to wakeRetries more tries (wakeEnded). One made
+  // while a wake runs, runs again or is checked joins it and keeps its tries
+  // left, so repeated requests never add runs. A `fresh` one (the restore
+  // after unlock) is a new owner with its own tries: an earlier wake's check
+  // or retry no longer counts, and a wake still running (an earlier one)
+  // ends first; then this one runs (displayCommandEnded).
+  function requestDisplay(intent, fresh) {
+    displayCommands.wanted = intent
+    if (intent === "wake") {
+      // The same request also owns the gap after exit and the wait for an
+      // overlapping blank. A wake can still overtake a queued blank.
+      if (!fresh && (displayCommands.wakeResult === "pending" || displayCommands.wakeResult === "retrying"))
+        return
+      if (!fresh && wakeProcess.running) {
+        displayCommands.wakeResult = "pending"
+        return
+      }
+      stopWakeCheck()
+      displayCommands.wakeRequest++
+      displayCommands.wakeRetriesLeft = wakeRetries
+      displayCommands.wakeResult = "pending"
+      if (!wakeProcess.running)
+        startDisplayCommand("wake")
+      return
+    }
+    displayCommands.wakeResult = ""
+    stopWakeCheck()
+    if (!wakeProcess.running && !blankProcess.running)
+      startDisplayCommand("blank")
+  }
+
+  function startDisplayCommand(intent) {
+    // A command that starts makes a wake's display check moot.
+    stopWakeCheck()
+    // Only a wake starts beside another command: a blank still running.
+    displayCommands.overlapped = intent === "wake" && blankProcess.running
+    displayCommands.started = intent
+    if (intent === "wake") {
+      displayCommands.wakeExitCode = -1
+      displayCommands.startedWakeRequest = displayCommands.wakeRequest
+      wakeProcess.running = true
+    } else {
+      blankProcess.running = true
+    }
+  }
+
+  // A display command's end (also when it couldn't start). Once none runs,
+  // the latest request runs again if what ran may not have left the display
+  // that way. True when it started one.
+  function displayCommandEnded() {
+    if (wakeProcess.running || blankProcess.running || !displayCommands.unsettled)
+      return false
+    startDisplayCommand(displayCommands.wanted)
+    return true
+  }
+
+  // blankProcess's end. Unless a command runs again, a display still
   // blanked is read at once: off confirms the blank, and lit means that it
   // did not take effect (finishDisplayPowerRead), so a display lit later is
   // lit from outside.
   function blankFinished() {
+    displayCommands.blankEnding = false
+    if (displayCommandEnded())
+      return
     if (displayPowerWatch.running)
       readDisplayPower()
-    if (!wakeAfterBlank)
-      return
-    wakeAfterBlank = false
-    if (displayBlanked)
-      return
-    if (wakeProcess.running)
-      wakeQueued = true
-    else
-      wakeProcess.running = true
   }
 
-  // wakeProcess's end (also when it couldn't start): a wake queued behind a
-  // blank runs again, or a blank that waited for this wake runs now.
-  function wakeFinished() {
-    if (wakeQueued) {
-      wakeQueued = false
-      if (!displayBlanked && !wakeProcess.running) {
-        wakeProcess.running = true
-        return
-      }
-    }
-    if (!blankAfterWake)
+  // wakeProcess's end. omarchy-system-wake runs display on, keyboard restore
+  // and the clamshell check and ignores their statuses, so its exit says
+  // only whether it ran through: no exit (it couldn't start) or 126/127 is
+  // a launch failure, 124/137 its deadline (a step it never reached, such
+  // as the keyboard restore after display on). Such a failure stands
+  // whatever the display shows. Once no command runs and this wake's
+  // request is still the latest, a Hyprland session checks the display once
+  // (checkWake): a monitor in use still off is a failure too. Monitors
+  // that are disabled (a closed lid in clamshell mode) don't count. Without
+  // Hyprland the exit decides. A failed wake runs again, at most
+  // wakeRetries times per request; then the lock logs it and stops until
+  // the next request.
+  function wakeEnded() {
+    displayCommands.wakeEnding = false
+    var code = displayCommands.wakeExitCode
+    var failure = code === -1 || code === 126 || code === 127 ? "launch-failed" : code === 124 || code === 137 ? "timed-out" : code !== 0 ? "exit-" + code : ""
+    // A command that runs again (an overlap, a blank behind this wake, a
+    // newer wake request) or one still running decides instead.
+    if (displayCommandEnded() || wakeProcess.running || blankProcess.running || displayCommands.wanted !== "wake")
       return
-    blankAfterWake = false
-    if (displayBlanked && !blankProcess.running)
-      blankProcess.running = true
+    if (hyprlandIpc === null) {
+      settleWake(failure)
+      return
+    }
+    displayCommands.wakeFailure = failure
+    displayCommands.checkingWake = true
+    displayCommands.checkGeneration++
+    // A check process still ending (one that was stopped) is waited for.
+    if (!wakeCheckProc.running)
+      runWakeCheck()
+  }
+
+  // The wake check is its own query (wakeCheckProc), apart from the display
+  // watch's reads, so only its own answer settles it: each run carries the
+  // check it belongs to.
+  function runWakeCheck() {
+    wakeCheckProc.generation = displayCommands.checkGeneration
+    wakeCheckProc.succeeded = false
+    wakeCheckProc.running = true
+  }
+
+  // wakeCheckProc's end, answered or not (no answer, a failed hyprctl, its
+  // deadline: the display is unknown).
+  function wakeCheckEnded() {
+    displayCommands.checkEnding = false
+    if (!displayCommands.checkingWake || wakeCheckProc.running)
+      return
+    if (wakeCheckProc.generation !== displayCommands.checkGeneration) {
+      runWakeCheck()
+      return
+    }
+    var monitors = null
+    try {
+      if (wakeCheckProc.succeeded)
+        monitors = JSON.parse(wakeCheckOutput.text)
+    } catch (error) {
+      monitors = null
+    }
+    finishWakeCheck(Model.displayAwake(monitors))
+  }
+
+  // power: "lit", "dark" or "unknown" (Model.displayAwake).
+  function finishWakeCheck(power) {
+    var failure = displayCommands.wakeFailure
+    stopWakeCheck()
+    if (displayCommands.wanted !== "wake")
+      return
+    settleWake(failure !== "" ? failure : power === "dark" ? "display-off" : "")
+  }
+
+  function stopWakeCheck() {
+    if (!displayCommands.checkingWake)
+      return
+    displayCommands.checkingWake = false
+    displayCommands.wakeFailure = ""
+    displayCommands.checkGeneration++
+    if (wakeCheckProc.running)
+      wakeCheckProc.running = false
+  }
+
+  function settleWake(failure) {
+    if (failure === "") {
+      displayCommands.wakeResult = "ok"
+      return
+    }
+    if (displayCommands.wakeRetriesLeft > 0) {
+      displayCommands.wakeRetriesLeft--
+      displayCommands.wakeResult = "retrying"
+      logEvent("wake: " + failure + ", trying again")
+      startDisplayCommand("wake")
+      return
+    }
+    displayCommands.wakeResult = "failed"
+    logEvent("wake: " + failure + ", giving up until the next wake")
   }
 
   // One display watch read, at a tick or at the end of the lock's own blank.
@@ -1262,7 +1391,7 @@ Item {
     if (blankRetriesLeft <= 0)
       return
     blankRetriesLeft--
-    blankProcess.running = true
+    requestDisplay("blank")
   }
 
   function submitPassword(value) {
@@ -2097,20 +2226,96 @@ Item {
     }
   }
 
-  // Their exit codes don't matter: `running` going false is the one end,
-  // after an exit or a command that couldn't start alike.
+  // The display commands' one owner (requestDisplay, startDisplayCommand
+  // and displayCommandEnded change it). Its phase: "idle", "waking",
+  // "blanking", "overlapping" (a wake beside a blank), "settling" (one of
+  // an overlap still runs, or a blank waits behind a wake), "checking" (a
+  // wake's display check) or "ending" (an end not handled yet).
+  QtObject {
+    id: displayCommands
+    // The latest request, and the command that started last ("wake",
+    // "blank" or "" before any).
+    property string wanted: ""
+    property string started: ""
+    // A wake started while a blank ran, until the next command starts alone.
+    property bool overlapped: false
+    // Each wake request with its own tries, and the one the wake started
+    // last belongs to.
+    property int wakeRequest: 0
+    property int startedWakeRequest: 0
+    readonly property bool unsettled: overlapped || started !== wanted || (wanted === "wake" && startedWakeRequest !== wakeRequest)
+    // The running wake's exit code (-1 until it exits), whether its display
+    // check runs (and the latest check's number) and what its exit said
+    // meanwhile, the tries left for the latest wake request, and how that
+    // request went: "pending", "ok", "retrying", "failed" ("" after a blank
+    // request).
+    property int wakeExitCode: -1
+    property bool checkingWake: false
+    property int checkGeneration: 0
+    property string wakeFailure: ""
+    property int wakeRetriesLeft: 0
+    property string wakeResult: ""
+    // A process that ended, until its end is handled (a call later).
+    property bool wakeEnding: false
+    property bool blankEnding: false
+    property bool checkEnding: false
+    readonly property string phase: {
+      if (!wakeProcess.running && !blankProcess.running) {
+        if (checkingWake)
+          return "checking"
+        return wakeEnding || blankEnding || checkEnding ? "ending" : "idle"
+      }
+      if (wakeProcess.running && blankProcess.running)
+        return "overlapping"
+      if (unsettled)
+        return "settling"
+      return wakeProcess.running ? "waking" : "blanking"
+    }
+  }
+
+  // `running` going false is the one end, after an exit or a command that
+  // couldn't start alike. Only the wake's exit code counts (wakeEnded).
   Process {
     id: wakeProcess
     command: root.wakeDeadline.concat(["bash", "-c", "omarchy-system-wake"])
-    onRunningChanged: if (!running)
-      Qt.callLater(root.wakeFinished)
+    onExited: function (exitCode) {
+      displayCommands.wakeExitCode = exitCode
+    }
+    onRunningChanged: if (!running) {
+      displayCommands.wakeEnding = true
+      Qt.callLater(root.wakeEnded)
+    }
+  }
+
+  // The wake's display check (wakeEnded): every monitor, disabled or not,
+  // with its DPMS state.
+  Process {
+    id: wakeCheckProc
+    property int generation: 0
+    property bool succeeded: false
+    // One byte beyond the limit distinguishes an oversized reply from a
+    // complete one, even when the first 64 KiB already forms valid JSON.
+    command: root.wakeCheckDeadline.concat(["bash", "-o", "pipefail", "-c", "hyprctl monitors all -j | head -c 65537 | jq -ejRs 'select(utf8bytelength <= 65536)'"])
+    onExited: function (exitCode) {
+      succeeded = exitCode === 0
+    }
+    stdout: StdioCollector {
+      id: wakeCheckOutput
+      waitForEnd: true
+    }
+    onRunningChanged: if (!running) {
+      displayCommands.checkEnding = true
+      Qt.callLater(root.wakeCheckEnded)
+    }
   }
 
   Process {
     id: blankProcess
     command: root.blankDeadline.concat(["bash", "-c", "omarchy-brightness-keyboard off; omarchy-brightness-display off"])
-    onRunningChanged: if (!running)
+    onRunningChanged: if (!running) {
+      displayCommands.blankEnding = true
       Qt.callLater(root.blankFinished)
+    }
   }
 
   Timer {
@@ -2158,9 +2363,14 @@ Item {
     timeout: 1
     respectInhibitors: false
     onIsIdleChanged: {
-      if (isIdle || !root.lockRequested || !root.displayBlanked)
+      if (isIdle || !root.lockRequested)
         return
-      root.logEvent("wake: input while blanked")
+      if (root.displayBlanked)
+        root.logEvent("wake: input while blanked")
+      else if (displayCommands.wakeResult === "failed")
+        root.logEvent("wake: input after a failed wake")
+      else
+        return
       root.runWake()
     }
   }
@@ -2401,6 +2611,9 @@ Item {
       fingerprintUnavailable: root.fingerprintUnavailable,
       fingerprintPaused: root.fingerprintPaused,
       displayBlanked: root.displayBlanked,
+      // The latest wake request: "pending", "ok", "retrying" or "failed"
+      // ("" before any, or after a blank request).
+      displayWake: displayCommands.wakeResult,
       authenticating: root.authenticating,
       wallpaperError: root.wallpaperError,
       artworkState: artwork.state,

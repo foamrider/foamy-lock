@@ -383,6 +383,24 @@ function displayPower(monitors) {
   return inUse > 0 && !unreadable ? "off" : "unknown"
 }
 
+// Whether a wake lit the display, from the same list: "lit" when every
+// monitor in use has dpmsStatus true, "dark" when one of them has it false
+// (a wake has to light them all), "unknown" when neither: no monitor in use,
+// or one whose dpmsStatus is not a boolean.
+function displayAwake(monitors) {
+  var inUse = 0
+  var unreadable = false
+  var list = Array.isArray(monitors) ? monitors : []
+  for (var i = 0; i < list.length; i++) {
+    var monitor = list[i]
+    if (!monitor || typeof monitor !== "object" || monitor.disabled !== false) continue
+    if (monitor.dpmsStatus === false) return "dark"
+    if (monitor.dpmsStatus !== true) unreadable = true
+    inUse++
+  }
+  return inUse > 0 && !unreadable ? "lit" : "unknown"
+}
+
 // --- video backgrounds -----------------------------------------------------
 
 // The size a video background is converted for and looked up at: the
@@ -438,7 +456,7 @@ function videoProbeResult(text, directory) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-  videoScreenSize: videoScreenSize, videoProbeResult: videoProbeResult, displayPower: displayPower,
+  videoScreenSize: videoScreenSize, videoProbeResult: videoProbeResult, displayPower: displayPower, displayAwake: displayAwake,
   defaults: defaults, parseConfig: parseConfig, fileUrl: fileUrl,
   selectPlayer: selectPlayer, runMediaAction: runMediaAction, artworkKey: artworkKey,
   mediaPlaying: mediaPlaying, isBrowserPlayer: isBrowserPlayer, artworkPrecheck: artworkPrecheck,
