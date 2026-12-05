@@ -24,6 +24,7 @@ FocusScope {
   readonly property string name: app ? app.selected : ""
   readonly property var look: app ? app.look : LockLayout.defaults()
   readonly property var item: look.elements[name] || null
+  readonly property string offsetOwner: name + "/" + (app ? app.lookRevision : 0)
   readonly property var limits: name === "password" ? LockLayout.PASSWORD_LIMITS : LockLayout.LIMITS
   readonly property int screenWidth: app ? app.monitor.width : 1920
   readonly property int screenHeight: app ? app.monitor.height : 1080
@@ -539,9 +540,13 @@ FocusScope {
           Layout.fillWidth: true
           spacing: FoamyStyle.gapSmall
           StepField {
+            editOwner: inspector.offsetOwner
             objectName: "studioOffsetX"
             label: FoamyI18n.t("studio.x")
             name: FoamyI18n.t("studio.offsetX")
+            from: Draft.pixelsToSteps(inspector.limits.offset.min * inspector.screenWidth, inspector.screenHeight)
+            to: Draft.pixelsToSteps(inspector.limits.offset.max * inspector.screenWidth, inspector.screenHeight)
+            stepSize: 0.1
             value: Draft.pixelsToSteps(inspector.offsetPx.x, inspector.screenHeight)
             detail: inspector.px(inspector.offsetPx.x)
             onCommitted: function (steps) {
@@ -552,9 +557,13 @@ FocusScope {
             }
           }
           StepField {
+            editOwner: inspector.offsetOwner
             objectName: "studioOffsetY"
             label: FoamyI18n.t("studio.y")
             name: FoamyI18n.t("studio.offsetY")
+            from: Draft.pixelsToSteps(inspector.limits.offset.min * inspector.screenHeight, inspector.screenHeight)
+            to: Draft.pixelsToSteps(inspector.limits.offset.max * inspector.screenHeight, inspector.screenHeight)
+            stepSize: 0.1
             value: Draft.pixelsToSteps(inspector.offsetPx.y, inspector.screenHeight)
             detail: inspector.px(inspector.offsetPx.y)
             onCommitted: function (steps) {

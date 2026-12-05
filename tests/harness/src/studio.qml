@@ -2195,7 +2195,8 @@ Item {
         reset()
         studio.selectModule("media")
         var x = find(studio.inspector, "studioOffsetX")
-        var editor = find(x, "safeEditor")
+        var editor = find(x, "studioStepInput")
+        expect(editor.Accessible.role === Accessible.SpinBox, "the focused number exposes spin actions and a value")
         editor.forceActiveFocus()
         key(Qt.Key_2)
         key(Qt.Key_Return)
@@ -2215,13 +2216,211 @@ Item {
       }
     },
     {
+      name: "inspector: exact numeric values, fine steps and inline editing",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        const x = find(studio.inspector, "studioOffsetX")
+        const editor = x.nextItemInFocusChain()
+        expect(editor.Accessible.name === x.name && editor.Accessible.role === Accessible.SpinBox, "Tab reaches the named spin box")
+        editor.forceActiveFocus()
+        key(Qt.Key_7)
+        key(Qt.Key_A, Qt.ControlModifier)
+        key(Qt.Key_0)
+        // Both owners show zero. Undo must not bring the previous owner's 7 back.
+        studio.selectModule("clock")
+        editor.forceActiveFocus()
+        key(Qt.Key_Z, Qt.ControlModifier)
+        expect(editor.text === x.format(0), "a new owner clears local undo even at the same value")
+        key(Qt.Key_Tab)
+        expect(x.value === 0 && !Draft.canUndo(studio.history), "the previous module's uncommitted draft was discarded")
+        studio.selectModule("media")
+        editor.forceActiveFocus()
+        editor.value = 2
+        expect(x.value === 2, "direct value committed to the draft")
+        editor.value = editor.to + 1
+        expect(x.value === 2 && editor.value === 2, "out of range leaves the committed value")
+        key(Qt.Key_Up, Qt.ShiftModifier)
+        expect(x.value === 2.1, "one tenth with Shift+Up: " + x.value)
+        key(Qt.Key_PageUp)
+        expect(x.value === 7.1, "five steps with Page Up: " + x.value)
+        key(Qt.Key_1)
+        key(Qt.Key_Comma)
+        key(Qt.Key_5)
+        key(Qt.Key_Left)
+        key(Qt.Key_Backspace)
+        key(Qt.Key_Period)
+        key(Qt.Key_Tab)
+        expect(x.value === 1.5 && !editor.activeFocus, "decimal edit committed on Tab: " + x.value)
+        editor.forceActiveFocus()
+        key(Qt.Key_9)
+        key(Qt.Key_Escape)
+        expect(editor.text === x.format(1.5), "Escape restored the value")
+        const localized = FoamyI18n.number(3.5, 1)
+        writeFile(fake + "/numeric-clipboard", localized)
+        key(Qt.Key_V, Qt.ControlModifier)
+        waitFor(function () {
+          return editor.text === localized
+        }, "bounded numeric paste", function () {
+          key(Qt.Key_Return)
+          expect(x.value === 3.5, "pasted decimal commits")
+          // Subsequent clipboard tests use the original oversized offer.
+          writeFile(fake + "/numeric-clipboard", "")
+          canvas.forceActiveFocus()
+          next()
+        }, 5000)
+      }
+    },
+    {
+      name: "inspector: invalid drafts survive Enter and Tab and invalid paste is atomic",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        const x = find(studio.inspector, "studioOffsetX")
+        const editor = x.nextItemInFocusChain()
+        editor.forceActiveFocus()
+        key(Qt.Key_9)
+        key(Qt.Key_9)
+        key(Qt.Key_9)
+        key(Qt.Key_Return)
+        const range = FoamyI18n.t("studio.number.range", [x.format(x.from), x.format(x.to), x.format(x.stepSize)])
+        const alert = shownText(x, range)
+        expect(x.value === 0 && editor.text === "999" && alert && alert.Accessible.role === Accessible.AlertMessage, "keep the invalid draft with the accepted range")
+        const bounds = alert.mapToItem(studio.inspector, 0, 0)
+        expect(bounds.x >= 0 && bounds.x + alert.width <= studio.inspector.width && !alert.truncated, "the whole range fits beside its field")
+        windowSize(1100, 680, function () {
+          canvas.forceActiveFocus()
+          editor.forceActiveFocus()
+          key(Qt.Key_9)
+          key(Qt.Key_9)
+          key(Qt.Key_9)
+          key(Qt.Key_Return)
+          waitFor(function () {
+            const bottom = alert.mapToItem(studio, 0, alert.height).y
+            return bottom <= studio.height && bottom >= alert.height
+          }, "the whole range to scroll into view in a narrow inspector", function () {
+            windowSize(0, 0, checkCorrection)
+          }, 5000)
+        })
+        function checkCorrection() {
+          key(Qt.Key_Tab)
+          expect(!editor.activeFocus && editor.text === "999" && shownText(x, range), "Tab leaves the draft available for correction")
+          editor.forceActiveFocus()
+          key(Qt.Key_3)
+          expect(!shownText(x, range), "a correction clears the range alert")
+          key(Qt.Key_Return)
+          expect(x.value === 3, "corrected draft applies")
+          key(Qt.Key_A, Qt.ControlModifier)
+          const before = editor.selectedText
+          writeFile(fake + "/numeric-clipboard", "1.2.3")
+          key(Qt.Key_V, Qt.ControlModifier)
+          waitFor(function () {
+            return shownText(x, range) !== null
+          }, "malformed paste to report the range", function () {
+            expect(editor.text === before && editor.selectedText === before && x.value === 3, "the rejected paste preserves the selection, draft and value")
+            key(Qt.Key_Minus)
+            key(Qt.Key_Return)
+            expect(editor.text === "-" && shownText(x, range), "incomplete sign stays editable")
+            key(Qt.Key_Escape)
+            expect(editor.text === x.format(3) && !shownText(x, range), "Escape clears the invalid draft")
+            writeFile(fake + "/numeric-clipboard", "")
+            canvas.forceActiveFocus()
+            next()
+          }, 5000)
+        }
+      }
+    },
+    {
+      name: "inspector: correcting X after committing Y keeps the same module's draft",
+      wait: 0,
+      run: function (next) {
+        reset()
+        studio.selectModule("media")
+        const x = find(studio.inspector, "studioOffsetX")
+        const y = find(studio.inspector, "studioOffsetY")
+        const editor = x.nextItemInFocusChain()
+        editor.forceActiveFocus()
+        key(Qt.Key_Minus)
+        key(Qt.Key_Return)
+        y.nextItemInFocusChain().forceActiveFocus()
+        key(Qt.Key_1)
+        key(Qt.Key_Return)
+        editor.forceActiveFocus()
+        expect(y.value === 1 && x.value === 0 && editor.text === "-" && editor.Accessible.description.includes(x.format(x.to)), "editing Y must preserve X's draft and range on return: " + json([y.value, x.value, editor.text, editor.Accessible.description, x.format(x.to)]))
+        key(Qt.Key_1)
+        key(Qt.Key_Return)
+        expect(x.value === 1, "the retained X draft can be corrected")
+        key(Qt.Key_Minus)
+        key(Qt.Key_Return)
+        studio.selectModule("clock")
+        studio.selectModule("media")
+        expect(editor.text === x.format(1), "switching modules discards uncommitted text")
+        key(Qt.Key_Minus)
+        key(Qt.Key_Return)
+        studio.requestReset()
+        studio.answerReset("preset")
+        expect(editor.text === x.format(x.value), "resetting the whole look clears the draft")
+        next()
+      }
+    },
+    {
+      name: "shapes: a numeric draft follows its shape and units across other edits",
+      wait: 0,
+      run: function (next) {
+        reset()
+        const shape = Layout.template("sheet")[0]
+        studio.commit({
+          preset: "foamy",
+          background: {
+            shapes: [shape, Draft.copy(shape)]
+          }
+        })
+        studio.selectShape(0)
+        const page = studio.scenePage
+        const size = find(page, "studioShapeSize-min")
+        const editor = find(size, "studioStepInput")
+        function invalidSize() {
+          editor.forceActiveFocus()
+          key(Qt.Key_A, Qt.ControlModifier)
+          key(Qt.Key_Minus)
+          key(Qt.Key_Return)
+          expect(editor.text === "-", "invalid size remains editable")
+        }
+        invalidSize()
+        const inset = find(page, "studioShapeInset").nextItemInFocusChain()
+        inset.forceActiveFocus()
+        key(Qt.Key_2)
+        key(Qt.Key_Return)
+        editor.forceActiveFocus()
+        expect(editor.text === "-" && page.shapeValue("inset") === 2, "another property on the same shape preserves the draft")
+        // The two panels have equal minimum sizes. Moving the other panel
+        // into this slot leaves the selection index and unit unchanged.
+        page.moveShape(1, 0)
+        expect(studio.selectedShape === 0 && editor.text === size.format(size.value), "reordering resets the equal-valued replacement")
+        invalidSize()
+        page.removeShape(0)
+        expect(studio.selectedShape === 0 && editor.text === size.format(size.value), "removal resets a replacement in the same slot")
+        page.setBound("min", "px", 30)
+        invalidSize()
+        page.setBound("min", "screen", 30)
+        expect(size.value === 30 && editor.text === size.format(30), "changing units at the same number resets the edit")
+        invalidSize()
+        studio.history = Draft.history(studio.draft)
+        expect(editor.text === size.format(30), "replacing the whole look at the same value resets the edit")
+        canvas.forceActiveFocus()
+        next()
+      }
+    },
+    {
       name: "inspector: a refused paste into a number field says why until the next edit",
       wait: 0,
       run: function (next) {
         reset()
         studio.selectModule("media")
         var x = find(studio.inspector, "studioOffsetX")
-        var editor = find(x, "safeEditor")
+        var editor = find(x, "studioStepInput")
         var why = FoamyI18n.t("Clipboard text is too large or contains invalid characters.")
         expect(shownText(studio.inspector, why) === null, "nothing said before a paste")
         // The harness's clipboard holds more than a paste may take.
@@ -2254,7 +2453,7 @@ Item {
         reset()
         studio.selectModule("media")
         var x = find(studio.inspector, "studioOffsetX")
-        var editor = find(x, "safeEditor")
+        var editor = find(x, "studioStepInput")
         editor.forceActiveFocus()
         key(Qt.Key_2)
         key(Qt.Key_Return)
@@ -3047,7 +3246,7 @@ Item {
         })
         // The number fields (offsets, a shape's sizes), the custom colour
         // and the preset name.
-        var editors = findAll(studio, "safeEditor")
+        var editors = findAll(studio, "safeEditor").concat(findAll(studio, "studioStepInput"))
         expect(editors.length >= 4, editors.length + " text fields")
         for (var i = 0; i < editors.length; i++) {
           var menu = editors[i].Controls.ContextMenu.menu, labels = []
@@ -3591,6 +3790,16 @@ Item {
         }, "sheet"))
         studio.selectShape(0)
         expect(find(page, "studioShapeEdge").visible && find(page, "studioShapeSize-min").visible && find(page, "studioShapeInner").visible, "a panel's keys")
+        const size = find(page, "studioShapeSize-min")
+        const spin = find(size, "studioStepInput")
+        expect(spin.from === 0 && spin.to === 4000 && spin.stepSize === 1, "pixel range and increment")
+        spin.forceActiveFocus()
+        for (const digit of [Qt.Key_4, Qt.Key_0, Qt.Key_0, Qt.Key_0])
+          key(digit)
+        key(Qt.Key_Return)
+        expect(size.value === 4000 && Draft.shapesOf(studio.look)[0].size.min.px === 4000, "four-digit upper limit commits")
+        studio.undo()
+        canvas.forceActiveFocus()
         capture("studio-shapes", function () {
           // The panel's keys, scrolled into view.
           var flick = null
@@ -3625,7 +3834,7 @@ Item {
         find(page, "studioShapeBorder").picked("accent")
         var picked = studio.draft
         var width = find(page, "studioShapeBorderWidth")
-        var editor = find(width, "safeEditor")
+        var editor = find(width, "studioStepInput")
         expect(width.visible && editor.text === width.format(1), "the border's width shows: " + json(editor.text))
         editor.forceActiveFocus()
         key(Qt.Key_3)
@@ -3663,7 +3872,7 @@ Item {
         var page = studio.scenePage
         studio.selectShape(1)
         var width = find(page, "studioShapeBorderWidth")
-        var editor = find(width, "safeEditor")
+        var editor = find(width, "studioStepInput")
         expect(width.visible && editor.text === width.format(3), "the panel's border width shows: " + json(editor.text))
         var typeFive = function () {
           editor.forceActiveFocus()

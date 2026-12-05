@@ -591,6 +591,13 @@ frame, frosted shapes overlap, or a shape wraps nothing. A module's **Order in
 the zone** has Move up and Move down in zone, and **Alignment** sets `align`:
 **Zone** (no `align`: as its zone), **Start**, **Centre** or **End**.
 
+**Numeric fields.** Type or paste a value directly in an offset or shape field.
+Enter or Tab applies a valid value. An invalid draft stays in the field with its
+accepted range. Esc restores the previous value. Up and Down change it
+by one, Page Up and Page Down by five. Shift+Up and Shift+Down use the smallest
+increment, including tenths for grid offsets and percentages. Assistive tools can
+read the range and set an exact value through the spin button.
+
 **A video background.** "Choose picture or video…" offers MP4, MOV, MKV and WebM
 videos too. For a video (or an Omarchy wallpaper that is one) the background page
 shows a card: its first frame, the facts ("4 min 12 s · 3840 × 2160 · HEVC ·
