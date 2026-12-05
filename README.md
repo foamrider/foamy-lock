@@ -153,6 +153,23 @@ the display blanks again; right after a resume the display gets the 15-second
 run-up. The lock logs `wake: requested`. While unlocked it answers `unlocked`
 and Omarchy lights the display itself. A wake never unlocks.
 
+The lock's `lock wake` answer stays immediate, so the lock checks its own wake
+afterwards. `omarchy-system-wake` ignores the result of each step, so a wake
+that could not start or ran into its 15-second deadline counts as failed, even
+when the display is on (the keyboard restore may not have run). In a Hyprland
+session, the lock asks `hyprctl monitors all -j` once. Every monitor in use
+has to be on. If the query fails, exceeds 64 KiB, or misses the two-second
+deadline, the wake command's exit status decides the outcome. Disabled monitors, such as
+a closed laptop panel in clamshell mode, are not counted. The lock runs a failed
+wake again at most twice, and only while no blank was requested after it. It
+logs `wake: launch-failed, trying again` (or `timed-out`, or `display-off`)
+and, when the tries are used up, `wake: …, giving up until the next wake`.
+`status` reports the latest wake request as `displayWake`: `pending`, `ok`,
+`retrying` or `failed`. Repeated wake requests share the remaining tries until the current wake
+settles, including while it waits for an earlier blank. After a failed wake, the next input, lid opening or unlock wakes
+again, once. Unlocking restores the display as a request of its own: a wake the
+lock started still running ends first, and its result no longer counts.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
