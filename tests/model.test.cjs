@@ -259,6 +259,22 @@ test('Hyprland\'s monitor list gives the display power only for monitors in use'
   ]) assert.equal(Model.displayPower(monitors), power, JSON.stringify(monitors))
 })
 
+test('a wake has lit the display only when every monitor in use is on', () => {
+  const off = {name: 'eDP-1', disabled: false, dpmsStatus: false}
+  const lit = {name: 'DP-1', disabled: false, dpmsStatus: true}
+  for (const [monitors, awake] of [
+    [[lit], 'lit'], [[lit, {...lit, name: 'DP-2'}], 'lit'],
+    // One monitor in use still off is a wake that did not take, whatever
+    // the others say.
+    [[lit, off], 'dark'], [[off], 'dark'], [[{...lit, dpmsStatus: 'true'}, off], 'dark'],
+    // A disabled monitor (a closed lid in clamshell mode) is not looked at.
+    [[lit, {...off, disabled: true}], 'lit'], [[{...off, disabled: true}], 'unknown'],
+    // A monitor in use without a boolean dpmsStatus leaves it unknown.
+    [[lit, {...lit, dpmsStatus: 1}], 'unknown'], [[{name: 'DP-1', dpmsStatus: true}], 'unknown'],
+    [[], 'unknown'], [[null, 'eDP-1', 0], 'unknown'], [null, 'unknown'], [{0: lit, length: 1}, 'unknown'],
+  ]) assert.equal(Model.displayAwake(monitors), awake, JSON.stringify(monitors))
+})
+
 test('video backgrounds: the screen size and the probe reply', () => {
   assert.deepEqual(Model.videoScreenSize([{width: 3440, height: 1440, transform: 0}, {width: 1920, height: 1080, transform: 1}], []), [3440, 1440])
   // A turned screen swaps its mode; the larger by area wins.

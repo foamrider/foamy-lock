@@ -29,6 +29,19 @@ ShellRoot {
     id: service
     shell: fakeShell
   }
+  // Deliver a second lid-open request after the last permitted run exits,
+  // before the deferred wake result is checked.
+  property int duplicateAfterExits: 0
+  Connections {
+    target: service.testDisplayCommands
+    function onWakeEndingChanged() {
+      if (service.testDisplayCommands.wakeEnding && shell.duplicateAfterExits > 0) {
+        shell.duplicateAfterExits--
+        if (shell.duplicateAfterExits === 0)
+          Qt.callLater(service.runRequestedWake)
+      }
+    }
+  }
   // The preview overlay is its own layer-shell window with exclusive
   // keyboard focus; the patched one (a Rectangle) is put into a plain
   // window, so real key events reach its focused item.
@@ -126,6 +139,10 @@ ShellRoot {
       service.runBlank()
       return "ok"
     }
+    function duplicateAfterThirdWake(): string {
+      shell.duplicateAfterExits = 3
+      return "ok"
+    }
     // runWake, and the fingerprint state right after (a nudge it gave).
     function wake(): string {
       service.runWake()
@@ -136,9 +153,11 @@ ShellRoot {
         wake: service.testWake.running,
         blank: service.testBlank.running,
         blanked: service.displayBlanked,
-        blankQueued: service.blankAfterWake,
-        wakeAfterBlank: service.wakeAfterBlank,
-        wakeQueued: service.wakeQueued,
+        phase: service.testDisplayCommands.phase,
+        wanted: service.testDisplayCommands.wanted,
+        unsettled: service.testDisplayCommands.unsettled,
+        wakeResult: service.testDisplayCommands.wakeResult,
+        checkingWake: service.testDisplayCommands.checkingWake,
         blankInterval: service.testIdleBlank.interval,
         blankArmed: service.testIdleBlank.running,
         inputWatched: service.testInputIdle.enabled,
@@ -152,6 +171,17 @@ ShellRoot {
     // "none" (no answer) or "garbled" (no DPMS state).
     function hyprlandAnswer(value: string): string {
       service.testHyprland.answer = value
+      return "ok"
+    }
+    // A wake that can't start, from now on (true) or no longer (false).
+    function wakeUnstartable(value: bool): string {
+      service.testWakeUnstartable = value
+      return "ok"
+    }
+    // The fake compositor's answers held back (true), or given, in order,
+    // with those held (false).
+    function hyprlandHold(value: bool): string {
+      service.testHyprland.holding = value
       return "ok"
     }
     // The fake compositor's second monitor still lit from an earlier answer.
