@@ -1,14 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import qs.Commons as Commons
 import "kit"
 
-// A number in grid steps with − and + on either side, and its pixels after
-// it: an offset's X or Y in the inspector. `value` is the caller's (steps,
-// one decimal); committed(steps) asks for a change. Typing a number and
-// Enter (or leaving the field) commits it; Esc puts the value back.
-// Up/Down step by one, Page Up/Down by five, on the field and on the
-// buttons alike. Never takes the keyboard by itself. A refused paste says
-// why under the row until the next edit.
+// Offsets use tenths of a grid step. Shape dimensions use pixels or percent.
+// Enter or focus loss commits the inline draft. Escape restores the value.
+// Arrows step by one, Page Up/Down by five, and Shift+Up/Down by stepSize.
 FocusScope {
   id: field
 
@@ -16,6 +13,12 @@ FocusScope {
   // The accessible name (e.g. "Offset X").
   property string name: label
   property real value: 0
+  // The selected module or shape. A new target can have the same value.
+  property var editOwner: null
+  onEditOwnerChanged: resetDraft()
+  required property real from
+  required property real to
+  property real stepSize: 1
   // The value in pixels, in words ("45 px").
   property string detail: ""
 
@@ -24,38 +27,85 @@ FocusScope {
   implicitHeight: row.height + (pasteError.visible ? pasteError.anchors.topMargin + pasteError.implicitHeight : 0)
   implicitWidth: row.implicitWidth
 
-  Accessible.role: Accessible.SpinBox
-  Accessible.name: name
-  Accessible.description: detail
-  Accessible.onIncreaseAction: field.stepBy(1)
-  Accessible.onDecreaseAction: field.stepBy(-1)
-
   function format(v) {
     return FoamyI18n.number(v, Math.round(v) === v ? 0 : 1)
   }
 
-  // The typed text as steps (one decimal), or NaN.
-  function parse(text) {
-    var cleaned = String(text).trim().replace(/\u2212/g, "-").replace(",", ".")
-    if (!/^[-+]?\d{1,3}(\.\d*)?$/.test(cleaned))
-      return NaN
-    return Math.round(Number(cleaned) * 10) / 10
+  // A model or target change also cancels a pending paste and its undo history.
+  readonly property string formattedValue: format(value)
+  property bool dirty: false
+  property bool invalid: false
+  onValueChanged: resetDraft()
+  onFormattedValueChanged: if (!dirty)
+    resetDraft()
+  onVisibleChanged: if (!visible)
+    resetDraft()
+
+  function resetDraft() {
+    dirty = false
+    invalid = false
+    input.resetEdit(format(value))
+    if (input.activeFocus)
+      input.selectAll()
+  }
+
+  // The inspector normally reveals just the focused input. Include the
+  // feedback below it once the layout has grown, also on the shapes page.
+  onImplicitHeightChanged: if (activeFocus && pasteError.visible)
+    Qt.callLater(revealFeedback)
+  onActiveFocusChanged: if (activeFocus && pasteError.visible)
+    Qt.callLater(revealFeedback)
+
+  function revealFeedback() {
+    if (!activeFocus || !visible || !pasteError.visible)
+      return
+    for (let view = parent; view; view = view.parent) {
+      if (view instanceof Flickable) {
+        const top = mapToItem(view.contentItem, 0, 0).y
+        const bottom = top + implicitHeight + FoamyStyle.gap
+        if (bottom > view.contentY + view.height)
+          view.contentY = Math.max(0, Math.min(top, view.contentHeight - view.height, bottom - view.height))
+        return
+      }
+    }
+  }
+
+  function parse(source) {
+    const zero = Commons.I18n.zeroDigit.charCodeAt(0)
+    const number = source.trim().replace(/[^0-9]/g, ch => {
+      const digit = ch.charCodeAt(0) - zero
+      if (digit >= 0 && digit <= 9)
+        return String(digit)
+      if (ch === Commons.I18n.decimal || ch === ",")
+        return "."
+      return ch === "\u2212" ? "-" : ch
+    })
+    return /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(number) ? Number(number) : NaN
+  }
+
+  function accepts(number) {
+    return Number.isInteger(stepSize === 1 ? number : number * 10) && number >= from && number <= to
+  }
+
+  function finish() {
+    if (!dirty || !visible || !enabled)
+      return
+    const number = parse(input.text)
+    if (!accepts(number)) {
+      invalid = true
+      return
+    }
+    submit(number)
+    resetDraft()
+  }
+
+  function submit(number) {
+    if (visible && enabled && accepts(number) && number !== value)
+      committed(number)
   }
 
   function stepBy(steps) {
-    committed(Math.round((value + steps) * 10) / 10)
-  }
-
-  function keyStep(event) {
-    var steps = {}
-    steps[Qt.Key_Up] = 1
-    steps[Qt.Key_Down] = -1
-    steps[Qt.Key_PageUp] = 5
-    steps[Qt.Key_PageDown] = -5
-    if (steps[event.key] === undefined)
-      return false
-    stepBy(steps[event.key])
-    return true
+    submit(Math.max(from, Math.min(to, Math.round((value + steps) * 10) / 10)))
   }
 
   Row {
@@ -81,59 +131,47 @@ FocusScope {
       name: FoamyI18n.t("studio.less", field.name)
     }
 
-    // A SafeTextField, never a TextInput: an editable TextInput reads the
-    // whole clipboard on the UI thread on every clipboard change and on
-    // paste, with no byte cap or deadline.
-    SafeTextField {
+    FoamyNumberInput {
       id: input
-      width: 44
+      objectName: "studioStepInput"
+      width: Math.max(44, Math.ceil(digitMetrics.advanceWidth("-000.0")) + 2 * FoamyStyle.controlPaddingX + 2 * FoamyStyle.borderWidth)
       height: parent.height
-      cornerRadius: FoamyStyle.radiusSmall
-      leftPadding: FoamyStyle.gapSmall
-      rightPadding: FoamyStyle.gapSmall
-      horizontalAlignment: Text.AlignHCenter
       maximumLength: 7
-      translate: FoamyI18n.t
-      foreground: FoamyPalette.text
-      accent: FoamyPalette.accent
+      horizontalAlignment: Text.AlignRight
       Accessible.name: field.name
-
-      // A number typed since the field last showed its value.
-      property bool dirty: false
-
-      // Shows the value until a number is typed, also while the field has
-      // the keys: a value that changes meanwhile (an Undo after Enter) shows,
-      // so leaving the field never sends an older one back. Qt's default
-      // restore mode would put back an older text when typing starts.
-      Binding on text {
-        value: field.format(field.value)
-        when: !input.dirty
-        restoreMode: Binding.RestoreNone
+      Accessible.description: pasteError.visible ? pasteError.message : field.detail
+      currentValue: field.value
+      from: field.from
+      to: field.to
+      stepSize: field.stepSize
+      validatePaste: proposed => field.accepts(field.parse(proposed)) ? "" : "studio.number.range"
+      Component.onCompleted: field.resetDraft()
+      onSetNumber: number => field.submit(number)
+      onStepNumber: direction => field.stepBy(direction * stepSize)
+      onTextEdited: {
+        field.dirty = true
+        field.invalid = false
       }
-      onTextEdited: dirty = true
+      onAccepted: field.finish()
+      onEditingFinished: field.finish()
       onInputActiveFocusChanged: if (inputActiveFocus)
         selectAll()
-      onEditingFinished: {
-        var steps = field.parse(text)
-        if (!isNaN(steps) && steps !== field.value)
-          field.committed(steps)
-        // The value shows again: a refused or unchanged number goes.
-        dirty = false
-      }
       onKeyPressed: function (event) {
-        if (event.key === Qt.Key_Escape) {
-          dirty = false
-          selectAll()
-          event.accepted = true
-        } else if (field.keyStep(event)) {
-          event.accepted = true
-          // After the caller has taken the new value.
-          Qt.callLater(function () {
-            input.dirty = false
-            input.text = field.format(field.value)
-            input.selectAll()
-          })
-        }
+        const key = event.key
+        const fine = (event.modifiers & Qt.ShiftModifier) !== 0
+        if (key === Qt.Key_Up || key === Qt.Key_Down)
+          field.stepBy((key === Qt.Key_Up ? 1 : -1) * (fine ? stepSize : 1))
+        else if (key === Qt.Key_PageUp || key === Qt.Key_PageDown)
+          field.stepBy(key === Qt.Key_PageUp ? 5 : -5)
+        else if (key !== Qt.Key_Escape)
+          return
+        field.resetDraft()
+        event.accepted = true
+      }
+
+      FontMetrics {
+        id: digitMetrics
+        font: input.font
       }
     }
 
@@ -155,11 +193,11 @@ FocusScope {
     }
   }
 
-  // Too large, timed out or not plain text: the kit's field reports it and
-  // leaves showing it to the caller. Its text changes clear it.
+  // Keep the correction beside its draft, including after Tab leaves the field.
   Text {
     id: pasteError
-    readonly property string message: input.pasteError !== "" ? FoamyI18n.t(input.pasteError) : ""
+    readonly property string reason: input.pasteError || (field.invalid ? "studio.number.range" : "")
+    readonly property string message: reason ? FoamyI18n.t(reason, [field.format(field.from), field.format(field.to), field.format(field.stepSize)]) : ""
     visible: message !== ""
     anchors.top: row.bottom
     anchors.topMargin: FoamyStyle.gapTiny

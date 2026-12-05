@@ -77,6 +77,7 @@
   "studio.presetName.rename": "Gi nytt navn",
   "studio.edited": "endret",
   "studio.undo": "Angre",
+  "studio.number.range": "Skriv inn en verdi fra %1 til %2 i trinn på %3.",
   "studio.redo": "Gjør om",
   "studio.withKeys": "%1 (%2)",
   "studio.reset": "Tilbakestill",

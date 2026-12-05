@@ -263,10 +263,16 @@ printf '%s\n' "$*" >> "$dir/pkexec-calls"
 exit 127
 "#;
 
-/// First on PATH: the clipboard, never the user's. It holds 16 KiB and one
-/// byte of text, one byte more than kit/clipboard.sh lets a paste take, so
-/// every paste in Lock Studio is refused as too large.
-const FAKE_WL_PASTE: &str = "#!/bin/bash\nhead -c 16385 /dev/zero | tr '\\0' x\n";
+/// First on PATH: a synthetic number when supplied by the test, otherwise
+/// one byte over the kit's 16 KiB limit.
+const FAKE_WL_PASTE: &str = r#"#!/bin/bash
+file="$(dirname "$0")/../numeric-clipboard"
+if [[ -s $file ]]; then
+  cat -- "$file"
+else
+  head -c 16385 /dev/zero | tr '\0' x
+fi
+"#;
 
 /// The SDDM system the login screen's `status` reads
 /// (`$FOAMY_LOCK_SYSTEM_ROOT`): SDDM as the display manager with its Qt 6
