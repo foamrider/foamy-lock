@@ -100,7 +100,7 @@ macro_rules! ensure {
 }
 
 pub fn run(args: &[String]) -> R {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -347,11 +347,11 @@ impl Test {
     fn create(base: &Path, shell: &Path) -> R<Self> {
         let source = app::plugin_root();
         let commons = shell.join("Commons");
-        // Omarchy 4.5 routes `lock` and the weather peer through IpcRegistry;
+        // Omarchy routes `lock` and the weather peer through IpcRegistry;
         // a shell without it is not one this plugin supports.
         ensure!(
             commons.join("IpcRegistry.qml").is_file(),
-            "{} has no IpcRegistry.qml: not an Omarchy 4.5 shell",
+            "{} has no IpcRegistry.qml: unsupported Omarchy shell",
             commons.display()
         );
         let app = base.join("app");
@@ -427,7 +427,7 @@ impl Test {
 
         // No desktop config, language, compositor or session bus reaches the shell.
         let mut env: BTreeMap<String, String> =
-            host::hermetic(base, &runtime, &base.join("no-language"))
+            host::hermetic(base, &runtime, &base.join("no-language"), shell)
                 .into_iter()
                 .filter(|(key, _)| key != "OMARCHY_LANGUAGE_FILE")
                 .collect();
@@ -699,6 +699,7 @@ fn scenarios(test: &Test) -> R {
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
     blank_after_outside_light(test)?;
+    lid_wake(test)?;
     failed_blank(test)?;
     display_watch_waits(test)?;
     probe_deadlines(test)?;
@@ -769,7 +770,7 @@ fn registry(test: &Test) -> R {
     // over the shell socket's IpcRegistry and over qs ipc, and none of
     // them unlocks. No other target (a raw IpcHandler never enters
     // IpcRegistry, so only qs ipc shows one).
-    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status"];
+    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status", "wake"];
     let foamy_functions = [
         "catalog",
         "deletePreset",
@@ -843,7 +844,7 @@ fn registry(test: &Test) -> R {
     test.wait_for(|s| Ok(!on(s, "conflict")?))?;
     ensure!(*at(&test.status()?, "ipcFastPath")? == json!(true));
     println!(
-        "PASS: 4.5 IpcRegistry routes lock to foamy, keeps it ahead of a second lock handler and reports the conflict"
+        "PASS: IpcRegistry routes lock to foamy, keeps it ahead of a second lock handler and reports the conflict"
     );
     Ok(())
 }
@@ -1689,7 +1690,7 @@ fn wait_weather(test: &Test, mut predicate: impl FnMut(&Value) -> R<bool>) -> R<
 /// The weather element's data: fetched from Foamy Weather's `current()`
 /// only while a shown look has the weather, checked, and hidden when the
 /// target is missing, pending, stale, invalid or not ok. A fake
-/// foamy.weather target in IpcRegistry stands in (4.5); omarchy-shell is a
+/// foamy.weather target in IpcRegistry stands in; omarchy-shell is a
 /// stand-in that records calls.
 fn weather(test: &Test) -> R {
     let shell_calls = test.path("omarchy-shell-calls");
@@ -2802,6 +2803,120 @@ fn blank_after_resume(test: &Test) -> R {
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
         "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch) the display gets the 15 s run-up, also when it is then reported lit with no input, whichever of the answer, the watch's tick and the resume tick comes first, and blankAfterSec again after input"
+    );
+    Ok(())
+}
+
+/// Omarchy 4.6's omarchy-system-lid-open asks `lock wake` and runs
+/// omarchy-system-wake itself unless the answer is "ok". Unlocked, the lock
+/// answers "unlocked" and runs nothing. Locked, it wakes as input does: the
+/// display lights, the countdown blanks it again and the lock stays; right
+/// after a resume, before the resume timer has ticked, with the run-up.
+fn lid_wake(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let displays = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+
+    // Unlocked: the lid-open script lights the display itself.
+    test.display_settled()?;
+    let woken = wakes();
+    ensure!(test.lock("wake")? == "unlocked");
+    let state = display()?;
+    ensure!(
+        !on(&state, "wake")? && !on(&state, "blankArmed")? && wakes() == woken,
+        "no wake while unlocked: {state}"
+    );
+    ensure!(!on(&test.status()?, "locked")?, "a wake never locks");
+
+    // The lid closed on the lock, and the countdown blanked the display.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    test.display_settled()?;
+    let woken = wakes();
+    ensure!(test.lock("wake")? == "ok");
+    let state = test.wait_for(|_| {
+        let state = display()?;
+        Ok(wakes() == woken + 1 && !on(&state, "blanked")? && on(&state, "blankArmed")?)
+    })?;
+    ensure!(on(&state, "secure")?, "a wake never unlocks: {state}");
+    ensure!(num(&display()?, "blankInterval")? == 2000.0);
+    test.wait_for(|_| Ok(displays() == blanks + 2 && on(&display()?, "blanked")?))?;
+
+    // A blanked lock can suspend without a second lock request. The display
+    // watch is then the only timer that records the sleep before lid-open.
+    test.display_settled()?;
+    ensure!(on(&display()?, "displayWatched")? && !on(&test.fingerprint()?, "resumeWatching")?);
+    ensure!(test.test("wakeAfterSleep")? == "ok");
+    let state = display()?;
+    ensure!(
+        on(&state, "blankArmed")? && num(&state, "blankInterval")? == 15000.0,
+        "a blanked lock keeps the lid wake delay from the display watch alone: {state}"
+    );
+    test.display_settled()?;
+    test.test("blankNow")?;
+    test.wait_for(|_| on(&display()?, "blanked"))?;
+    // The lid opened right after a resume (the lock asked for again while
+    // blanked, before the suspend), before the resume timer's tick: the
+    // wake is the resume's, so the display gets the run-up.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    test.display_settled()?;
+    let (woken, blanks) = (wakes(), displays());
+    ensure!(test.test("wakeAfterSleep")? == "ok");
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a lid opened after a resume keeps the run-up: {state}"
+    );
+    ensure!(
+        !on(&test.fingerprint()?, "resumeWatching")?,
+        "the wake notes the resume"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a lid opened after a resume"
+    );
+
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    ensure!(test.lock("wake")? == "unlocked");
+
+    // Suspend before the initially lit lock has ever blanked. Only the idle
+    // countdown records the gap when the lid wake arrives before its callback.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let state = display()?;
+    ensure!(
+        on(&state, "blankArmed")?
+            && !on(&state, "blanked")?
+            && !on(&test.fingerprint()?, "resumeWatching")?,
+        "the initially lit lock has only the blank countdown: {state}"
+    );
+    ensure!(test.test("wakeAfterSleep")? == "ok");
+    let state = display()?;
+    ensure!(
+        on(&state, "blankArmed")? && num(&state, "blankInterval")? == 15000.0,
+        "lid wake before the first blank timer callback keeps the resume delay: {state}"
+    );
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: lock wake (4.6 lid open) answers unlocked and runs nothing while unlocked; locked, it lights the display, keeps the lock and blanks again, with the 15 s run-up right after a resume"
     );
     Ok(())
 }

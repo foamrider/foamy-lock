@@ -272,7 +272,10 @@ case_leftovers_removed() {
   # temporary drop-in.
   cp -a -- "$theme" "$themes/.foamy-lock.old-def456"
   printf '%s' "${expected_dropin:0:12}" >"$confd/.99-zz-foamy-lock.conf.Xy12Ab"
+  : >"$confd/.99-zz-foamy-lock.conf.Qw34Er"
+  cp -- "$dropin" "$confd/.99-zz-foamy-lock.conf.old-Ab12Cd"
   : >"$confd/.99-zz-foamy-lock.conf.old-Qw34Er"
+  head -c 12 -- "$dropin" >"$confd/.99-zz-foamy-lock.conf.old-Zz12Ab"
   # Not provably ours: kept. An admin's backup under a matching name, a
   # folder that isn't a complete theme, another hidden folder.
   printf '[Theme]\nCurrent=breeze\n' >"$confd/.99-zz-foamy-lock.conf.backup"
@@ -280,9 +283,11 @@ case_leftovers_removed() {
   stage '.timeFormat = "12h"'
   publish publish "$stage_dir"
   expect ok
+  [[ -f $confd/.99-zz-foamy-lock.conf.old-Qw34Er && ! -s $confd/.99-zz-foamy-lock.conf.old-Qw34Er ]] || fail "lost an empty edited backup"
+  cmp -s -- "$confd/.99-zz-foamy-lock.conf.old-Zz12Ab" <(head -c 12 -- "$dropin") || fail "lost a shortened backup"
   local left
   left=$(find "$themes" "$confd" -mindepth 1 -maxdepth 1 -name '.*' | sort | tr '\n' ' ')
-  [[ $left == "$confd/.99-zz-foamy-lock.conf.backup $themes/.foamy-lock.new-abc123 $themes/.other " ]] \
+  [[ $left == "$confd/.99-zz-foamy-lock.conf.backup $confd/.99-zz-foamy-lock.conf.old-Qw34Er $confd/.99-zz-foamy-lock.conf.old-Zz12Ab $themes/.foamy-lock.new-abc123 $themes/.other " ]] \
     || fail "left behind or removed: $left"
 }
 
@@ -297,6 +302,54 @@ case_restore() {
   expect_no_leftovers
   jq -e '.state == "not-installed"' <<<"$(status)" >/dev/null || fail "status: $(status)"
   # Nothing there is fine too.
+  publish restore
+  expect ok
+}
+
+# A switch to greetd can leave only the old SDDM drop-in on disk.
+case_restore_without_sddm() {
+  new_root restore-without-sddm
+  stage
+  ln -sfn /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
+  rmdir -- "$themes" "${themes%/*}"
+  printf '%s\n' "$expected_dropin" >"$dropin"
+  jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": true}' <<<"$(status)" >/dev/null \
+    || fail "status did not offer the remaining drop-in for restore"
+  local before
+  before=$(system_state)
+  at_pause() {
+    # A concurrent copy after SDDM is installed again must wait for restore.
+    mkdir -p -- "$themes"
+    publish publish "$stage_dir"
+    expect BUSY
+    rmdir -- "$themes" "${themes%/*}"
+  }
+  publish_term_at restore-dropin restore
+  expect TIMEOUT
+  [[ $(system_state) == "$before" ]] || fail "interrupted restore changed the old drop-in"
+
+  ln -s "$root/missing-sddm" "${themes%/*}"
+  publish restore
+  expect IO
+  [[ -L ${themes%/*} && -f $dropin ]] || fail "restore changed a path with a symlink ancestor"
+  unlink -- "${themes%/*}"
+
+  printf '# edited\n' >>"$dropin"
+  before=$(system_state)
+  publish restore
+  expect NOT_OURS
+  [[ $(system_state) == "$before" ]] || fail "restore changed an edited drop-in"
+
+  printf '%s\n' "$expected_dropin" >"$dropin"
+  local backup="$confd/.99-zz-foamy-lock.conf.old-Ab12Cd"
+  head -c 10 -- "$dropin" >"$backup"
+  publish restore
+  expect ok
+  [[ ! -e $dropin && ! -e ${themes%/*} ]] || fail "drop-in remains or SDDM folders recreated"
+  cmp -s -- "$backup" <(printf '%.10s' "$expected_dropin") || fail "greetd cleanup lost an edited backup"
+  jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": false}' <<<"$(status)" >/dev/null \
+    || fail "status after restore: $(status)"
+  [[ -z $(find "$confd" -mindepth 1 ! -path "$backup" -print -quit) ]] || fail "restore left temporary files"
   publish restore
   expect ok
 }
@@ -812,7 +865,7 @@ case_busy() {
 }
 
 cases=(good_publish theme_conf_escapes second_publish_replaces missing_config_folder largest_background
-  leftovers_removed restore symlink_same_content symlink_other_content symlink_unreadable file_mismatch
+  leftovers_removed restore restore_without_sddm symlink_same_content symlink_other_content symlink_unreadable file_mismatch
   bad_manifest bad_snapshot bad_arguments not_ours failure_after_swap restore_rollback restore_leftover
   interrupted_recovered deadline term_after_rename rollback_exchange_fails rescue_kept restore_rollback_fails
   untrusted_folder busy)

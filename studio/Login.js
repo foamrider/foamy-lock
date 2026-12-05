@@ -10,6 +10,9 @@
 
 // `status` states (native/src/studio/login_screen/status.rs).
 var STATES = ["unavailable", "not-installed", "installed", "overridden", "broken"]
+// `unavailable`'s reasons. greetd is Omarchy 4.6's login screen, which
+// replaced SDDM: Lock Studio can't copy a look to it.
+var REASONS = ["greetd", "not-sddm", "greeter-missing"]
 // The login screen's pictures: at most this size (stage.rs MAX_WIDTH and
 // MAX_HEIGHT).
 var MAX_WIDTH = 3840
@@ -80,8 +83,9 @@ function shortText(text, limit) {
 
 // `status`'s reply: { ok: true, state, theme, themeSetIn, themeDir,
 // autologin, installed: { plugin, hash } | null, managed: { theme, dropin }
-// }, or { ok: false, code }. `managed`: Foamy's theme folder and drop-in
-// exist, whether SDDM uses them or not.
+// }, with `reason` (REASONS) for `unavailable` only, or { ok: false, code }.
+// `managed`: Foamy's theme folder and drop-in exist, whether SDDM uses them
+// or not.
 // Anything off the contract is "unexpected", never a state: a failed check
 // must not hide the section.
 function statusReport(exitCode, text) {
@@ -101,12 +105,16 @@ function statusReport(exitCode, text) {
   }
   // `installed` comes with exactly these two states (status.rs).
   if ((installed !== null) !== (data.state === "installed" || data.state === "overridden")) return bad
-  return {
+  // A reason exactly with `unavailable`.
+  if (data.state === "unavailable" ? REASONS.indexOf(data.reason) === -1 : data.reason !== undefined) return bad
+  var report = {
     ok: true, state: data.state, theme: shortText(data.theme, MAX_THEME_TEXT),
     themeSetIn: data.themeSetIn === null ? null : shortText(data.themeSetIn, MAX_PATH_TEXT),
     themeDir: shortText(data.themeDir, MAX_PATH_TEXT), autologin: data.autologin, installed: installed,
     managed: { theme: data.managed.theme, dropin: data.managed.dropin }
   }
+  if (data.state === "unavailable") report.reason = data.reason
+  return report
 }
 
 // The look shows a picture: an Omarchy wallpaper or a custom image (a
@@ -260,15 +268,17 @@ function unchanged(before, code) {
   return before === true || (CODE.test(String(code)) && code !== "ROLLBACK_FAILED")
 }
 
-// The section's state: "hidden" (SDDM isn't in use), "checking" (before
-// the first answer), "error" (the check failed), "not-installed",
+// The section's state: "hidden" (SDDM isn't in use), "greetd" (Omarchy's
+// greetd login screen is: nothing to copy to, an earlier copy for SDDM may
+// be left), "checking" (before the first answer), "error" (the check
+// failed), "not-installed",
 // "current", "outdated", "installed" (in use, not compared: the compare
 // failed or runs), "overridden" or "broken". `compareHash` is the hash a
 // fresh `stage` of the applied look gave ("" without one).
 function sectionState(status, statusError, compareHash) {
   if (statusError) return "error"
   if (!status) return "checking"
-  if (status.state === "unavailable") return "hidden"
+  if (status.state === "unavailable") return status.reason === "greetd" ? "greetd" : "hidden"
   if (status.state !== "installed") return status.state
   if (!compareHash) return "installed"
   return compareHash === status.installed.hash ? "current" : "outdated"
@@ -301,10 +311,11 @@ function hasManaged(status) {
 
 // Remove is offered: Foamy's theme is in use or installed, or its files
 // are there although SDDM doesn't use them (another file's `Current` or
-// `ThemeDir`). Not while hidden, checking or after a failed check.
+// `ThemeDir`, or greetd in its place). Not while hidden, checking or after
+// a failed check.
 function restoreOffered(sectionState, status) {
   if (["current", "outdated", "installed", "overridden", "broken"].indexOf(sectionState) !== -1) return true
-  return sectionState === "not-installed" && hasManaged(status)
+  return (sectionState === "not-installed" || sectionState === "greetd") && hasManaged(status)
 }
 
 // After the publisher said ok, `status` must agree: a copy is ours with
@@ -319,7 +330,7 @@ function confirmed(action, status, hash) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-  STATES: STATES, COLOR_KEYS: COLOR_KEYS, THEMED_KEYS: THEMED_KEYS, LEFT_OUT: LEFT_OUT, MAX_WIDTH: MAX_WIDTH, MAX_HEIGHT: MAX_HEIGHT,
+  STATES: STATES, REASONS: REASONS, COLOR_KEYS: COLOR_KEYS, THEMED_KEYS: THEMED_KEYS, LEFT_OUT: LEFT_OUT, MAX_WIDTH: MAX_WIDTH, MAX_HEIGHT: MAX_HEIGHT,
   replyOf: replyOf, exitProblem: exitProblem, statusReport: statusReport, showsPicture: showsPicture, pictureSize: pictureSize,
   colorText: colorText, stageRequest: stageRequest, stageReport: stageReport, pictureReport: pictureReport,
   lockAvatarReport: lockAvatarReport, avatarAbsent: avatarAbsent, hasManaged: hasManaged, restoreOffered: restoreOffered,

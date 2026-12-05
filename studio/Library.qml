@@ -6,9 +6,9 @@ import "Draft.js" as Draft
 // The library (mockup A, left pane): first the preset ("Preset: Default ▾",
 // which opens the preset menu), then the modules, each with its zone or
 // "Hidden", and the scene pages (background, glass and dim, shapes, and
-// the login screen while SDDM is in use). The list
-// scrolls (wheel, and the keyboard keeps the row it is on in view) when the
-// pane is short; the window pins the tips card under it.
+// the login screen while SDDM or Omarchy's greetd login screen is in use).
+// The list scrolls (wheel, and the keyboard keeps the row it is on in view)
+// when the pane is short; the window pins the tips card under it.
 //
 // Drag a module onto the canvas to show it (or move it) where it lands,
 // with the canvas's snapping; drag a shown one from the canvas onto this
@@ -266,7 +266,7 @@ FocusScope {
         Accessible.role: Accessible.PageTab
         onClicked: library.app.selectShape(library.app.selectedShape)
       }
-      // Only when SDDM is the display manager (or the check failed).
+      // Only when SDDM or greetd is the display manager (or the check failed).
       StudioButton {
         objectName: "studioSceneLogin"
         readonly property string loginState: library.app.login.sectionState

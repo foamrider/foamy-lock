@@ -10,7 +10,7 @@ The screenshot uses synthetic account and media details and a neutral wallpaper.
 
 ## Install
 
-Requires Omarchy 4.5 (checked against 4.5.0), Omarchy's Quickshell build and the existing
+Requires Omarchy 4.5 or 4.6, Omarchy's Quickshell build and the existing
 `/etc/pam.d/omarchy-lock-password` service. Fingerprint unlock also requires
 Omarchy's fingerprint setup and an enrolled fingerprint. The plugin does not
 install or change PAM configuration. The layout uses Adwaita Sans, URW Gothic,
@@ -145,6 +145,13 @@ that read finds off and a later read finds on was lit from outside. When the
 blank did not take effect, the lock does not wake. It logs
 `blank: display still lit after the lock's blank` once per lock and runs the
 blank again, at most twice; after that the display stays on until input.
+
+Opening the lid wakes the lock the same way. Omarchy 4.6's lid-open command
+asks the lock (`omarchy-shell lock wake`); while locked, the lock lights the
+display, the fingerprint reader listens again and the timer starts again, so
+the display blanks again; right after a resume the display gets the 15-second
+run-up. The lock logs `wake: requested`. While unlocked it answers `unlocked`
+and Omarchy lights the display itself. A wake never unlocks.
 
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
@@ -652,8 +659,16 @@ Screenshots of the app will follow.
 
 Lock Studio can copy the lock screen's look to the login screen, the SDDM
 greeter that shows when the computer starts and after you log out. Open
-**Library → Scene → Login screen**. The page is hidden when SDDM isn't the
-display manager.
+**Library → Scene → Login screen**. The page is hidden when neither SDDM nor
+greetd is the display manager.
+
+**Omarchy 4.6 and greetd.** Omarchy 4.6 replaces SDDM with its own login
+screen, run by greetd: the Omarchy logo and a password field in the
+theme's colours. Lock Studio can't copy a look to it, so under greetd the
+page only says so and offers no **Copy to login screen**. A copy made while
+SDDM was in use stays on the computer after the switch, readable by every
+user; the page then offers **Remove from login screen** for it, which
+removes the two files below and doesn't change the greetd login screen.
 
 **Copy to login screen** copies the look the lock screen has now, not
 changes you haven't applied. A dialog says what will happen. After **Copy
@@ -678,7 +693,7 @@ installed in `/usr/share/sddm/themes/foamy-lock`, where every user on the
 computer can read them, and they show on the login screen to anyone at the
 computer.
 
-What the copy changes, and nothing else:
+Foamy Lock installs the theme and its SDDM configuration in two places.
 
 - `/usr/share/sddm/themes/foamy-lock`: the theme. It is replaced in one
   step, so the old one stays until the new one is complete.
@@ -694,7 +709,9 @@ selected, the dialog names it.
 **Remove from login screen** deletes those two again, under the same
 conditions, and SDDM goes back to the theme its other settings select
 (usually Omarchy's). You see the change the next time the login screen
-shows.
+shows. After a switch to greetd, Remove can clear the old drop-in even
+when SDDM's theme folder is gone. Copy and Remove use the same lock in
+`/run/foamy-lock-login-screen` so only one can change the files at a time.
 
 **Omarchy's Unlock menu** (Appearance → Unlock) styles the boot screen and
 Omarchy's own login theme. While Foamy Lock's theme is selected, its
@@ -1076,9 +1093,16 @@ links, touched and rewritten files, dangling links, directories and a missing he
 A real password/fingerprint unlock, suspend/resume, and multi-monitor lock cycle
 still require supervised validation after installation.
 
-The harness tests run on Omarchy 4.5: `FOAMY_HOST_45` (a
-`shell` directory), else `$OMARCHY_TEST_ROOT/shell`, else the installed
-`/usr/share/omarchy/shell`.
+The Rust harness runs once per invocation. By default it uses the first configured shell
+in this order: `$OMARCHY_TEST_ROOT/shell`, `FOAMY_HOST_45`, `FOAMY_HOST_46`,
+`OMARCHY_SHELL_PATH`, then the installed shell. To pin a run, pass
+`--host installed`, `--host 4.5` or `--host 4.6`. The numeric choices require
+a matching shell. For example, point `FOAMY_HOST_45` at an extracted 4.5
+package's `usr/share/omarchy/shell` and run `tests/harness.sh runtime --host 4.5`.
+The harness uses foamy-kit's test selector when available (`FOAMY_KIT` selects the
+checkout). Standalone runs identify the installed package through pacman and
+extracted shells through their package metadata or bar geometry.
+
 The runtime suite supplies both PAM-file fixtures and simulated authentication;
 it does not require an enrolled fingerprint or change the host session.
 

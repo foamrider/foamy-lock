@@ -312,21 +312,17 @@ extern "C" fn on_signal(signal: libc::c_int) {
     }
 }
 
-fn signal_set() -> libc::sigset_t {
-    // SAFETY: sigemptyset/sigaddset initialise and fill a local sigset_t.
+fn mask(how: libc::c_int) -> bool {
+    // SAFETY: sigset_t is plain data, for which all zeroes is a valid value;
+    // sigemptyset/sigaddset initialise and fill that local set, and
+    // pthread_sigmask reads it, with no old-set pointer.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
         libc::sigaddset(&mut set, libc::SIGTERM);
         libc::sigaddset(&mut set, libc::SIGALRM);
-        set
+        libc::pthread_sigmask(how, &set, std::ptr::null_mut()) == 0
     }
-}
-
-fn mask(how: libc::c_int) -> bool {
-    let set = signal_set();
-    // SAFETY: pthread_sigmask with a valid set and no old-set pointer.
-    unsafe { libc::pthread_sigmask(how, &set, std::ptr::null_mut()) == 0 }
 }
 
 /// SIGTERM and SIGALRM write their number to a pipe that the cancel thread
@@ -401,19 +397,20 @@ fn watch(started: Instant, deadline: Duration, stop: Stop, wake: OwnedFd) {
             cancel("job-timeout");
             return;
         }
-        let mut poll = libc::pollfd {
-            fd: wake.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+        let milliseconds = left.as_millis().clamp(1, 100) as rustix::event::Nsecs;
+        let timeout = rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: milliseconds * 1_000_000,
         };
-        let milliseconds = left.as_millis().clamp(1, 100) as libc::c_int;
-        // SAFETY: poll(2) on one valid pollfd.
-        if unsafe { libc::poll(&mut poll, 1, milliseconds) } <= 0 {
-            continue; // timeout or EINTR: the loop checks the deadline
+        let mut fds = [rustix::event::PollFd::new(
+            &wake,
+            rustix::event::PollFlags::IN,
+        )];
+        if !matches!(rustix::event::poll(&mut fds, Some(&timeout)), Ok(ready) if ready > 0) {
+            continue; // timeout, EINTR or another error: the loop checks the deadline
         }
         let mut byte = [0u8; 1];
-        // SAFETY: read(2) of one byte into a local buffer from our pipe.
-        if unsafe { libc::read(wake.as_raw_fd(), byte.as_mut_ptr().cast(), 1) } == 1 {
+        if matches!(rustix::io::read(&wake, &mut byte), Ok(1)) {
             match (byte[0] as libc::c_int, stop) {
                 (libc::SIGTERM, Stop::Soft) => {
                     video::CANCEL.store(true, Ordering::Relaxed);

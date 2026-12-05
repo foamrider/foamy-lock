@@ -585,6 +585,7 @@
   "studio.login.detail.installed": "Foamy Lock",
   "studio.login.detail.overridden": "Another theme",
   "studio.login.detail.broken": "Incomplete",
+  "studio.login.detail.greetd": "Omarchy's",
   "studio.login.state.checking": "Checking the login screen…",
   "studio.login.state.error": "Couldn't check the login screen: %1.",
   "studio.login.state.not-installed": "The login screen (SDDM) shows its own theme. Copy this look to show it there too.",
@@ -595,7 +596,9 @@
   "studio.login.state.overriddenIn": "Foamy Lock's login theme is installed, but SDDM uses %1, set in %2.",
   "studio.login.state.overriddenBuiltIn": "Foamy Lock's login theme is installed, but SDDM uses its built-in theme.",
   "studio.login.state.broken": "The login theme files are incomplete.",
+  "studio.login.state.greetd": "The login screen is Omarchy's own (greetd): the logo and password field in your theme's colours. Lock Studio can't copy this look to it.",
   "studio.login.managed": "Foamy Lock's login theme files are still on this computer, but SDDM doesn't use them.",
+  "studio.login.managedGreetd": "Foamy Lock's login theme from when SDDM showed the login screen is still on this computer, where every user can read it. The login screen doesn't use it.",
   "studio.login.unapplied": "Changes you haven't applied aren't copied: the login screen gets the look the lock screen has.",
   "studio.login.configUnreadable": "Lock Studio can't read the lock screen's settings (shell.json), so it can't copy them to the login screen. Fix the file first.",
   "studio.login.compareFailed": "This look couldn't be compared with it: %1.",
@@ -646,6 +649,7 @@
   "studio.login.ask.root": "This needs administrator (root) permission. You will be asked for your password.",
   "studio.login.ask.autologin": "Autologin is on, so you see the login screen only after you log out.",
   "studio.login.ask.restore.body": "The login screen goes back to the theme your other SDDM settings select, usually Omarchy's. This removes /usr/share/sddm/themes/foamy-lock and /etc/sddm.conf.d/99-zz-foamy-lock.conf.",
+  "studio.login.ask.restore.bodyGreetd": "This removes Foamy Lock's login theme from when SDDM showed the login screen: /usr/share/sddm/themes/foamy-lock and /etc/sddm.conf.d/99-zz-foamy-lock.conf. The login screen (greetd) doesn't change.",
   "studio.login.ask.restore.title": "Remove Foamy Lock from the login screen?",
   "studio.login.ask.restore.confirm": "Remove"
 }

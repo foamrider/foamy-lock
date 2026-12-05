@@ -2,16 +2,16 @@
 //! in bin/ and the shell never runs it.
 //!
 //! ```text
-//! foamy-lock-harness render [--host 4.5] [--language CODE]
-//! foamy-lock-harness parity [--host 4.5] [--baseline REV]
-//! foamy-lock-harness layout [--host 4.5] [--preset NAME]
-//! foamy-lock-harness styles [--host 4.5]
-//! foamy-lock-harness placement [--host 4.5]
-//! foamy-lock-harness runtime [--host 4.5]
-//! foamy-lock-harness password [--host 4.5]
-//! foamy-lock-harness thumbnails [--host 4.5] [--preset NAME]... [--out DIR] [--check]
-//! foamy-lock-harness studio [--host 4.5] [--language CODE]
-//! foamy-lock-harness video [--host 4.5]
+//! foamy-lock-harness render [--host HOST] [--language CODE]
+//! foamy-lock-harness parity [--host HOST] [--baseline REV]
+//! foamy-lock-harness layout [--host HOST] [--preset NAME]
+//! foamy-lock-harness styles [--host HOST]
+//! foamy-lock-harness placement [--host HOST]
+//! foamy-lock-harness runtime [--host HOST]
+//! foamy-lock-harness password [--host HOST]
+//! foamy-lock-harness thumbnails [--host HOST] [--preset NAME]... [--out DIR] [--check]
+//! foamy-lock-harness studio [--host HOST] [--language CODE]
+//! foamy-lock-harness video [--host HOST]
 //! ```
 //!
 //! `render` drives the real LockView through wide, narrow, failure, busy,
@@ -90,8 +90,7 @@
 //! problem checker, captures (each logged as STUDIO_CAPTURE), and
 //! `studio raise` over IPC.
 //!
-//! Host: Omarchy 4.5, the only supported one: `FOAMY_HOST_45`, else
-//! `$OMARCHY_TEST_ROOT/shell`, else `/usr/share/omarchy/shell`.
+//! By default, run once on the configured test shell or the installed release.
 
 mod app;
 mod host;

@@ -403,7 +403,7 @@ fn desktop(base: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut language = "en".to_string();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {

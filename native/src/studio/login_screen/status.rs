@@ -9,12 +9,16 @@
 //! "hash": …} | null, "managed": {"theme": <bool>, "dropin": <bool>}}`,
 //! plus `"reason"` for `unavailable` and `"detail"` (English) for `broken`.
 //!
-//! - `unavailable` (`reason`): `not-sddm` when
-//!   `/etc/systemd/system/display-manager.service` isn't a symlink to an
-//!   `sddm.service` (the alias `systemctl enable` makes), `greeter-missing`
-//!   when `/usr/bin/sddm-greeter-qt6` isn't an executable file. Nothing
-//!   else is read, so `theme` is `""`, `themeSetIn` null, `themeDir`
-//!   SDDM's default, `autologin` false and both `managed` false.
+//! - `unavailable` (`reason`): `greetd` when
+//!   `/etc/systemd/system/display-manager.service` is a symlink to a
+//!   `greetd.service` (Omarchy 4.6 replaced SDDM with greetd's login
+//!   screen), `not-sddm` when it isn't a symlink to an `sddm.service` (the
+//!   alias `systemctl enable` makes), `greeter-missing` when
+//!   `/usr/bin/sddm-greeter-qt6` isn't an executable file. Nothing of
+//!   SDDM's is read, so `theme` is `""`, `themeSetIn` null, `themeDir`
+//!   SDDM's default and `autologin` false. Both `managed` are false, except
+//!   for `greetd`: a copy made while SDDM was in use stays behind when
+//!   greetd takes over, so Studio can offer to remove it.
 //! - `not-installed`: no theme folder, and the effective theme isn't ours.
 //! - `installed`: the folder is complete and the effective theme is ours.
 //! - `overridden`: the folder is complete, but SDDM uses another theme.
@@ -121,11 +125,15 @@ pub fn system_root(value: Option<OsString>) -> PathBuf {
 /// The status reply for the system under `root`.
 pub fn status(root: &Path) -> Result<Value, Failure> {
     if let Some(reason) = unavailable(root)? {
+        let left = reason == "greetd";
         return Ok(json!({
             "ok": true, "state": "unavailable", "reason": reason,
             "theme": "", "themeSetIn": null, "themeDir": DEFAULT_THEME_DIR,
             "autologin": false, "installed": null,
-            "managed": {"theme": false, "dropin": false},
+            "managed": {
+                "theme": left && present(&root.join(MANAGED_THEME))?,
+                "dropin": left && present(&root.join(MANAGED_DROPIN))?,
+            },
         }));
     }
     let config = effective_config(root)?;
@@ -184,7 +192,8 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Failure + '_ {
 }
 
 /// The `unavailable` reason, or None when SDDM is the display manager and
-/// its Qt 6 greeter is installed.
+/// its Qt 6 greeter is installed. greetd is told apart from any other
+/// display manager: it is what Omarchy 4.6 switches SDDM to.
 fn unavailable(root: &Path) -> Result<Option<&'static str>, Failure> {
     let unit = root.join(DISPLAY_MANAGER);
     match fs::symlink_metadata(&unit) {
@@ -194,7 +203,11 @@ fn unavailable(root: &Path) -> Result<Option<&'static str>, Failure> {
         Ok(_) => {}
     }
     let target = fs::read_link(&unit).map_err(io_error(&unit))?;
-    if target.file_name().is_none_or(|name| name != "sddm.service") {
+    let name = target.file_name().unwrap_or_default();
+    if name == "greetd.service" {
+        return Ok(Some("greetd"));
+    }
+    if name != "sddm.service" {
         return Ok(Some("not-sddm"));
     }
     let greeter = root.join(GREETER);
@@ -724,6 +737,17 @@ mod tests {
         scratch.script(GREETER, "exit 0");
     }
 
+    /// greetd as the display manager (Omarchy 4.6), SDDM still installed.
+    fn greetd(scratch: &Scratch) {
+        sddm(scratch);
+        fs::remove_file(scratch.path(DISPLAY_MANAGER)).unwrap();
+        symlink(
+            "/usr/lib/systemd/system/greetd.service",
+            scratch.path(DISPLAY_MANAGER),
+        )
+        .unwrap();
+    }
+
     fn manifest(files: &[(&str, &str)]) -> String {
         let files: Vec<Value> = files
             .iter()
@@ -798,6 +822,18 @@ mod tests {
                 },
                 state: "unavailable",
                 note: "not-sddm",
+                theme: "",
+                set_in: None,
+            },
+            Case {
+                name: "greetd, with Foamy's SDDM theme selected",
+                setup: |s| {
+                    greetd(s);
+                    ours(s);
+                    theme(s);
+                },
+                state: "unavailable",
+                note: "greetd",
                 theme: "",
                 set_in: None,
             },
@@ -1803,6 +1839,28 @@ mod tests {
                 "not-installed",
                 true,
                 false,
+            ),
+            ("greetd, neither", greetd, "unavailable", false, false),
+            (
+                "greetd, both left from an SDDM copy",
+                |s| {
+                    greetd(s);
+                    theme(s);
+                    dropin(s);
+                },
+                "unavailable",
+                true,
+                true,
+            ),
+            (
+                "greetd, the drop-in only",
+                |s| {
+                    greetd(s);
+                    dropin(s);
+                },
+                "unavailable",
+                false,
+                true,
             ),
             (
                 "SDDM isn't in use: not read",

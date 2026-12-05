@@ -577,50 +577,62 @@ fn login_name() -> Result<String, Failure> {
     let uid = rustix::process::getuid().as_raw();
     let mut buffer = vec![0 as libc::c_char; 4096];
     loop {
-        // SAFETY: passwd is plain data, for which all zeroes (null
-        // pointers) is a valid value.
-        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        // SAFETY: every pointer is valid for the call; getpwuid_r writes at
-        // most `buffer.len()` bytes into `buffer` and points `entry`'s
-        // strings into it.
-        let status = unsafe {
-            libc::getpwuid_r(
-                uid,
-                &mut entry,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                &mut found,
-            )
+        let name = match passwd_name(uid, &mut buffer) {
+            Err(libc::ERANGE) if buffer.len() < 1 << 20 => {
+                buffer.resize(buffer.len() * 2, 0);
+                continue;
+            }
+            Err(status) => {
+                return Err(io_failure("cannot read this user's passwd entry")(
+                    io::Error::from_raw_os_error(status),
+                ));
+            }
+            Ok(None) => {
+                return Err(Failure::coded(
+                    "NO_USER",
+                    format!("uid {uid} has no passwd entry"),
+                ));
+            }
+            Ok(Some(name)) => name,
         };
-        if status == libc::ERANGE && buffer.len() < 1 << 20 {
-            buffer.resize(buffer.len() * 2, 0);
-            continue;
-        }
-        if status != 0 {
-            return Err(io_failure("cannot read this user's passwd entry")(
-                io::Error::from_raw_os_error(status),
-            ));
-        }
-        if found.is_null() || entry.pw_name.is_null() {
-            return Err(Failure::coded(
-                "NO_USER",
-                format!("uid {uid} has no passwd entry"),
-            ));
-        }
-        // SAFETY: pw_name points to a NUL-terminated string in `buffer`,
-        // which is still alive and unchanged.
-        let name = unsafe { CStr::from_ptr(entry.pw_name) };
-        return name
-            .to_str()
+        return String::from_utf8(name)
             .ok()
             .filter(|name| {
                 !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
             })
-            .map(str::to_owned)
             .ok_or_else(|| {
                 Failure::coded("NO_USER", format!("uid {uid} has an unusable login name"))
             });
+    }
+}
+
+/// One `getpwuid_r` call with `buffer` as its string space: the entry's
+/// login name as owned bytes, `None` when `uid` has no entry (or no name),
+/// or the call's error number (`ERANGE`: `buffer` is too small).
+fn passwd_name(uid: libc::uid_t, buffer: &mut [libc::c_char]) -> Result<Option<Vec<u8>>, i32> {
+    // SAFETY: passwd is plain data, for which all zeroes (null pointers) is
+    // a valid value. Every pointer is valid for the call; getpwuid_r writes
+    // at most `buffer.len()` bytes into `buffer` and points `entry`'s
+    // strings into it. After a successful call with an entry, a non-null
+    // pw_name points to a NUL-terminated string in `buffer`, which is still
+    // borrowed and unchanged while the bytes are copied out.
+    unsafe {
+        let mut entry: libc::passwd = std::mem::zeroed();
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let status = libc::getpwuid_r(
+            uid,
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        );
+        if status != 0 {
+            return Err(status);
+        }
+        if found.is_null() || entry.pw_name.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(CStr::from_ptr(entry.pw_name).to_bytes().to_vec()))
     }
 }
 

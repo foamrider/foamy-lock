@@ -2,46 +2,30 @@
 
 use std::path::{Path, PathBuf};
 
-pub const CHOICES: [&str; 1] = ["4.5"];
-const INSTALLED: &str = "/usr/share/omarchy/shell";
+pub const DEFAULT: &str = "auto";
+pub const CHOICES: [&str; 4] = [DEFAULT, "installed", "4.5", "4.6"];
 
-/// The Omarchy 4.5 shell: `FOAMY_HOST_45`, else `$OMARCHY_TEST_ROOT/shell`,
-/// else the installed one.
-fn shell() -> PathBuf {
-    let var = |key: &str| std::env::var_os(key).filter(|value| !value.is_empty());
-    if let Some(path) = var("FOAMY_HOST_45") {
-        return PathBuf::from(path);
-    }
-    if let Some(root) = var("OMARCHY_TEST_ROOT") {
-        return PathBuf::from(root).join("shell");
-    }
-    PathBuf::from(INSTALLED)
-}
-
-/// The (name, shell directory) pairs to test: Omarchy 4.5, the only
-/// supported host.
 pub fn selected(choice: &str) -> Result<Vec<(String, PathBuf)>, String> {
-    if !CHOICES.contains(&choice) {
-        return Err(format!(
-            "unknown host {choice:?}; use {} (Omarchy 4.0 is no longer supported)",
-            CHOICES.join(", ")
-        ));
+    let output = std::process::Command::new("timeout")
+        .args(["--kill-after=1s", "10s", "python3", "-I", "-B"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("select_host.py"))
+        .arg(choice)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|error| format!("cannot start the host selector: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("host selection failed ({})", output.status));
     }
-    let path = shell();
-    if !path.join("Commons").is_dir() {
-        return Err(format!(
-            "host {choice} not found at {} (set FOAMY_HOST_45)",
-            path.display()
-        ));
-    }
-    Ok(vec![(choice.to_string(), path)])
+    let host: (String, PathBuf) = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid host selector reply: {error}"))?;
+    Ok(vec![host])
 }
 
 /// Omarchy's bin directories: the installed one, the tested shell's tree
 /// and the caller's `$OMARCHY_PATH/bin`, resolved.
-fn host_bins() -> Vec<PathBuf> {
+fn host_bins(shell: &Path) -> Vec<PathBuf> {
     let mut bins = vec![PathBuf::from("/usr/share/omarchy/bin")];
-    if let Some(tree) = shell().parent() {
+    if let Some(tree) = shell.parent() {
         bins.push(tree.join("bin"));
     }
     if let Some(path) = std::env::var_os("OMARCHY_PATH").filter(|value| !value.is_empty()) {
@@ -73,9 +57,9 @@ fn without_appdir(value: &str) -> Vec<&str> {
 /// command it means to run in its own bin, ahead of this PATH, so nothing
 /// it didn't fake reaches the real desktop (foamy-kit's harness does the
 /// same).
-fn isolated_path(home: &Path) -> String {
+fn isolated_path(home: &Path, shell: &Path) -> String {
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
-    let bins = host_bins();
+    let bins = host_bins(shell);
     let kept: Vec<&str> = without_appdir(&path)
         .into_iter()
         .filter(|entry| {
@@ -132,7 +116,12 @@ pub fn get<'a>(env: &'a [(String, String)], key: &str) -> &'a str {
 /// Host commands, audio servers and the system bus are out of reach too
 /// (see [`isolated_path`]): PULSE_SERVER and PIPEWIRE_REMOTE name dead
 /// sockets and DBUS_SYSTEM_BUS_ADDRESS a dead address under `home`.
-pub fn hermetic(home: &Path, runtime: &Path, language_file: &Path) -> Vec<(String, String)> {
+pub fn hermetic(
+    home: &Path,
+    runtime: &Path,
+    language_file: &Path,
+    shell: &Path,
+) -> Vec<(String, String)> {
     const DROPPED: [&str; 12] = [
         "DISPLAY",
         "WAYLAND_DISPLAY",
@@ -167,7 +156,7 @@ pub fn hermetic(home: &Path, runtime: &Path, language_file: &Path) -> Vec<(Strin
             "OMARCHY_LANGUAGE_FILE".into(),
             language_file.display().to_string(),
         ),
-        ("PATH".into(), isolated_path(home)),
+        ("PATH".into(), isolated_path(home, shell)),
         ("PULSE_SERVER".into(), format!("unix:{}", at("no-pulse"))),
         ("PIPEWIRE_REMOTE".into(), at("no-pipewire")),
         (

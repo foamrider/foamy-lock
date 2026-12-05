@@ -165,8 +165,9 @@ Item {
   })
   // The compared hash, only for the inputs as they are now.
   readonly property string currentHash: compareKey === key ? compareHash : ""
-  // Login.sectionState: "hidden", "checking", "error", "not-installed",
-  // "current", "outdated", "installed", "overridden" or "broken".
+  // Login.sectionState: "hidden", "greetd", "checking", "error",
+  // "not-installed", "current", "outdated", "installed", "overridden" or
+  // "broken".
   readonly property string sectionState: Login.sectionState(status, statusError, currentHash)
   readonly property var leftOut: Login.leftOut(look, wallpaperIsVideo)
   // What the section's buttons offer (Copy is disabled while the login
@@ -174,7 +175,7 @@ Item {
   // The lock keeps its last good settings when shell.json can't be read,
   // so Studio's would be a guess: no copy then (Remove stays).
   property bool configValid: true
-  readonly property bool copyPossible: !!look && configValid && ["hidden", "checking", "error"].indexOf(sectionState) === -1
+  readonly property bool copyPossible: !!look && configValid && ["hidden", "greetd", "checking", "error"].indexOf(sectionState) === -1
   readonly property bool restorePossible: Login.restoreOffered(sectionState, status)
   readonly property bool canCopy: !busy && copyPossible && sectionState !== "current"
   readonly property bool canRestore: !busy && restorePossible
