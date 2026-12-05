@@ -1050,6 +1050,22 @@ Item {
     nudgeFingerprint()
   }
 
+  // A wake that `lock wake` asks for: Omarchy 4.6's omarchy-system-lid-open
+  // when the lid opens (it lights the display itself unless the answer is
+  // "ok"). A full wake, as input is, but no sign of the user at the keyboard
+  // yet: it can come right after a resume, before the resume timer's first
+  // tick, so that resume is noted first, and a run-up already armed (a
+  // resume's) stays, as for a display lit from outside.
+  function runRequestedWake() {
+    if (fingerprintResumeTimer.running && FingerprintModel.spannedSleep(Date.now() - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval))
+      noteResume()
+    var runUp = idleBlankTimer.running ? idleBlankTimer.runUpMs : 0
+    logEvent("wake: requested")
+    runWake()
+    if (runUp > 0)
+      armBlankTimer(runUp)
+  }
+
   // A keypress, touch, or cursor move is the user saying the reader is worth
   // trying now, so collapse a backed-off wait to a prompt retry rather than
   // ride out the cap. Rate-limited (see shouldNudge): a moving cursor raises a
@@ -2417,8 +2433,8 @@ Item {
   // Keep the host IPC contract used by Omarchy lock and idle commands. On 4.5
   // FoamyIpc also registers with IpcRegistry, so omarchy-shell reaches this
   // over the shell socket, including omarchy-system-sleep-lock's pre-suspend
-  // poll. Only lock, isLocked, status, preview and hidePreview exist: nothing
-  // here can unlock.
+  // poll. Only lock, isLocked, wake, status, preview and hidePreview exist:
+  // nothing here can unlock.
   FoamyIpc {
     id: lockIpc
     target: "lock"
@@ -2437,6 +2453,17 @@ Item {
 
     function isLocked(): string {
       return root.currentlyLocked() ? "true" : "false"
+    }
+
+    // Omarchy 4.6's omarchy-system-lid-open: "ok" when the lock woke the
+    // display (and the reader, and its countdown blanks it again), anything
+    // else and the script runs omarchy-system-wake itself. Unlocked there is
+    // nothing of the lock's to wake.
+    function wake(): string {
+      if (!root.currentlyLocked())
+        return "unlocked"
+      root.runRequestedWake()
+      return "ok"
     }
 
     function status(): string {

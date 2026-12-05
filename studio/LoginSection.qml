@@ -32,6 +32,7 @@ Column {
       if (!status.theme)
         return FoamyI18n.t("studio.login.state.overriddenBuiltIn")
       return status.themeSetIn ? FoamyI18n.t("studio.login.state.overriddenIn", [status.theme, status.themeSetIn]) : FoamyI18n.t("studio.login.state.overridden", status.theme)
+    case "greetd":
     case "not-installed":
     case "current":
     case "outdated":
@@ -104,16 +105,17 @@ Column {
     objectName: "studioLoginUnapplied"
     text: section.app && section.app.unapplied && section.loginState !== "error" ? FoamyI18n.t("studio.login.unapplied") : ""
   }
-  // Studio can't read the lock's settings, so it can't copy them.
+  // Studio can't read the lock's settings, so it can't copy them (there is
+  // no copy under greetd).
   PaneNote {
     objectName: "studioLoginConfig"
-    text: section.login && !section.login.configValid && section.loginState !== "hidden" ? FoamyI18n.t("studio.login.configUnreadable") : ""
+    text: section.login && !section.login.configValid && section.loginState !== "hidden" && section.loginState !== "greetd" ? FoamyI18n.t("studio.login.configUnreadable") : ""
   }
   // SDDM doesn't use Foamy's theme, but its files are there: what Remove
-  // is offered for.
+  // is offered for. Under greetd, a copy made while SDDM was in use.
   PaneNote {
     objectName: "studioLoginManaged"
-    text: section.loginState === "not-installed" && section.login && section.login.restorePossible ? FoamyI18n.t("studio.login.managed") : ""
+    text: (section.loginState === "not-installed" || section.loginState === "greetd") && section.login && section.login.restorePossible ? FoamyI18n.t(section.loginState === "greetd" ? "studio.login.managedGreetd" : "studio.login.managed") : ""
   }
   // Foamy's theme is in use, but this look couldn't be compared with it.
   PaneNote {
@@ -130,7 +132,8 @@ Column {
     focusable: true
     focus: true
     kind: "primary"
-    visible: section.loginState !== "error" && section.loginState !== "hidden"
+    // Nothing to copy to under greetd.
+    visible: ["error", "hidden", "greetd"].indexOf(section.loginState) === -1
     enabled: !!section.login && section.login.canCopy
     busy: !!section.login && section.login.op === "copy"
     text: FoamyI18n.t("studio.login.copy")

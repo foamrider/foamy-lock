@@ -146,6 +146,13 @@ blank did not take effect, the lock does not wake. It logs
 `blank: display still lit after the lock's blank` once per lock and runs the
 blank again, at most twice; after that the display stays on until input.
 
+Opening the lid wakes the lock the same way. Omarchy 4.6's lid-open command
+asks the lock (`omarchy-shell lock wake`); while locked, the lock lights the
+display, the fingerprint reader listens again and the timer starts again, so
+the display blanks again; right after a resume the display gets the 15-second
+run-up. The lock logs `wake: requested`. While unlocked it answers `unlocked`
+and Omarchy lights the display itself. A wake never unlocks.
+
 The plugin reads the same `~/.config/omarchy/shell.json` and
 `~/.local/state/omarchy/current/background` paths as Omarchy. It stores its derived
 avatar thumbnail at `$XDG_CACHE_HOME/omarchy/foamy.lock/avatar.png`, falling back to
@@ -652,8 +659,16 @@ Screenshots of the app will follow.
 
 Lock Studio can copy the lock screen's look to the login screen, the SDDM
 greeter that shows when the computer starts and after you log out. Open
-**Library → Scene → Login screen**. The page is hidden when SDDM isn't the
-display manager.
+**Library → Scene → Login screen**. The page is hidden when neither SDDM nor
+greetd is the display manager.
+
+**Omarchy 4.6 and greetd.** Omarchy 4.6 replaces SDDM with its own login
+screen, run by greetd: the Omarchy logo and a password field in the
+theme's colours. Lock Studio can't copy a look to it, so under greetd the
+page only says so and offers no **Copy to login screen**. A copy made while
+SDDM was in use stays on the computer after the switch, readable by every
+user; the page then offers **Remove from login screen** for it, which
+removes the two files below and doesn't change the greetd login screen.
 
 **Copy to login screen** copies the look the lock screen has now, not
 changes you haven't applied. A dialog says what will happen. After **Copy

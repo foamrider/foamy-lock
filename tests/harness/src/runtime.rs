@@ -699,6 +699,7 @@ fn scenarios(test: &Test) -> R {
     blank_after_resume(test)?;
     blank_after_outside_wake(test)?;
     blank_after_outside_light(test)?;
+    lid_wake(test)?;
     failed_blank(test)?;
     display_watch_waits(test)?;
     probe_deadlines(test)?;
@@ -769,7 +770,7 @@ fn registry(test: &Test) -> R {
     // over the shell socket's IpcRegistry and over qs ipc, and none of
     // them unlocks. No other target (a raw IpcHandler never enters
     // IpcRegistry, so only qs ipc shows one).
-    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status"];
+    let lock_functions = ["hidePreview", "isLocked", "lock", "preview", "status", "wake"];
     let foamy_functions = [
         "catalog",
         "deletePreset",
@@ -2802,6 +2803,87 @@ fn blank_after_resume(test: &Test) -> R {
     test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
     println!(
         "PASS: after a resume (a late idle countdown, the fingerprint's resume watch, the display watch) the display gets the 15 s run-up, also when it is then reported lit with no input, whichever of the answer, the watch's tick and the resume tick comes first, and blankAfterSec again after input"
+    );
+    Ok(())
+}
+
+/// Omarchy 4.6's omarchy-system-lid-open asks `lock wake` and runs
+/// omarchy-system-wake itself unless the answer is "ok". Unlocked, the lock
+/// answers "unlocked" and runs nothing. Locked, it wakes as input does: the
+/// display lights, the countdown blanks it again and the lock stays; right
+/// after a resume, before the resume timer has ticked, with the run-up.
+fn lid_wake(test: &Test) -> R {
+    let calls = test.path("calls");
+    let count = |name: &str| {
+        fs::read_to_string(&calls)
+            .map(|text| text.lines().filter(|line| *line == name).count())
+            .unwrap_or(0)
+    };
+    let wakes = || count("omarchy-system-wake");
+    let displays = || count("omarchy-brightness-display");
+    let display = || test.test_json("displayCommands");
+    test.write_config(STOCK_OFF, json!({"blankAfterSec": 2}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 2.0))?;
+
+    // Unlocked: the lid-open script lights the display itself.
+    test.display_settled()?;
+    let woken = wakes();
+    ensure!(test.lock("wake")? == "unlocked");
+    let state = display()?;
+    ensure!(
+        !on(&state, "wake")? && !on(&state, "blankArmed")? && wakes() == woken,
+        "no wake while unlocked: {state}"
+    );
+    ensure!(!on(&test.status()?, "locked")?, "a wake never locks");
+
+    // The lid closed on the lock, and the countdown blanked the display.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|s| on(s, "secure"))?;
+    let blanks = displays();
+    test.wait_for(|_| Ok(displays() == blanks + 1 && on(&display()?, "blanked")?))?;
+    test.display_settled()?;
+    let woken = wakes();
+    ensure!(test.lock("wake")? == "ok");
+    let state = test.wait_for(|_| {
+        let state = display()?;
+        Ok(wakes() == woken + 1 && !on(&state, "blanked")? && on(&state, "blankArmed")?)
+    })?;
+    ensure!(on(&state, "secure")?, "a wake never unlocks: {state}");
+    ensure!(num(&display()?, "blankInterval")? == 2000.0);
+    test.wait_for(|_| Ok(displays() == blanks + 2 && on(&display()?, "blanked")?))?;
+
+    // The lid opened right after a resume (the lock asked for again while
+    // blanked, before the suspend), before the resume timer's tick: the
+    // wake is the resume's, so the display gets the run-up.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    test.display_settled()?;
+    let (woken, blanks) = (wakes(), displays());
+    ensure!(test.test("wakeAfterSleep")? == "ok");
+    test.wait_for(|_| Ok(wakes() == woken + 1 && !on(&display()?, "blanked")?))?;
+    let state = display()?;
+    ensure!(
+        num(&state, "blankInterval")? == 15000.0 && on(&state, "blankArmed")?,
+        "a lid opened after a resume keeps the run-up: {state}"
+    );
+    ensure!(
+        !on(&test.fingerprint()?, "resumeWatching")?,
+        "the wake notes the resume"
+    );
+    let ticks = num(&state, "watchTicks")?;
+    test.wait_for(|_| Ok(num(&display()?, "watchTicks")? >= ticks + 6.0))?;
+    ensure!(
+        displays() == blanks && !on(&display()?, "blanked")?,
+        "no blank 2 s after a lid opened after a resume"
+    );
+
+    test.submit("test-password")?;
+    test.wait_for(|s| Ok(!on(s, "locked")?))?;
+    ensure!(test.lock("wake")? == "unlocked");
+    test.write_config(STOCK_OFF, json!({}))?;
+    test.wait_for(|s| Ok(num(s, "settings.blankAfterSec")? == 30.0))?;
+    println!(
+        "PASS: lock wake (4.6 lid open) answers unlocked and runs nothing while unlocked; locked, it lights the display, keeps the lock and blanks again, with the 15 s run-up right after a resume"
     );
     Ok(())
 }

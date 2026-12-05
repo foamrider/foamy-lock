@@ -585,6 +585,7 @@
   "studio.login.detail.installed": "Foamy Lock",
   "studio.login.detail.overridden": "Et annet tema",
   "studio.login.detail.broken": "Ufullstendig",
+  "studio.login.detail.greetd": "Omarchys",
   "studio.login.state.checking": "Sjekker innloggingsskjermen…",
   "studio.login.state.error": "Kunne ikke sjekke innloggingsskjermen: %1.",
   "studio.login.state.not-installed": "Innloggingsskjermen (SDDM) viser sitt eget tema. Kopier dette utseendet for å vise det der også.",
@@ -595,7 +596,9 @@
   "studio.login.state.overriddenIn": "Foamy Locks innloggingstema er installert, men SDDM bruker %1, valgt i %2.",
   "studio.login.state.overriddenBuiltIn": "Foamy Locks innloggingstema er installert, men SDDM bruker sitt innebygde tema.",
   "studio.login.state.broken": "Filene til innloggingstemaet er ufullstendige.",
+  "studio.login.state.greetd": "Innloggingsskjermen er Omarchys egen (greetd): logoen og passordfeltet i fargene til temaet ditt. Lock Studio kan ikke kopiere dette utseendet dit.",
   "studio.login.managed": "Filene til Foamy Locks innloggingstema ligger fortsatt på maskinen, men SDDM bruker dem ikke.",
+  "studio.login.managedGreetd": "Foamy Locks innloggingstema fra da SDDM viste innloggingsskjermen, ligger fortsatt på maskinen, der alle brukere kan lese det. Innloggingsskjermen bruker det ikke.",
   "studio.login.unapplied": "Endringer du ikke har tatt i bruk, blir ikke kopiert: innloggingsskjermen får utseendet låseskjermen har.",
   "studio.login.configUnreadable": "Lock Studio kan ikke lese låseskjermens innstillinger (shell.json), så den kan ikke kopiere dem til innloggingsskjermen. Rett opp filen først.",
   "studio.login.compareFailed": "Dette utseendet kunne ikke sammenlignes med det: %1.",
@@ -646,6 +649,7 @@
   "studio.login.ask.root": "Dette krever administratortilgang (root). Du blir bedt om passordet ditt.",
   "studio.login.ask.autologin": "Automatisk innlogging er på, så du ser innloggingsskjermen bare etter at du logger ut.",
   "studio.login.ask.restore.body": "Innloggingsskjermen går tilbake til temaet de andre SDDM-innstillingene dine velger, vanligvis Omarchys. Dette fjerner /usr/share/sddm/themes/foamy-lock og /etc/sddm.conf.d/99-zz-foamy-lock.conf.",
+  "studio.login.ask.restore.bodyGreetd": "Dette fjerner Foamy Locks innloggingstema fra da SDDM viste innloggingsskjermen: /usr/share/sddm/themes/foamy-lock og /etc/sddm.conf.d/99-zz-foamy-lock.conf. Innloggingsskjermen (greetd) endres ikke.",
   "studio.login.ask.restore.title": "Fjerne Foamy Lock fra innloggingsskjermen?",
   "studio.login.ask.restore.confirm": "Fjern"
 }
