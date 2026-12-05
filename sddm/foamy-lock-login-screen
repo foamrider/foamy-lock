@@ -457,50 +457,76 @@ transaction() {
   read_staged() {
     code=INVALID_STAGE
     context="cannot read $1 from the staging folder"
-    timeout --foreground -k 2 "$read_seconds" "${as_user[@]}" head -c "$2" -- "$stage/$1" >"$3" {themes_lock}<&-
+    timeout --foreground -k 2 "$read_seconds" "${as_user[@]}" head -c "$2" -- "$stage/$1" >"$3" {themes_lock}<&- {publisher_lock}<&-
   }
 
-  trusted_dir "$themes"
-  [[ ! -d $confd ]] || trusted_dir "$confd"
-  # Only one publish or restore at a time, on any account.
-  code=IO
-  context="cannot open $themes"
-  exec {themes_lock}<"$themes"
-  status=0
-  flock -x -w 5 -E 75 "$themes_lock" || status=$?
-  ((status != 75)) || refuse BUSY "another login-screen copy or restore is running"
-  ((status == 0)) || refuse IO "cannot lock $themes"
-  # A run killed hard (SIGKILL, power loss) can leave its hidden temporary
-  # entries. Under the lock no other run owns them, and in these folders
-  # only their owner (root) can have made them. If one is the only copy of
-  # the theme our drop-in selects, it goes back first (a previous theme
-  # set aside before an older publisher placed the new one, or one that a
-  # failed rollback kept under a rescue name).
-  if [[ ! -e $theme && ! -L $theme ]] && dropin_ok; then
-    for candidate in "$themes"/.foamy-lock.old-?????? "$themes"/.foamy-lock.new-?????? \
-      "$themes"/.foamy-lock.rescue-??????; do
-      if [[ $(stat -c %u -- "$candidate" 2>/dev/null) == "$EUID" ]] && theme_ok "$candidate"; then
-        context="cannot put $candidate back as $theme"
-        mv --no-copy -T -- "$candidate" "$theme"
-        echo "foamy-lock-login-screen: put back $theme from $candidate, which an interrupted run left" >&2
-        break
-      fi
-    done
-  fi
-  context="cannot remove what an earlier run left behind"
-  # Only what is provably this publisher's goes, under mktemp's names: a
-  # theme folder that passes theme_ok, a drop-in file whose text is ours
-  # or the start of it (a write cut short). Anything else stays; it is
-  # hidden, and SDDM skips hidden entries. A rescue folder never goes:
-  # it can be the only copy of a previous theme (see "Rescue folders").
+  lock_dir() {
+    local dir=$1 status=0
+    trusted_dir "$dir"
+    context="cannot open $dir"
+    exec {lock_fd}<"$dir"
+    flock -x -w 5 -E 75 "$lock_fd" || status=$?
+    ((status != 75)) || refuse BUSY "another login-screen copy or restore is running"
+    ((status == 0)) || refuse IO "cannot lock $dir"
+  }
+
+  # All transactions share one lock even if SDDM's package is removed or
+  # installed during a restore. Keep its inode until reboot.
+  trusted_dir "$root/run"
+  context="cannot create the login-screen publisher's lock directory"
+  mkdir -p -- "$root/run/foamy-lock-login-screen"
+  lock_dir "$root/run/foamy-lock-login-screen"
+  publisher_lock=$lock_fd
+  themes_lock=
+  theme_present=
+  dropin_present=
+  [[ ! -e $confd && ! -L $confd ]] || trusted_dir "$confd"
   local leftover text
-  while IFS= read -r -d '' leftover; do
-    if theme_ok "$leftover"; then
-      rm -rf -- "$leftover"
+  if [[ $mode == publish || -e $themes || -L $themes ]]; then
+    # Older installed copies lock the themes directory for the whole transaction.
+    lock_dir "$themes"
+    themes_lock=$lock_fd
+    # A run killed hard (SIGKILL, power loss) can leave its hidden temporary
+    # entries. Under the lock no other run owns them, and in these folders
+    # only their owner (root) can have made them. If one is the only copy of
+    # the theme our drop-in selects, it goes back first (a previous theme
+    # set aside before an older publisher placed the new one, or one that a
+    # failed rollback kept under a rescue name).
+    if [[ ! -e $theme && ! -L $theme ]] && dropin_ok; then
+      for candidate in "$themes"/.foamy-lock.old-?????? "$themes"/.foamy-lock.new-?????? \
+        "$themes"/.foamy-lock.rescue-??????; do
+        if [[ $(stat -c %u -- "$candidate" 2>/dev/null) == "$EUID" ]] && theme_ok "$candidate"; then
+          context="cannot put $candidate back as $theme"
+          mv --no-copy -T -- "$candidate" "$theme"
+          echo "foamy-lock-login-screen: put back $theme from $candidate, which an interrupted run left" >&2
+          break
+        fi
+      done
     fi
-  done < <(find "$themes" -mindepth 1 -maxdepth 1 -type d -uid "$EUID" -regextype posix-extended \
-    -regex '.*/\.foamy-lock\.(new|old)-[A-Za-z0-9]{6}' -print0)
+    context="cannot remove what an earlier run left behind"
+    # Only what is provably this publisher's goes, under mktemp's names: a
+    # theme folder that passes theme_ok, a drop-in file whose text is ours
+    # or the start of it (a write cut short). Anything else stays; it is
+    # hidden, and SDDM skips hidden entries. A rescue folder never goes:
+    # it can be the only copy of a previous theme (see "Rescue folders").
+    while IFS= read -r -d '' leftover; do
+      if theme_ok "$leftover"; then
+        rm -rf -- "$leftover"
+      fi
+    done < <(find "$themes" -mindepth 1 -maxdepth 1 -type d -uid "$EUID" -regextype posix-extended \
+      -regex '.*/\.foamy-lock\.(new|old)-[A-Za-z0-9]{6}' -print0)
+  else
+    # Missing components are fine after uninstall. Refuse a substituted
+    # symlink or a non-directory anywhere along the remaining path.
+    local existing=$themes
+    while [[ ! -e $existing && ! -L $existing ]]; do
+      existing=${existing%/*}
+      [[ -n $existing ]] || existing=/
+    done
+    trusted_dir "$existing"
+  fi
   if [[ -d $confd ]]; then
+    context="cannot remove what an earlier run left behind"
     while IFS= read -r -d '' leftover; do
       (($(stat -c %s -- "$leftover") <= ${#dropin_text})) || continue
       text=$(head -c ${#dropin_text} -- "$leftover" && printf x) || continue
@@ -510,8 +536,8 @@ transaction() {
     done < <(find "$confd" -mindepth 1 -maxdepth 1 -type f -uid "$EUID" -regextype posix-extended \
       -regex '.*/\.99-zz-foamy-lock\.conf\.(old-)?[A-Za-z0-9]{6}' -print0)
   fi
-  check_theme
-  check_dropin
+  [[ -z $themes_lock ]] || check_theme
+  [[ ! -d $confd ]] || check_dropin
 
   if [[ $mode == restore ]]; then
     # Both moved aside to hidden names (SDDM skips hidden files), the
@@ -581,7 +607,7 @@ transaction() {
   coproc stage_lock {
     trap - ERR
     "${as_user[@]}" flock -x -w 5 -E 75 -- "${stage%/*}/stage.lock" \
-      bash -c 'echo locked; read -r _ || :' {themes_lock}<&-
+      bash -c 'echo locked; read -r _ || :' {themes_lock}<&- {publisher_lock}<&-
   }
   # Saved now: bash unsets the coproc's variables once it has exited.
   lock_pid=$!

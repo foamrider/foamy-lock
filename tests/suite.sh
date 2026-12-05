@@ -28,6 +28,7 @@ run() {
 skip() { echo "SKIP $*"; }
 
 run node --test tests/*.test.cjs
+run python3 -I -B tests/host_selection_test.py
 run python3 -I -B -m unittest discover -s tests -p artwork_test.py
 # The aarch64 helper runs through qemu-user's binfmt handler.
 if [[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then

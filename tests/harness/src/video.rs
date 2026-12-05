@@ -16,7 +16,7 @@ use crate::{app, host, styles};
 const SHELL: &str = include_str!("video.qml");
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {

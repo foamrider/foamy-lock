@@ -14,7 +14,7 @@ const SHELL: &str = include_str!("thumbnails.qml");
 const SIZE: (u32, u32) = (480, 270);
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut out = app::plugin_root().join("previews/presets");
     let mut only: Vec<String> = Vec::new();
     let mut check = false;

@@ -693,7 +693,7 @@ installed in `/usr/share/sddm/themes/foamy-lock`, where every user on the
 computer can read them, and they show on the login screen to anyone at the
 computer.
 
-What the copy changes, and nothing else:
+Foamy Lock installs the theme and its SDDM configuration in two places.
 
 - `/usr/share/sddm/themes/foamy-lock`: the theme. It is replaced in one
   step, so the old one stays until the new one is complete.
@@ -709,7 +709,9 @@ selected, the dialog names it.
 **Remove from login screen** deletes those two again, under the same
 conditions, and SDDM goes back to the theme its other settings select
 (usually Omarchy's). You see the change the next time the login screen
-shows.
+shows. After a switch to greetd, Remove can clear the old drop-in even
+when SDDM's theme folder is gone. Copy and Remove use the same lock in
+`/run/foamy-lock-login-screen` so only one can change the files at a time.
 
 **Omarchy's Unlock menu** (Appearance → Unlock) styles the boot screen and
 Omarchy's own login theme. While Foamy Lock's theme is selected, its
@@ -1091,9 +1093,16 @@ links, touched and rewritten files, dangling links, directories and a missing he
 A real password/fingerprint unlock, suspend/resume, and multi-monitor lock cycle
 still require supervised validation after installation.
 
-The harness tests run on Omarchy 4.5: `FOAMY_HOST_45` (a
-`shell` directory), else `$OMARCHY_TEST_ROOT/shell`, else the installed
-`/usr/share/omarchy/shell`.
+The Rust harness runs once per invocation. By default it uses the first configured shell
+in this order: `$OMARCHY_TEST_ROOT/shell`, `FOAMY_HOST_45`, `FOAMY_HOST_46`,
+`OMARCHY_SHELL_PATH`, then the installed shell. To pin a run, pass
+`--host installed`, `--host 4.5` or `--host 4.6`. The numeric choices require
+a matching shell. For example, point `FOAMY_HOST_45` at an extracted 4.5
+package's `usr/share/omarchy/shell` and run `tests/harness.sh runtime --host 4.5`.
+The harness uses foamy-kit's test selector when available (`FOAMY_KIT` selects the
+checkout). Standalone runs identify the installed package through pacman and
+extracted shells through their package metadata or bar geometry.
+
 The runtime suite supplies both PAM-file fixtures and simulated authentication;
 it does not require an enrolled fingerprint or change the host session.
 

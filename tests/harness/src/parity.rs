@@ -47,7 +47,7 @@ const BASELINE_IDS: [(&str, &str); 8] = [
 ];
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let mut choice = "4.5".to_string();
+    let mut choice = host::DEFAULT.to_string();
     let mut baseline = BASELINE.to_string();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {

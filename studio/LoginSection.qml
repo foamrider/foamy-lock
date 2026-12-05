@@ -103,7 +103,7 @@ Column {
   // The applied look is copied, never the draft.
   PaneNote {
     objectName: "studioLoginUnapplied"
-    text: section.app && section.app.unapplied && section.loginState !== "error" ? FoamyI18n.t("studio.login.unapplied") : ""
+    text: section.app && section.app.unapplied && ["checking", "error", "greetd", "hidden"].indexOf(section.loginState) === -1 ? FoamyI18n.t("studio.login.unapplied") : ""
   }
   // Studio can't read the lock's settings, so it can't copy them (there is
   // no copy under greetd).

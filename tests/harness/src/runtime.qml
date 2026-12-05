@@ -234,9 +234,10 @@ ShellRoot {
       return "ok"
     }
     // omarchy-system-lid-open's `lock wake` right after a resume, before
-    // the resume timer's first tick: the sleep that timer would see, and
-    // the wake, in one turn.
+    // either timer fires: age both clocks and deliver the wake in one turn.
     function wakeAfterSleep(): string {
+      blankGap()
+      watchSleepGap()
       service.testResume.lastTickMs -= 10000
       return service.testLockIpc.wake()
     }
