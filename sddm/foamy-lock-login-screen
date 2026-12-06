@@ -501,7 +501,15 @@ UNIT
         1e6b0cd109259a0e322a16ca3fb296b24c52aa8369b5506ffd9a3452072d00b4 \
         2244e56e4f33e0f940d8ea500c55afee08f2c26ec8eae51dc27f2b94e04dfee1 \
         <"$manifest" || return 1
-      snapshot=$(jq -ce 'select(type == "object" and .version == 1)' "$dir/snapshot.json") || return 1
+      # Staging recorded every optional picture in both inventories.
+      # A re-indexed directory alone cannot establish that Studio copied it.
+      snapshot=$(jq -cse --slurpfile manifest "$manifest" '
+        ($manifest[0].files | map(.name)) as $names
+        | def picture($name): if $names | index($name) then $name else null end;
+        select(length == 1) | .[0]
+        | select(type == "object" and .version == 1 and .files == {
+            background: picture("background.png"), avatar: picture("avatar.png")
+          })' "$dir/snapshot.json") || return 1
       snapshot=${snapshot//\\/\\\\}
       snapshot=${snapshot//\"/\\\"}
       cmp -s -- "$dir/theme.conf" <(printf '[General]\nsnapshot="%s"\n' "$snapshot") || return 1

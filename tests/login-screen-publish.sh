@@ -974,6 +974,21 @@ case_historical_releases() {
         expect NOT_OURS
         [[ -f $theme/theme.conf.user ]] || fail "removed the administrator's SDDM override"
         rm -- "$theme/theme.conf.user"
+        # An administrator re-indexed a picture this look never included.
+        # Its content and the original stage hash now match the inventory.
+        cp -- "$theme/avatar.png" "$theme/background.png"
+        local sha
+        sha=$(sha256sum <"$theme/background.png")
+        jq --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/background.png")" \
+          '.files |= (.[:1] + [{name:"background.png", size:$size, sha256:$sha}] + .[1:])' \
+          "$root/original-manifest" >"$root/reindexed"
+        sha=$(jq -j '"plugin \(.plugin)\n" + (.files[:-1] | map("\(.name) \(.size) \(.sha256)\n") | join(""))' "$root/reindexed" | sha256sum)
+        jq --arg hash "${sha%% *}" '.hash = $hash' "$root/reindexed" >"$theme/manifest.json"
+        publish restore
+        expect NOT_OURS
+        [[ -f $theme/background.png && -f $dropin ]] || fail "removed the re-indexed administrator picture or drop-in"
+        rm -- "$theme/background.png"
+        cp -- "$root/original-manifest" "$theme/manifest.json"
         publish restore
       else
         publish restore-greetd
