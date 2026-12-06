@@ -957,6 +957,28 @@ case_historical_releases() {
       repo=$current
       helper=$current_helper
       publisher=$current_publisher
+      if [[ $rev == bc502e3* || $rev == 5913a07* ]]; then
+        local edited sha
+        cp -- "$theme/manifest.json" "$root/original-manifest"
+        for edited in Logo.qml snapshot.json; do
+          cp -- "$theme/$edited" "$root/original-file"
+          printf '\nlocal edit\n' >>"$theme/$edited"
+          sha=$(sha256sum <"$theme/$edited")
+          jq --arg name "$edited" --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/$edited")" \
+            '(.files[] | select(.name == $name)) |= (.sha256 = $sha | .size = $size)' \
+            "$root/original-manifest" >"$theme/manifest.json"
+          if [[ $action == upgrade ]]; then
+            stage
+            publish publish-greetd "$stage_dir"
+          else
+            publish restore-greetd
+          fi
+          expect NOT_OURS
+          [[ -f $dropin && $(sha256sum <"$theme/$edited") == "$sha" ]] || fail "lost local edit in $rev"
+          cp -- "$root/original-file" "$theme/$edited"
+          cp -- "$root/original-manifest" "$theme/manifest.json"
+        done
+      fi
       if [[ $action == upgrade ]]; then
         stage
         publish publish-greetd "$stage_dir"
