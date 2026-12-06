@@ -271,6 +271,7 @@ optional `scale`, `opacity`, `offset`, `glass`, `screens` and `align` (below the
 | `password.width`, `password.height` | 0.75 to 1.75 (`width`), 0.8 to 1.5 (`height`), in steps of 0.05 | 1 | The field's width and height, as a multiple of its style's own size, on top of `scale`. The text, the arrow and the corners keep their size, and the pill stays round-ended. The field is never wider than the centre column (560 px at 1080p, times `scale`). The `card`'s height is its inner pill's; the greeting keeps its room. |
 | `password.textSize` | 0.75 to 1.25, in steps of 0.05 | 1 | The field's text (the unlock hint and its icon, the placeholder, the checking and failure text, the typed characters, the terminal's prompt, the card's greeting and the notice under the field), as a multiple on top of `scale`. A smaller text lets a long translation of the hint fit on one line. |
 | `password.submit` | `true`, `false` | `true` | `false` leaves out the submit arrow, and in the `box` its segment, so the editor and the hint get the room. Enter still unlocks. The `dots` and `terminal` never draw an arrow. |
+| `password.shake` | `true`, `false` | `true` | Shake the password field briefly on the session lock and the custom sign-in screen when the password is incorrect. Reduced motion keeps the field still. |
 | `password.mask` | `circle` (●), `bullet` (•), `asterisk` (*), `square` (■) | `circle` | The glyph each typed character shows as. |
 | `password.hint` | `normal`, `muted` | `normal` | `muted` draws the unlock hint and its fingerprint icon in the theme's placeholder colour, like the field's other secondary text, instead of the text colour. |
 | `password.textAlign` | `auto`, `start`, `center`, `end` | `auto` | Lines up the text inside the field: the unlock hint, the placeholder, the checking and failure text and the typed characters. `auto` keeps each style's own (the hint centred, at the start in the `terminal`; the typed characters at the start, centred in `dots`). With the others the hint keeps within the editor's insets (wrapping to a second line there if it must) and the `box` keeps it out of the arrow's segment. Start and end mirror in right-to-left languages. The field's position is `align`. |
@@ -572,7 +573,7 @@ a warning.
 
 **Element options.** The inspector also sets each element's own keys: the
 password field's **Show the field** (Always, or While typing; each style starts
-from its own), **Typed characters**, **Hint colour**, **Field text** and **Show the arrow**, with
+from its own), **Typed characters**, **Hint colour**, **Field text**, **Show the arrow** and **Shake on wrong password**, with
 its **Width**, **Height** and **Text** sliders under **Size**, the status's items (a checklist: tick what it shows, reorder by
 the grip or with Alt+Up and Alt+Down; a new style starts from its own contents),
 the weather's details and place name (off by default), and the media's
@@ -581,7 +582,8 @@ saved at once through `setCoverArt`, not part of the look or undo) with **Show t
 cover in this look** (`media.artwork`). The canvas shows sample
 volume, Bluetooth, keyboard layout and weather, never yours, and the problem check
 uses the widest samples. When the lock screen can't reach Foamy Weather, the
-Weather row says **Needs Foamy Weather**.
+Weather row says **Needs Foamy Weather**. Select **Wrong password** above the
+canvas to simulate a rejection. Select it again to replay the feedback.
 
 **The background page.** **Source** is **Wallpaper**, **Custom image**, **Solid
 colour** or **Animation**, and what is under it follows the choice: the picture
@@ -685,7 +687,7 @@ Screenshots of the app will follow.
 Copying a new layout requires the Omarchy 4.6 greeter.
 
 **Omarchy 4.6 and greetd.** In **Library → Scene → Login screen**, choose
-**Copy to login screen** to copy the applied layout and pictures. The
+**Copy layout to greetd** to copy the applied layout and pictures. The
 administrator prompt installs them under `/var/lib/foamy-lock`, readable
 by everyone on the machine. Reboot after the first copy. A greetd service
 override under `/etc/systemd/system/greetd.service.d/` reads the stock
@@ -696,12 +698,15 @@ greeter when they change. Later copies take effect at the next sign-in.
 
 The stock greeter still owns the password field, keyboard selection,
 authentication and session launch. The field uses the Studio layout's
-position and size and Omarchy's input styling. The boot and disk-unlock
-screens use their ordinary layout. Copy is available for the tested
-Omarchy 4.6 view. **Remove from login screen** removes the Foamy files;
-reboot to reload the stock service configuration. If an older SDDM copy
-also exists, Studio offers to remove it separately. You can still remove a
-saved greetd layout after switching display managers.
+position and size and Omarchy's input styling. A rejected password keeps the
+red error state and uses the applied look's shake setting. Copy the layout
+again after changing that setting or the session's reduced-motion preference.
+The boot and disk-unlock screens use their ordinary layout.
+
+Choose **Remove greetd layout** to remove the saved greetd files, then reboot
+to reload the stock service configuration. If an older SDDM copy also exists,
+choose **Remove SDDM theme** to remove it separately. Both removal actions
+remain available after switching display managers.
 
 Studio copies the applied preset, layout, colours, language and time format.
 It can also include a background picture or video still and your profile photo.
@@ -1161,8 +1166,8 @@ Omarchy manages the plugin entry in `shell.json`. Packages and data outside
 the plugin directory are retained unless you remove them separately.
 
 If you copied the look to the login screen, remove it first with Lock
-Studio's **Remove from login screen**: removing the plugin leaves the
-login theme in place (see Login screen above).
+Studio’s **Remove greetd layout** or **Remove SDDM theme**. Removing the plugin
+leaves the login layout in place (see Login screen above).
 
 ## License
 

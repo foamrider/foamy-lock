@@ -329,6 +329,7 @@
   "studio.textAlign.center": "Centre",
   "studio.textAlign.end": "End",
   "studio.textAlign.hint": "The hint, the placeholder and what you type. Auto: the style's own.",
+  "studio.shake": "Shake on wrong password",
   "studio.submit": "Show the arrow",
   "studio.submit.hint": "Off, the arrow is left out and the hint gets its room. Enter still unlocks.",
   "studio.submit.none": "%1 has no arrow: Enter unlocks.",

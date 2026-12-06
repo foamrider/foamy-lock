@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Services.Greetd
 import Quickshell.Io
 import "Greeter.js" as Greeter
 import "Layout.js" as Layout
@@ -24,6 +25,7 @@ LoginScene {
 
     // The stock layout switcher's clickable area extends 8px past its label.
     const indicator = layoutIndicator
+    let maxX = width - w
     if (indicator && indicator.visible) {
       const hit = Qt.rect(indicator.x - 8, indicator.y - 8, indicator.width + 16, indicator.height + 16)
       const group = (atX, atY) => Qt.rect(atX - left, atY, w + left, editor.height)
@@ -42,7 +44,11 @@ LoginScene {
         }
       }
     }
-    return Qt.rect(x, y, w, editor.height)
+    // The stock padlock and eye travel with the field. Keep them on screen
+    // and clear of the keyboard switcher throughout the feedback.
+    if (indicator && indicator.visible && y < indicator.y + indicator.height + 8 && y + editor.height > indicator.y - 8 && x + w <= indicator.x - 8)
+      maxX = Math.min(maxX, indicator.x - 8 - w)
+    return Qt.rect(Math.max(left, Math.min(x + view.passwordOffsetX, maxX)), y, w, editor.height)
   }
   readonly property bool usable: decoded.error === "" && !!snapshot.look && parsedLook.valid && !!fieldRect && fieldRect.width > 0 && fieldRect.height > 0
   snapshot: decoded.snapshot
@@ -52,6 +58,14 @@ LoginScene {
   enabled: false
   view.externalPasswordField: true
   view.inputEnabled: false
+
+  Connections {
+    target: Greetd
+    enabled: scene.usable && scene.primary
+    function onAuthFailure() {
+      scene.view.passwordRejected()
+    }
+  }
 
   FileView {
     id: file

@@ -2033,9 +2033,27 @@ Item {
       run: function (next) {
         studio.previewState = "typing"
         expect(view.passwordText.length > 0 && view.showPassword, "typing")
-        studio.previewState = "wrong"
-        expect(view.errorState && view.failedAttempts === 1, "wrong password")
-        capture("studio-wrong-password", next)
+        var states = find(studio, "studioStates")
+        var field = view.elementItem("password")
+        function offset() {
+          return field.mapToItem(field.parent, 0, 0).x - field.x
+        }
+        function simulate(then) {
+          states.picked("wrong")
+          expect(view.errorState && view.failedAttempts === 1, "wrong password")
+          waitFor(function () {
+            return Math.abs(offset()) > 0.5
+          }, "the simulated rejection to move the field", function () {
+            waitFor(function () {
+              return Math.abs(offset()) < 0.01
+            }, "the field to settle", then)
+          })
+        }
+        simulate(function () {
+          simulate(function () {
+            capture("studio-wrong-password", next)
+          })
+        })
       }
     },
     {
@@ -2799,6 +2817,12 @@ Item {
         mask.picked("square")
         expect(hint.value === "normal", "the hint tone " + hint.value)
         hint.picked("muted")
+        var shake = find(studio.inspector, "studioShake")
+        expect(shake && shake.checked, "the session password shake starts enabled")
+        shake.toggled()
+        expect(studio.draft.layout.password.shake === false && !shake.checked, "the look saves disabled password feedback")
+        studio.undo()
+        expect(shake.checked && studio.draft.layout.password.shake === undefined, "undo restores the default feedback")
         var submit = find(studio.inspector, "studioSubmit")
         expect(submit.enabled && submit.checked, "the box's arrow")
         submit.toggled()

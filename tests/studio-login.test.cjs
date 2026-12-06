@@ -182,6 +182,14 @@ test('the stage request carries the applied look, settings, colours and pictures
   assert.equal(Login.stageRequest(input({ settings: {} })).request.showUserInfo, true)
 })
 
+test('copying with reduced motion disables shake in the login copy and preserves the applied look', () => {
+  const entry = { preset: 'flat', layout: { password: { style: 'box' } } }
+  const copied = plain(Login.stageRequest(input({ entry, reduceMotion: true }))).request.look
+  assert.deepEqual(copied.layout.password, { style: 'box', shake: false })
+  assert.deepEqual(entry.layout.password, { style: 'box' })
+  assert.deepEqual(plain(Login.stageRequest(input({ entry, reduceMotion: false }))).request.look, entry)
+})
+
 test('a stage request the helper would refuse is not made', () => {
   assert.deepEqual(plain(Login.stageRequest(input({ entry: { preset: 'nope' } }))), { error: 'look' })
   assert.deepEqual(plain(Login.stageRequest(input({ colors: colors({ warning: 'red' }) }))), { error: 'color warning' })

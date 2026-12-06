@@ -142,6 +142,48 @@ Item {
   // Omarchy's animations switch (reduced motion, CPU rendering): LockView
   // passes Commons.Style.reduceMotion.
   property bool reduceMotion: false
+  // The session supplies FoamyMotion.duration. The standalone greeter uses
+  // the same reduced-motion rule without importing the shell.
+  property var motionDuration: ms => reduceMotion ? 0 : ms
+  property real passwordOffsetX: 0
+  signal passwordRejected
+  readonly property bool shakeAllowed: visible && primary && !reduceMotion && Layout.optionValue(placed.password, "shake")
+  onPasswordRejected: if (shakeAllowed)
+    shakeAnimation.restart()
+  onShakeAllowedChanged: if (!shakeAllowed) {
+    shakeAnimation.stop()
+    passwordOffsetX = 0
+  }
+  SequentialAnimation on passwordOffsetX {
+    id: shakeAnimation
+    running: false
+    NumberAnimation {
+      from: 0
+      to: -14
+      duration: root.motionDuration(45)
+      easing.type: Easing.OutQuad
+    }
+    NumberAnimation {
+      to: 12
+      duration: root.motionDuration(65)
+      easing.type: Easing.InOutSine
+    }
+    NumberAnimation {
+      to: -8
+      duration: root.motionDuration(55)
+      easing.type: Easing.InOutSine
+    }
+    NumberAnimation {
+      to: 4
+      duration: root.motionDuration(45)
+      easing.type: Easing.InOutSine
+    }
+    NumberAnimation {
+      to: 0
+      duration: root.motionDuration(40)
+      easing.type: Easing.OutQuad
+    }
+  }
   // A drawn background moves only while it can be seen: the view is shown,
   // the display awake, animations on and the GPU renders.
   readonly property bool motionAllowed: visible && loadBackground && displayAwake && !reduceMotion && GraphicsInfo.api !== GraphicsInfo.Software
@@ -881,6 +923,10 @@ Item {
       heightFactor: Layout.optionValue(root.placed.password, "height")
       textSize: Layout.optionValue(root.placed.password, "textSize")
       submit: Layout.optionValue(root.placed.password, "submit")
+      // Leave the placement rectangle in place while the session field shakes.
+      transform: Translate {
+        x: root.passwordOffsetX
+      }
       maskGlyph: Layout.maskGlyph(root.placed.password)
       mutedHint: Layout.optionValue(root.placed.password, "hint") === "muted"
       textAlign: Layout.optionValue(root.placed.password, "textAlign")

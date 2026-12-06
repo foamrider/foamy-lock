@@ -1,11 +1,37 @@
 import QtQuick
 import Quickshell
+import Quickshell.Services.Greetd
 
 ShellRoot {
   id: test
   readonly property string scenario: Quickshell.env("FOAMY_SCENARIO")
   property int step: 0
   property real shortSwitcherWidth: 0
+  property rect restingField
+  property bool movedLeft: false
+  property bool movedRight: false
+
+  Timer {
+    id: feedbackSettled
+    interval: 400
+    onTriggered: {
+      try {
+        test.expect(first.keys.activeFocus && first.fieldGeometry === test.restingField, "feedback moved focus or failed to return to the layout")
+        if (test.step === 10) {
+          test.expect(!test.movedLeft && !test.movedRight, "a greeter service error shook the field")
+          test.step++
+          Greetd.authFailure("fixture rejection")
+          restart()
+        } else {
+          test.expect(test.movedLeft === (test.scenario === "shake") && test.movedRight === (test.scenario === "shake"), "unexpected password rejection movement")
+          test.finish()
+        }
+      } catch (error) {
+        console.error(error)
+        Qt.exit(1)
+      }
+    }
+  }
 
   component GreeterWindow: Window {
     id: win
@@ -89,6 +115,12 @@ ShellRoot {
 
   GreeterWindow {
     id: first
+    onFieldGeometryChanged: {
+      if (test.step >= 10) {
+        test.movedLeft = test.movedLeft || fieldGeometry.x < test.restingField.x
+        test.movedRight = test.movedRight || fieldGeometry.x > test.restingField.x
+      }
+    }
   }
   GreeterWindow {
     id: second
@@ -150,6 +182,14 @@ ShellRoot {
         expect(first.sceneLoader && (scenario === "missing" ? first.sceneLoader.status === Loader.Error : first.sceneLoader.status === Loader.Ready), "unexpected loader state for " + scenario)
         checkStock(first)
         finish()
+        return
+      }
+      if (scenario === "shake" || scenario === "still") {
+        expect(first.sceneLoader.visible, "the custom field must be active")
+        restingField = first.fieldGeometry
+        step = 10
+        Greetd.error("fixture service error")
+        feedbackSettled.start()
         return
       }
       if (scenario === "corner" || scenario === "poster") {

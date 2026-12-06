@@ -10,6 +10,7 @@ import QtQuick
 import QtTest
 import Quickshell
 import Quickshell.Io
+import "Layout.js" as Layout
 
 ShellRoot {
   id: shell
@@ -45,6 +46,7 @@ ShellRoot {
       userDisplayName: "Foamy User"
       fingerprintConfigured: false
       loadBackground: false
+      reduceMotion: false
       onPasswordTextEdited: function (value) {
         passwordText = value
       }
@@ -91,6 +93,20 @@ ShellRoot {
   readonly property var input: findNamed(view, "passwordInput")
   readonly property var field: findNamed(view, "inputField")
   readonly property var notice: findNamed(view, "fingerprintNotice")
+  // Measure the drawn field against its layout position on every translation.
+  property real minOffset: 0
+  property real maxOffset: 0
+  property bool focusLost: false
+  Connections {
+    target: shell.field && shell.field.transform.length ? shell.field.transform[0] : null
+    function onXChanged() {
+      var offset = shell.field.mapToItem(shell.field.parent, 0, 0).x - shell.field.x
+      shell.minOffset = Math.min(shell.minOffset, offset)
+      shell.maxOffset = Math.max(shell.maxOffset, offset)
+      if (!shell.input.activeFocus)
+        shell.focusLost = true
+    }
+  }
   // The field's FoamyClipboard (it has no objectName): busy while a read runs.
   function findReader(item) {
     for (var i = 0; item && i < item.children.length; i++) {
@@ -377,6 +393,52 @@ ShellRoot {
       type("open")
       key(Qt.Key_Return)
       check(shell.submitted.length === 1 && shell.submitted[0] === "open" && view.passwordText === "", "Enter submits the typed password: " + JSON.stringify(shell.submitted))
+      check(minOffset === 0 && maxOffset === 0, "typing and submitting leave the field still")
+      if (typeof view.passwordRejected !== "function") {
+        check(false, "the session field can receive a password rejection")
+        finish()
+        return
+      }
+      view.failureMessage = "Authentication failed"
+      view.passwordRejected()
+      next()
+      return
+    case 21:
+    case 22:
+      if (minOffset === 0 || maxOffset === 0 || field.mapToItem(field.parent, 0, 0).x !== field.x)
+        return
+      check(minOffset >= -14 && maxOffset <= 14 && !focusLost, "the field swings within 14 px and settles with the editor focused")
+      minOffset = 0
+      maxOffset = 0
+      if (stage === 22)
+        view.look = Layout.parseLook({
+          layout: {
+            password: {
+              shake: false
+            }
+          }
+        }).look
+      view.passwordRejected()
+      next()
+      return
+    case 23:
+      check(minOffset === 0 && maxOffset === 0, "the saved off setting keeps the rejected field still")
+      view.reduceMotion = true
+      view.look = Layout.defaults()
+      view.passwordRejected()
+      next()
+      return
+    case 24:
+      check(minOffset === 0 && maxOffset === 0, "reduced motion keeps the rejected field still")
+      view.externalPasswordField = true
+      view.reduceMotion = false
+      view.passwordRejected()
+      next()
+      return
+    case 25:
+      if (minOffset === 0 || maxOffset === 0 || view.passwordOffsetX !== 0)
+        return
+      check(!field.visible, "the sign-in scene can use the offset while its internal editor is hidden")
       finish()
       return
     }

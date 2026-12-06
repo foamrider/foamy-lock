@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -63,6 +64,7 @@ Item {
   property string pendingPassword: ""
   property string failureMessage: ""
   property int failedAttempts: 0
+  signal passwordRejected
   property string backgroundPath: ""
   property int backgroundVersion: 0
   property string backgroundSignature: ""
@@ -87,9 +89,13 @@ Item {
   property string lastEventAt: ""
   property bool strandedLock: false
   property bool strandedLockResolved: false
-  // One PAM conversation can report a failure through both onError and
-  // onCompleted; the open attempt is counted once.
-  property bool passwordAttemptOpen: false
+  // PAM can refuse before prompting or report the same failure twice.
+  enum PasswordAttempt {
+    Closed,
+    WaitingForPrompt,
+    Answered
+  }
+  property int passwordAttempt: Service.Closed
   property string avatarError: ""
   // null until shell.json has been read once.
   property var stockLockEnabled: null
@@ -894,7 +900,7 @@ Item {
     failureMessage = ""
     failedAttempts = 0
     authenticatingPassword = false
-    passwordAttemptOpen = false
+    passwordAttempt = Service.Closed
     fingerprintAuthenticating = false
     fingerprintUnreachedStreak = 0
     fingerprintAttemptFastError = false
@@ -1402,10 +1408,10 @@ Item {
     pendingPassword = password
     failureMessage = ""
     authenticatingPassword = true
-    passwordAttemptOpen = true
+    passwordAttempt = Service.WaitingForPrompt
 
     if (!passwordPam.start()) {
-      handlePasswordFailure()
+      handlePasswordFailure(false)
       return
     }
 
@@ -1415,14 +1421,16 @@ Item {
   function respondToPasswordPrompt() {
     if (!authenticatingPassword || !passwordPam.active || !passwordPam.responseRequired)
       return
+    passwordAttempt = Service.Answered
     passwordPam.respond(pendingPassword)
   }
 
-  function handlePasswordFailure() {
+  function handlePasswordFailure(rejected) {
     // Settle each attempt once: onError and onCompleted may both report it.
-    if (!passwordAttemptOpen)
+    if (passwordAttempt === Service.Closed)
       return
-    passwordAttemptOpen = false
+    var rejectedPassword = rejected && passwordAttempt === Service.Answered
+    passwordAttempt = Service.Closed
     if (!lockRequested)
       return
     authenticatingPassword = false
@@ -1430,6 +1438,8 @@ Item {
     pendingPassword = ""
     failedAttempts += 1
     failureMessage = "Authentication failed (" + failedAttempts + ")"
+    if (rejectedPassword)
+      passwordRejected()
     runWake()
   }
 
@@ -1592,6 +1602,12 @@ Item {
         authenticatingPassword: root.authenticatingPassword
         failureMessage: root.failureMessage
         failedAttempts: root.failedAttempts
+        Connections {
+          target: root
+          function onPasswordRejected() {
+            lockView.passwordRejected()
+          }
+        }
         inputEnabled: root.lockRequested
         loadBackground: root.locked
         activePlayer: root.activePlayer
@@ -1773,14 +1789,14 @@ Item {
       if (!root.lockRequested)
         return
       if (result === PamResult.Success) {
-        root.passwordAttemptOpen = false
+        root.passwordAttempt = Service.Closed
         root.finishUnlock()
       } else
-        root.handlePasswordFailure()
+        root.handlePasswordFailure(result === PamResult.Failed)
     }
 
     onError: function (error) {
-      root.handlePasswordFailure()
+      root.handlePasswordFailure(false)
     }
   }
 

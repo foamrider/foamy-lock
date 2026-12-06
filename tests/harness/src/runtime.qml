@@ -102,6 +102,13 @@ ShellRoot {
       service.submitPassword(value)
       return "ok"
     }
+    function refuseBeforePrompt(): string {
+      service.testPasswordPam.refuseBeforePrompt = true
+      return "ok"
+    }
+    function rejections(): string {
+      return String(shell.find(service, "sessionLockView").rejections)
+    }
     function failures(): string {
       return String(service.failedAttempts)
     }

@@ -148,6 +148,7 @@ Item {
   // out of date.
   readonly property string key: JSON.stringify({
     entry: entry,
+    reduceMotion: Commons.Style.reduceMotion,
     timeFormat: settings.timeFormat,
     showUserInfo: settings.showUserInfo,
     wallpaper: showsPicture && look.background.source === "omarchy" ? wallpaperKey : "",
@@ -456,6 +457,7 @@ Item {
     var made = Login.stageRequest({
       entry: job.entry,
       settings: settings,
+      reduceMotion: Commons.Style.reduceMotion,
       colors: colors,
       lockThemed: lockThemed,
       language: FoamyI18n.language,

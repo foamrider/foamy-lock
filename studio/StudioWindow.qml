@@ -1267,8 +1267,13 @@ FocusScope {
                 }
               ]
               value: studio.previewState
+              Keys.onSpacePressed: picked(value)
+              Keys.onReturnPressed: picked(value)
+              Keys.onEnterPressed: picked(value)
               onPicked: function (value) {
                 studio.previewState = value
+                if (value === "wrong")
+                  lockCanvas.view.passwordRejected()
               }
             }
             Item {

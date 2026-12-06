@@ -169,6 +169,12 @@ function stageRequest(input) {
   for (var key in input.entry) {
     if (LOOK_KEYS.indexOf(key) !== -1) look[key] = input.entry[key]
   }
+  // At sign-in the user session is unavailable. Copy its reduced-motion choice
+  // into the published look without changing the editable session layout.
+  if (input.reduceMotion === true) {
+    look.layout = Object.assign({}, look.layout)
+    look.layout.password = Object.assign({}, look.layout.password, { shake: false })
+  }
   return {
     request: {
       look: look,

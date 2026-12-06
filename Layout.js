@@ -68,6 +68,7 @@ var STATUS_DEFAULT_ITEMS = {
 //   notice), on top of `scale` (default 1). The arrow follows `scale` only.
 // - password.submit: false leaves out the submit arrow (Enter still
 //   submits; the dots and terminal never draw one).
+// - password.shake: move the field briefly after a refused password.
 // - password.mask: the glyph each typed character shows as (MASK_GLYPHS).
 // - password.hint: "muted" draws the unlock hint in the theme's placeholder
 //   colour, as the field's other secondary text (default "normal").
@@ -85,6 +86,7 @@ var ELEMENT_OPTIONS = {
     height: { range: { min: 0.8, max: 1.5, step: 0.05 }, fallback: 1 },
     textSize: { range: { min: 0.75, max: 1.25, step: 0.05 }, fallback: 1 },
     submit: { values: [true, false], fallback: true },
+    shake: { values: [true, false], fallback: true },
     mask: { values: Object.keys(MASK_GLYPHS), fallback: "circle" },
     hint: { values: ["normal", "muted"], fallback: "normal" },
     textAlign: { values: ["auto"].concat(COLUMNS), fallback: "auto" } },

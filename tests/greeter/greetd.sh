@@ -63,12 +63,14 @@ mv -- "$tmp/stock-splash" "$ui/Splash.qml"
 
 # Offscreen has no layer-shell backend. Use two Qt windows with the stock field
 # and focus contracts. Bind the unmodified generated Logo and bundle read-only.
-for scenario in fluent invalid missing corner poster switcher; do
+for scenario in fluent invalid missing corner poster switcher shake still; do
   extra=()
   case $scenario in
     fluent) publish fluent '{"clock":{"style":"serif"},"account":{"hidden":false,"zone":"top-start"}}' ;;
     corner | poster) publish "$scenario" '{}' ;;
     switcher) publish flat '{"password":{"zone":"bottom-end"},"account":{"zone":"bottom-end","style":"chip","order":-1,"hidden":false}}' ;;
+    shake) publish flat '{}' ;;
+    still) publish flat '{"password":{"shake":false}}' ;;
     invalid)
       printf '%s\n' '{"version":1,"look":{"preset":"unknown","layout":{}}}' >"$tmp/invalid.json"
       extra=(--ro-bind "$tmp/invalid.json" /var/lib/foamy-lock/snapshot.json)

@@ -329,6 +329,7 @@
   "studio.textAlign.center": "Midten",
   "studio.textAlign.end": "Slutt",
   "studio.textAlign.hint": "Hintet, plassholderen og det du skriver. Auto: stilens egen.",
+  "studio.shake": "Rist ved feil passord",
   "studio.submit": "Vis pilen",
   "studio.submit.hint": "Av: pilen tas bort, og hintet får plassen. Enter låser fortsatt opp.",
   "studio.submit.none": "%1 har ingen pil: Enter låser opp.",
