@@ -8,6 +8,7 @@
 #   tests/login-screen-publish.sh [CASE…]
 # Nonzero when a case fails. The temporary tree is removed afterwards.
 set -uo pipefail
+umask 0022
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 1
 repo=$PWD
 publisher=$repo/sddm/foamy-lock-login-screen
@@ -65,9 +66,9 @@ new_root() {
   runtime=$root/run/user/$EUID
   local name ui=$root/usr/share/omarchy/default/splash/ui
   mkdir -p -- "$themes" "$confd" "$runtime" "$ui" "$root/etc/greetd" "$root/cache"
-  for name in Splash.qml Logo.qml; do
+  while read -r _ name; do
     cp -- "$repo/tests/greeter/omarchy-4.6.0/$name.fixture" "$ui/$name"
-  done
+  done <"$repo/sddm/upstream.sha256"
   ln -s /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
   printf '%s\n' '[default_session]' 'command = "/usr/share/omarchy/default/splash/greeter tester"' >"$root/etc/greetd/config.toml"
   chmod 0700 -- "$runtime"
@@ -167,7 +168,7 @@ status() {
 # Folders 0755, files 0644, nothing else, no symlinks.
 expect_modes() {
   local bad
-  bad=$(find "$theme" \( -type d ! -perm 0755 \) -o \( -type f ! -perm 0644 \) -o \( ! -type d ! -type f \))
+  bad=$(find "$theme" \( -type d ! -perm 0755 \) -o \( -type f ! -path "$theme/greeter-bin/quickshell" ! -perm 0644 \) -o \( ! -type d ! -type f \))
   [[ -z $bad ]] || fail "wrong modes or types: $bad"
 }
 
@@ -183,7 +184,7 @@ expect_installed() {
   local reply
   jq -e --slurpfile staged "$stage_dir/manifest.json" '
     .version == 1 and .hash == $staged[0].hash and .plugin == $staged[0].plugin
-    and .files[:-1] == $staged[0].files and .files[-1].name == "Logo.qml"' \
+    and .files[:($staged[0].files|length)] == $staged[0].files and any(.files[]; .name == "Logo.qml")' \
     "$theme/manifest.json" >/dev/null || fail "installed manifest.json: $(cat "$theme/manifest.json")"
   reply=$(status)
   jq -e --arg hash "$1" '.state == "installed" and .installed.hash == $hash' <<<"$reply" >/dev/null \
@@ -516,12 +517,18 @@ case_bad_arguments() {
 
 # A folder or drop-in by the same name that isn't ours: refused, untouched.
 # The installed-* ones change what a publish installed.
-foreign_cases=(folder-file folder-manifest folder-symlink folder-is-file dropin-foreign dropin-symlink
+foreign_cases=(installed-receipt-edited folder-other-manifest installed-writable folder-file folder-manifest folder-symlink folder-is-file dropin-foreign dropin-symlink
   installed-edited installed-added-file installed-added-folder installed-symlink-file
   installed-symlink-folder installed-dropin-edited)
 
 make_foreign() {
   case $1 in
+    folder-other-manifest)
+      mkdir -p -- "$theme"
+      jq '.files = []' "$stage_dir/manifest.json" >"$theme/manifest.json"
+      ;;
+    installed-receipt-edited) printf x >>"$theme/.foamy-lock-greetd-v1" ;;
+    installed-writable) chmod g+w "$theme/elements" ;;
     folder-file) mkdir -p -- "$theme" && echo x >"$theme/Scene.qml" ;;
     folder-manifest) mkdir -p -- "$theme" && echo '{"version": 1}' >"$theme/manifest.json" ;;
     folder-symlink) mkdir -p -- "$root/real" && ln -s -- "$root/real" "$theme" ;;
@@ -850,6 +857,81 @@ case_restore_rollback_fails() {
   jq -e --arg hash "$first" '.hash == $hash' "$kept/manifest.json" >/dev/null || fail "the rescue folder changed"
 }
 
+case_package_compatibility() {
+  new_root compatibility
+  status | jq -e '.supported and .state == "not-installed"' >/dev/null || fail "supported release was not recognized"
+  local name ui=$root/usr/share/omarchy/default/splash/ui
+  while read -r _ name; do
+    mv -- "$ui/$name" "$ui/$name.bak"
+    printf 'package replacement' >"$ui/$name"
+    status | jq -e '.reason == "greetd" and .state == "unavailable"' >/dev/null || fail "accepted changed $name"
+    mv -f -- "$ui/$name.bak" "$ui/$name"
+  done <"$repo/sddm/upstream.sha256"
+}
+
+case_inactive_greetd() {
+  new_root inactive-greetd
+  stage
+  publish publish-greetd "$stage_dir"
+  expect ok
+  local alias=$root/etc/systemd/system/display-manager.service manager
+  for manager in sddm.service other.service disabled; do
+    rm -f -- "$alias"
+    if [[ $manager != disabled ]]; then
+      ln -s "/usr/lib/systemd/system/$manager" "$alias"
+    fi
+    status | jq -e '.backend == "greetd" and .supported == false and .managed.theme and .managed.dropin' >/dev/null \
+      || fail "Studio lost the removal action with $manager"
+  done
+  publish restore-greetd
+  expect ok
+  [[ ! -e $theme && ! -e $dropin ]] || fail "inactive scene left behind"
+}
+
+case_config_compatibility() {
+  new_root configured
+  local config=$root/etc/greetd/config.toml logo=$root/usr/share/omarchy/default/splash/ui/Logo.qml
+  sed -i 's/greeter tester/greeter first.last/' "$config"
+  stage
+  status | jq -e '.supported' >/dev/null || fail "valid dotted account was rejected"
+  publish publish-greetd "$stage_dir"
+  expect ok
+  for name in "$config" "$logo"; do
+    mv "$name" "$name.saved"
+    ln -s "$name.saved" "$name"
+    status | jq -e '.supported == false and .managed.theme' >/dev/null || fail "offered Copy for linked $name"
+    publish publish-greetd "$stage_dir"
+    expect INVALID_REQUEST
+    rm "$name"
+    mv "$name.saved" "$name"
+  done
+}
+
+case_legacy_theme_restore() {
+  legacy_root legacy-theme
+  hand_stage 'Main.qml=Item {}' 'metadata.desktop=[SddmGreeterTheme]' 'snapshot.json={"version":1}' 'theme.conf=[General]'
+  mkdir -p "$theme"
+  cp -a -- "$stage_dir/." "$theme/"
+  printf '%s\n' "$legacy_dropin" >"$dropin"
+  printf 'edited' >>"$theme/theme.conf"
+  publish restore
+  expect NOT_OURS
+  [[ -f $dropin ]] || fail "removed selection despite edited SDDM theme"
+  cp -- "$stage_dir/theme.conf" "$theme/theme.conf"
+  publish restore
+  expect ok
+  [[ ! -e $theme && ! -e $dropin ]] || fail "legacy theme or drop-in remains"
+}
+
+case_indented_config() {
+  new_root indented
+  sed -i 's/^/  /' "$root/etc/greetd/config.toml"
+  status | jq -e '.supported' >/dev/null || fail "status rejected the indented config"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect ok
+}
+
 case_greetd_layout() {
   new_root greetd
   local reply
@@ -871,9 +953,10 @@ case_greetd_layout() {
   expect INVALID_STAGE "reviewed bundle"
   jq -e --arg hash "$stage_hash" '.hash == $hash' "$scene/manifest.json" >/dev/null || fail "installer lost the previous scene"
   # An upgrade invalidates the field geometry contract; removal must still work.
-  printf '\n// updated packaged component\n' >>"$root/usr/share/omarchy/default/splash/ui/Splash.qml"
+  truncate -s 65537 "$root/usr/share/omarchy/default/splash/ui/Splash.qml"
   reply=$(status)
   jq -e '.backend == "greetd" and (.supported | not) and .state == "broken"' <<<"$reply" >/dev/null || fail "upgrade not detected: $reply"
+  stage
   publish publish-greetd "$stage_dir"
   expect INVALID_REQUEST
   printf 'edited' >>"$override"
@@ -917,7 +1000,7 @@ case_busy() {
   done
 }
 
-cases=(greetd_layout good_publish sddm_copy_removed second_publish_replaces missing_config_folder largest_background
+cases=(package_compatibility config_compatibility legacy_theme_restore inactive_greetd indented_config greetd_layout good_publish sddm_copy_removed second_publish_replaces missing_config_folder largest_background
   leftovers_removed restore restore_without_sddm symlink_same_content symlink_other_content symlink_unreadable file_mismatch
   bad_manifest bad_snapshot bad_arguments not_ours failure_after_swap restore_rollback restore_leftover
   interrupted_recovered deadline term_after_rename rollback_exchange_fails rescue_kept restore_rollback_fails

@@ -71,13 +71,29 @@ const built = [...Layout.ELEMENTS.map(n => 'module.' + n), ...Layout.ZONES.map(z
   ...['not-installed', 'current', 'outdated', 'installed'].map(s => 'login.greetd.' + s),
   ...['checking', 'error', 'greetd', 'not-installed', 'current', 'outdated', 'installed', 'overridden', 'broken'].flatMap(s => ['login.detail.' + s, ...(s === 'overridden' ? [] : ['login.state.' + s])]),
   ...['timeout', 'start-failed', 'unexpected', 'not-possible', 'BACKGROUND_MISSING', 'NOT_OURS', 'BUNDLE_INVALID',
-    'NO_RUNTIME_DIR', 'BUSY', 'TIMEOUT', 'IO', 'INVALID_REQUEST', 'ROLLBACK_FAILED', 'lock-status'].map(c => 'login.reason.' + c),
+    'NO_RUNTIME_DIR', 'BUSY', 'TIMEOUT', 'IO', 'INVALID_REQUEST', 'INVALID_STAGE', 'INTERNAL', 'ROLLBACK_FAILED', 'lock-status'].map(c => 'login.reason.' + c),
   ...['copy', 'restore'].flatMap(a => ['done', 'unconfirmed', 'failed', 'failedNothing'].map(r => `login.result.${a}.${r}`)),
   ...['cancelled', 'denied'].map(r => 'login.result.' + r),
   ...['media', 'weather', 'status', 'system', 'video', 'fingerprint'].map(k => 'login.leftOut.' + k)];
 
 test('every studio key built from the lock\'s tables is in the catalogs', () => {
   for (const key of built) assert.ok(Object.hasOwn(I.en, 'studio.' + key), `studio.${key}`);
+});
+
+test('removal confirmations and outcomes name the selected display manager', () => {
+  for (const language of ['en', 'no']) {
+    assert.notEqual(I.text('studio.login.result.copy.done', language), I.text('studio.login.greetd.current', language));
+    for (const backend of ['SDDM', 'greetd']) {
+      const directory = backend === 'SDDM' ? '/usr/share/sddm/themes' : '/var/lib';
+      assert.ok(I.text('studio.login.reason.ROLLBACK_FAILED', language, directory).includes(directory));
+      for (const key of ['ask.restore.title', 'result.cancelled', 'result.denied', 'result.restore.done', 'result.restore.filesLeft'])
+        assert.ok(I.text('studio.login.' + key, language, backend).includes(backend), `${language} ${key} ${backend}`);
+      for (const key of ['unconfirmed', 'failed', 'failedNothing']) {
+        const text = I.text('studio.login.result.restore.' + key, language, ['IO', backend]);
+        assert.ok(text.includes('IO') && text.includes(backend), text);
+      }
+    }
+  }
 });
 
 // The shapes page (ScenePage.qml) and the shapes' advice (StudioWindow.problemText).

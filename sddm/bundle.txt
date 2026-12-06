@@ -3,13 +3,14 @@
 # the theme, sddm/X is X and every other path keeps its place, so the
 # element files keep their relative imports (../kit, shaders/…). stage
 # copies exactly these files and lists them in manifest.json; snapshot.json,
-# background.png, avatar.png and theme.conf come from stage and the publisher.
+# background.png, avatar.png and the decorated Logo.qml come from stage and the publisher.
 # tests/greeter.sh assembles a theme from this list.
 
-# The visual scene mounted for Omarchy's greetd service.
+# The visual scene and per-launch guard for Omarchy's greetd session.
 sddm/LoginScene.qml
 sddm/Scene.qml
 sddm/upstream.sha256
+sddm/greeter-bin/quickshell
 sddm/Greeter.js
 
 # The greeter's kit: what the elements import from ../kit, without the

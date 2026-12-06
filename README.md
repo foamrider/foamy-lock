@@ -681,23 +681,27 @@ Screenshots of the app will follow.
 
 ## Login screen
 
+**Omarchy 4.5 and SDDM.** Lock Studio can remove an existing SDDM copy.
+Copying a new layout requires the Omarchy 4.6 greeter.
+
 **Omarchy 4.6 and greetd.** In **Library → Scene → Login screen**, choose
 **Copy to login screen** to copy the applied layout and pictures. The
 administrator prompt installs them under `/var/lib/foamy-lock`, readable
-by everyone on the machine. A service drop-in in
-`/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf` mounts the
-decorated logo read-only for greetd. Reboot after the first copy. Later
-copies are read when the greeter starts again. Each service start checks
-the packaged greeter files. If an Omarchy update changes either file,
-greetd starts with its stock layout. Studio reports the layout configured on disk.
+by everyone on the machine. Reboot after the first copy. A greetd service
+override under `/etc/systemd/system/greetd.service.d/` reads the stock
+configuration and gives only Omarchy's greeter command a Foamy launcher.
+At each sign-in, the launcher checks the packaged QML against the supported
+version. It opens the custom layout when the files match and the stock
+greeter when they change. Later copies take effect at the next sign-in.
 
 The stock greeter still owns the password field, keyboard selection,
 authentication and session launch. The field uses the Studio layout's
 position and size and Omarchy's input styling. The boot and disk-unlock
 screens use their ordinary layout. Copy is available for the tested
 Omarchy 4.6 view. **Remove from login screen** removes the Foamy files;
-reboot to restore the stock service configuration. If an older SDDM copy
-also exists, Studio offers to remove it separately.
+reboot to reload the stock service configuration. If an older SDDM copy
+also exists, Studio offers to remove it separately. You can still remove a
+saved greetd layout after switching display managers.
 
 Studio copies the applied preset, layout, colours, language and time format.
 It can also include a background picture or video still and your profile photo.
@@ -706,6 +710,13 @@ and session status are available only after sign-in.
 
 Studio can remove an older SDDM copy, including its drop-in after an upgrade.
 Edited files are preserved. New copies require the supported Omarchy greeter.
+
+If the graphical login screen is unavailable, sign in on another TTY
+(Ctrl+Alt+F3). As administrator, move
+`/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf` outside that
+directory, run `systemctl daemon-reload`, and reboot. This restores the
+packaged login configuration and preserves the saved layout and pictures
+in `/var/lib/foamy-lock` for inspection.
 
 ## Fingerprint recovery
 

@@ -18,7 +18,7 @@ import "Login.js" as Login
 //   studio login-screen status`. When Foamy's theme is in use, the
 //   applied look is prepared and staged too (below), and the stage's hash
 //   compared with the installed one: "matches" or "out of date".
-// - **Copy** (copy(), after the dialog): first the lock's own `status`
+// - **Copy** (after the dialog): first the lock's own `status`
 //   (`omarchy-shell foamy.lock status`, bounded as the catalog call is)
 //   for the avatar it shows now and the photo it comes from
 //   (Login.lockAvatarReport). Then the
@@ -36,9 +36,8 @@ import "Login.js" as Login
 //   `sddm/foamy-lock-login-screen publish-greetd <dir>`, which asks for the
 //   password through pkexec, then `status` again: the result counts only
 //   when status agrees (Login.confirmed).
-// - **Restore** (restore(), after its dialog): the publisher's `restore`,
-//   then `status` again. Offered whenever Foamy's theme folder or drop-in
-//   is there (status `managed`), also when SDDM doesn't use them.
+// - **Restore**: the dialog selects either the SDDM theme or the greetd
+//   layout. The publisher removes that target and status checks it again.
 //
 // One operation runs at a time (`op`); a check asked for meanwhile runs
 // after it. Each step has a deadline; the publisher's is 30 minutes, as
@@ -91,12 +90,11 @@ Item {
   property string compareHash: ""
   property string compareKey: ""
   property string compareError: ""
-  // "" (idle), "check", "copy" or "restore"; the step running.
+  // The selected action stays in op until readback. A check has no target.
   property string op: ""
   property string step: ""
   // A copy or restore confirmed while a check ran: it runs next.
   property string queued: ""
-  property string queuedBackend: ""
   readonly property bool busy: op !== "" || queued !== ""
   // A check asked for while busy.
   property bool pending: false
@@ -169,7 +167,7 @@ Item {
   // Login.sectionState: "hidden", "greetd", "checking", "error",
   // "not-installed", "current", "outdated", "installed", "overridden" or
   // "broken".
-  readonly property string sectionState: Login.sectionState(status, statusError, currentHash)
+  readonly property string sectionState: Login.sectionState(status, statusError, greetd ? currentHash : "")
   readonly property var leftOut: Login.leftOut(look, wallpaperIsVideo)
   // What the section's buttons offer (Copy is disabled while the login
   // screen matches; a copy confirmed during a check runs even then).
@@ -178,12 +176,14 @@ Item {
   property bool configValid: true
   readonly property bool greetd: !!status && status.backend === "greetd"
   readonly property bool supportsCopy: !!status && status.backend === "greetd" && status.supported === true
-  readonly property bool legacyOnly: greetd && status.legacySddm === true && !Login.hasManaged(status)
-  readonly property string restoreBackend: greetd && !legacyOnly ? "greetd" : "sddm"
   readonly property bool copyPossible: supportsCopy && !!look && configValid && ["hidden", "greetd", "checking", "error"].indexOf(sectionState) === -1
-  readonly property bool restorePossible: Login.restoreOffered(sectionState, status)
   readonly property bool canCopy: !busy && copyPossible && sectionState !== "current"
-  readonly property bool canRestore: !busy && restorePossible
+  readonly property bool restoreGreetd: Login.restoreOffered("restore-greetd", sectionState, status)
+  readonly property bool restoreSddm: Login.restoreOffered("restore-sddm", sectionState, status)
+
+  function offered(action) {
+    return action === "copy" ? copyPossible : action === "restore-greetd" ? restoreGreetd : action === "restore-sddm" && restoreSddm
+  }
 
   onActiveChanged: if (active)
     refresh()
@@ -215,27 +215,24 @@ Item {
     runStatus()
   }
 
-  function copy() {
-    return start("copy", canCopy)
-  }
-
-  function restore() {
-    return start("restore", canRestore)
-  }
-
-  // `allowed`: what the buttons allow now. Confirmed during a check, the
-  // action waits for it, then runs if the new state still offers it.
-  function start(action, allowed) {
-    if (op === "check" && queued === "") {
-      queuedBackend = action === "copy" ? "greetd" : restoreBackend
+  // Confirmation during a check queues the exact action named in the dialog.
+  function requestAction(action) {
+    if (op === "check" && !queued) {
       queued = action
       return true
     }
-    if (!allowed)
+    if (busy)
       return false
+    return beginAction(action)
+  }
+
+  function beginAction(action) {
     op = action
+    if (!offered(action)) {
+      finish("failed", "not-possible", true)
+      return false
+    }
     result = null
-    job = null
     if (action === "copy")
       prepare()
     else
@@ -245,7 +242,7 @@ Item {
 
   // The operation ends: one place, whatever happened.
   function finish(outcome, code, before) {
-    if (op === "copy" || op === "restore")
+    if (op !== "check")
       result = {
         action: op,
         outcome: outcome,
@@ -257,17 +254,10 @@ Item {
     step = ""
     job = null
     var next = queued
-    var backendMatches = queuedBackend === (next === "copy" ? "greetd" : restoreBackend)
     queued = ""
-    if (next !== "" && (!backendMatches || !start(next, next === "copy" ? copyPossible : restorePossible)))
-      result = {
-        action: next,
-        outcome: "failed",
-        code: "not-possible",
-        before: true,
-        state: sectionState
-      }
-    else if (next === "" && pending)
+    if (next)
+      beginAction(next)
+    else if (pending)
       Qt.callLater(refresh)
   }
 
@@ -388,12 +378,7 @@ Item {
     if (published.result !== "ok")
       return finish(published.result, published.code, false)
     var outcome = Login.confirmed(op, report, job.hash)
-    if (job.backend === "greetd" && report.backend !== "greetd" && (op !== "restore" || report.reason !== "greetd"))
-      outcome = "unconfirmed"
-    if (op === "restore" && job.backend === "sddm" && report.legacySddm)
-      outcome = "unconfirmed"
-    // A restore that leaves SDDM off Foamy's theme but its files there.
-    var left = op === "restore" && report.ok && (report.state === "not-installed" || report.state === "unavailable")
+    var left = op !== "copy" && report.ok && Login.restoreFiles(op, report)
     finish(outcome, outcome === "done" ? "" : left ? "files-left" : report.ok ? report.state : report.code, false)
   }
 
@@ -492,12 +477,8 @@ Item {
   // 70 here (a failed start) before exec. After authentication the root
   // side bounds itself; the deadline ends a prompt left open.
   function runPublisher(action, dir) {
-    var backend = action === "publish" ? "greetd" : restoreBackend
-    var command = backend === "greetd" ? action + "-greetd" : action
+    var command = op === "copy" ? "publish-greetd" : op === "restore-sddm" ? "restore" : "restore-greetd"
     var args = dir ? [command, dir] : [command]
-    job = Object.assign({}, job || {}, {
-      backend: backend
-    })
     var script = publisher || pluginDir + "/sddm/foamy-lock-login-screen";
     run(action, "1830s", ["bash", "-c", '[[ -f $1 && -x $1 ]] || exit 70; exec -- "$@"', "foamy-lock-studio-publish", script].concat(args), "", false, ({}))
   }

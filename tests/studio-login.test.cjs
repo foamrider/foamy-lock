@@ -41,8 +41,8 @@ test('greetd reports distinguish copy support from a removable legacy theme', ()
   const extra = { backend: 'greetd', supported: true, legacySddm: true }
   const report = Login.statusReport(0, line(status(extra)))
   assert.equal(report.supported, true)
-  assert.equal(Login.restoreOffered('not-installed', report), true)
-  for (const invalid of [{ backend: 'other' }, { supported: 'true' }, { legacySddm: null }])
+  assert.equal(Login.restoreOffered('restore-sddm', 'not-installed', report), true)
+  for (const invalid of [{ backend: 'other' }, { backend: undefined }, { supported: 'true' }, { legacySddm: null }])
     assert.equal(Login.statusReport(0, line(status({ ...extra, ...invalid }))).ok, false)
 })
 
@@ -123,7 +123,7 @@ test('Remove is offered whenever Foamy\'s files are there, whatever SDDM uses', 
     ['error', installed, false], ['checking', null, false], ['hidden', managed(false, false), false]
   ]
   for (const [state, report, offered] of cases)
-    assert.equal(Login.restoreOffered(state, report), offered, `${state} ${JSON.stringify(report && report.managed)}`)
+    assert.equal(Login.restoreOffered('restore-sddm', state, report), offered, `${state} ${JSON.stringify(report && report.managed)}`)
 })
 
 test('a picture shows for the wallpaper and a custom image, by the preset when the entry says nothing', () => {
@@ -311,22 +311,37 @@ test('what the look leaves out names only what it shows', () => {
 })
 
 test('the publisher\'s ok counts only when status agrees', () => {
-  const installed = hash => Login.statusReport(0, line(status({ state: 'installed', theme: 'foamy-lock', installed: { plugin: '1', hash } })))
-  assert.equal(Login.confirmed('copy', installed(HASH), HASH), 'done')
-  assert.equal(Login.confirmed('copy', installed('b'.repeat(64)), HASH), 'unconfirmed')
-  assert.equal(Login.confirmed('copy', Login.statusReport(0, line(status())), HASH), 'unconfirmed')
-  assert.equal(Login.confirmed('copy', { ok: false, code: 'IO' }, HASH), 'unconfirmed')
-  assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status())), ''), 'done')
-  // SDDM is off Foamy's theme, but its files are still there.
-  assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status({ managed: { theme: true, dropin: false } }))), ''), 'unconfirmed')
-  assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status({ managed: { theme: false, dropin: true } }))), ''), 'unconfirmed')
-  assert.equal(Login.confirmed('restore', installed(HASH), ''), 'unconfirmed')
-  assert.equal(Login.confirmed('restore', Login.statusReport(0, line(status({ state: 'broken' }))), ''), 'unconfirmed')
-  // Under greetd, a removed SDDM copy leaves none of its files.
-  const greetd = managed => Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greetd', managed })))
-  assert.equal(Login.confirmed('restore', greetd({ theme: false, dropin: false }), ''), 'done')
-  assert.equal(Login.confirmed('restore', greetd({ theme: true, dropin: false }), ''), 'unconfirmed')
-  assert.equal(Login.confirmed('restore', null, ''), 'unconfirmed')
+  const installed = status({ state: 'installed', installed: { plugin: '1', hash: HASH },
+    managed: { theme: true, dropin: true } })
+  const mixed = { ...installed, backend: 'greetd', supported: true, legacySddm: true }
+  for (const target of ['restore-sddm', 'restore-greetd'])
+    assert.equal(Login.restoreOffered(target, 'current', mixed), true, target)
+  const cases = [
+    ['copy', mixed, 'done'], ['copy', installed, 'unconfirmed'],
+    ['copy', { ...mixed, installed: { plugin: '1', hash: 'b'.repeat(64) } }, 'unconfirmed'],
+    ['copy', status(), 'unconfirmed'], ['copy', { ok: false, code: 'IO' }, 'unconfirmed'],
+    ['restore-sddm', mixed, 'unconfirmed'], ['restore-greetd', mixed, 'unconfirmed'],
+    ['restore-sddm', { ...mixed, legacySddm: false }, 'done'],
+    ['restore-greetd', { ...mixed, legacySddm: false }, 'unconfirmed'],
+    ['restore-sddm', installed, 'unconfirmed'], ['restore-sddm', status({ state: 'broken' }), 'unconfirmed'],
+    ['restore-sddm', status(), 'done'], ['restore-sddm', null, 'unconfirmed'],
+    ['restore-greetd', { ok: false, code: 'IO' }, 'unconfirmed'],
+    // The helper always identifies greetd while either of its files remains.
+    // After removal, it may report an installed SDDM theme or no manager.
+    ['restore-greetd', installed, 'done'],
+    ['restore-greetd', status({ state: 'unavailable', reason: 'not-sddm' }), 'done'],
+    ['restore-greetd', status({ backend: 'greetd', supported: true, legacySddm: true }), 'done'],
+    // With no manager this reply does not inventory SDDM files.
+    ['restore-sddm', status({ state: 'unavailable', reason: 'not-sddm' }), 'unconfirmed'],
+    ['restore-sddm', status({ state: 'unavailable', reason: 'greetd' }), 'done']
+  ]
+  for (const managed of [{ theme: true, dropin: false }, { theme: false, dropin: true }]) {
+    cases.push(['restore-sddm', status({ managed }), 'unconfirmed'])
+    cases.push(['restore-sddm', status({ state: 'unavailable', reason: 'greetd', managed }), 'unconfirmed'])
+    cases.push(['restore-greetd', status({ backend: 'greetd', supported: false, state: 'broken', legacySddm: false, managed }), 'unconfirmed'])
+  }
+  for (const [action, report, outcome] of cases)
+    assert.equal(Login.confirmed(action, report, HASH), outcome, `${action} ${JSON.stringify(report)}`)
 })
 
 test('the avatar: a gone or unusable photo is no avatar, a failing sandbox stops the copy', () => {

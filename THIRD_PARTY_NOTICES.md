@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-lock-helper`
 
-- `bin/aarch64/foamy-lock-helper`: sha256 `9e301b5a46401421645cc38c67d802f94851b942185484ce4f5584bf2b708c2d`
-- `bin/x86_64/foamy-lock-helper`: sha256 `427f6e437d4172879d71b5e194226f07f06fd221ac387c87fa4793187fea5379`
-- `native/native.pin`: source `629a3b1c783b083d69b93a6985cd6c3efccc2be6cd55a1df94a023f098c07299`, toolchain 1.99.1
+- `bin/aarch64/foamy-lock-helper`: sha256 `efd7a35e77ce5fe4c24d622ad393288b0a055a6d58360b60abcb6e15b5565a3e`
+- `bin/x86_64/foamy-lock-helper`: sha256 `42d303a3c7dd4c54011574d6b68691116f73eae81c88ab707d3ab66b0c234be1`
+- `native/native.pin`: source `168dfc8f0efdf2bd63ff52e11b00478249a19c557b320250a43421506bd1647a`, toolchain 1.99.1
 
 ### Crates linked into `foamy-lock-helper`
 

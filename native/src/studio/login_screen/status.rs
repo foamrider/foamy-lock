@@ -9,6 +9,11 @@
 //! "hash": …} | null, "managed": {"theme": <bool>, "dropin": <bool>}}`,
 //! plus `"reason"` for `unavailable` and `"detail"` (English) for `broken`.
 //!
+//! A supported Omarchy greeter, or its remaining machine-wide installation,
+//! has backend `greetd`. Compatibility gates Copy. The scene and service
+//! drop-in remain removable after package and display manager changes.
+//!
+//! Legacy SDDM cleanup and other display managers use these states:
 //! - `unavailable` (`reason`): `greetd` when
 //!   `/etc/systemd/system/display-manager.service` is a symlink to a
 //!   `greetd.service` (Omarchy 4.6 replaced SDDM with greetd's login
@@ -125,11 +130,13 @@ pub fn system_root(value: Option<OsString>) -> PathBuf {
 
 /// The status reply for the system under `root`.
 pub fn status(root: &Path) -> Result<Value, Failure> {
-    if let Some(reason) = unavailable(root)? {
+    let reason = unavailable(root)?;
+    let selected = reason == Some("greetd");
+    if let Some(report) = greetd_status(root, selected)? {
+        return Ok(report);
+    }
+    if let Some(reason) = reason {
         let left = reason == "greetd";
-        if left && let Some(report) = greetd_status(root)? {
-            return Ok(report);
-        }
         return Ok(json!({
             "ok": true, "state": "unavailable", "reason": reason,
             "theme": "", "themeSetIn": null, "themeDir": DEFAULT_THEME_DIR,
@@ -179,13 +186,33 @@ pub fn status(root: &Path) -> Result<Value, Failure> {
 
 // Only Omarchy's greeter consumes this layout. A greetd installation may
 // select a different greeter; it must still be able to remove Foamy's files.
-fn greetd_status(root: &Path) -> Result<Option<Value>, Failure> {
+fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> {
     const DIR: &str = "/var/lib/foamy-lock";
     const DROPIN: &str = "etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf";
     const EXPECTED: &[u8] = include_bytes!("greetd.conf");
-    let folder = theme_folder(root, Path::new(DIR))?;
     let dropin_present = present(&root.join(DROPIN))?;
-    let config = read_config(&root.join("etc/greetd/config.toml"))?.unwrap_or_default();
+    if !selected && !dropin_present && !present(&root.join("var/lib/foamy-lock"))? {
+        return Ok(None);
+    }
+    let folder = theme_folder(root, Path::new(DIR))?;
+    let managed = !matches!(folder, Folder::Missing);
+    let removable = managed || dropin_present;
+    let compatible_file = |path: &Path| -> Result<Option<Vec<u8>>, Failure> {
+        if path.canonicalize().is_ok_and(|physical| physical != path)
+            || fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_CONFIG_FILE)
+        {
+            return Ok(None);
+        }
+        match read_config(path) {
+            Err(_) if removable => Ok(None),
+            result => result,
+        }
+    };
+    let config = if selected {
+        compatible_file(&root.join("etc/greetd/config.toml"))?.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let text = String::from_utf8_lossy(&config);
     let mut section = "";
     let mut stock = false;
@@ -205,10 +232,14 @@ fn greetd_status(root: &Path) -> Result<Option<Value>, Failure> {
                         .strip_prefix(command)
                         .and_then(|v| v.strip_prefix(' '))
                         .is_some_and(|user| {
-                            !user.is_empty()
+                            user.as_bytes()
+                                .first()
+                                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
                                 && user
+                                    .trim_end_matches('$')
                                     .bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b"_-\x24".contains(&b))
+                                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                                && !user.ends_with("$$")
                         });
             } else if section == "[initial_session]" {
                 autologin = value == "/usr/share/omarchy/default/splash/login-session";
@@ -217,27 +248,18 @@ fn greetd_status(root: &Path) -> Result<Option<Value>, Failure> {
     }
     let ui = root.join("usr/share/omarchy/default/splash/ui");
     let mut supported = stock;
-    for (file, hash) in [
-        (
-            "Splash.qml",
-            "f11d37eea0fecc36b53fc2ab4027c4f8af7bc993da154e7efc78256dafe21647",
-        ),
-        (
-            "Logo.qml",
-            "7b3ff249b9742fa39a4ba286e19acaf524efa64af420d437ba7ac9bb6054e4f7",
-        ),
-    ] {
+    for line in include_str!("../../../../sddm/upstream.sha256").lines() {
+        let (hash, file) = line.split_once("  ").expect("packaged SHA-256 list");
         supported = supported
-            && read_config(&ui.join(file))?
+            && compatible_file(&ui.join(file))?
                 .is_some_and(|data| format!("{:x}", Sha256::digest(data)) == hash);
     }
-    let managed = !matches!(folder, Folder::Missing);
     if !supported && !managed && !dropin_present {
         return Ok(None);
     }
-    let selected = read_config(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
+    let installed_dropin = compatible_file(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
     let (state, installed) = match folder {
-        Folder::Complete { plugin, hash } if supported && selected => {
+        Folder::Complete { plugin, hash } if supported && installed_dropin => {
             ("installed", json!({"plugin": plugin, "hash": hash}))
         }
         Folder::Missing if !dropin_present => ("not-installed", Value::Null),

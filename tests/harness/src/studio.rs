@@ -291,7 +291,8 @@ fn system_tree(base: &Path) -> Result<PathBuf, String> {
         units.join("display-manager.service"),
     )
     .map_err(app::io("display-manager.service"))?;
-    for name in ["Splash.qml", "Logo.qml"] {
+    for line in include_str!("../../../sddm/upstream.sha256").lines() {
+        let (_, name) = line.split_once("  ").expect("packaged SHA-256 list");
         let fixture = app::plugin_root()
             .join("tests/greeter/omarchy-4.6.0")
             .join(format!("{name}.fixture"));

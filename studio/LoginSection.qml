@@ -16,15 +16,16 @@ Column {
   readonly property var login: app ? app.login : null
   readonly property string loginState: login ? login.sectionState : "checking"
   readonly property alias copyButton: copyButton
-  readonly property alias restoreButton: restoreButton
+  readonly property alias greetdButton: greetdButton
+  readonly property alias sddmButton: sddmButton
 
   spacing: FoamyStyle.gap
 
   // The state in words.
   function stateText() {
     var status = login ? login.status : null
-    if (loginState === "broken" && status && status.backend === "greetd" && !status.supported)
-      return FoamyI18n.t("studio.login.greetd.unsupported")
+    if (loginState === "broken" && status && status.backend === "greetd")
+      return FoamyI18n.t(status.supported ? "studio.login.greetd.broken" : "studio.login.greetd.unsupported")
     if (login && login.greetd && ["not-installed", "current", "outdated", "installed"].indexOf(loginState) !== -1)
       return FoamyI18n.t("studio.login.greetd." + loginState)
     switch (loginState) {
@@ -57,10 +58,12 @@ Column {
   }
 
   // A failure's code in words.
-  function reasonText(code) {
+  function reasonText(code, action) {
+    if (code === "ROLLBACK_FAILED")
+      return FoamyI18n.t("studio.login.reason.ROLLBACK_FAILED", action === "restore-sddm" ? "/usr/share/sddm/themes" : "/var/lib")
     if (code === "helper-unavailable")
       return FoamyI18n.t("studio.helperUnavailable")
-    var known = ["timeout", "start-failed", "unexpected", "not-possible", "BACKGROUND_MISSING", "NOT_OURS", "BUNDLE_INVALID", "NO_RUNTIME_DIR", "BUSY", "TIMEOUT", "IO", "INVALID_REQUEST", "ROLLBACK_FAILED", "lock-status"]
+    var known = ["timeout", "start-failed", "unexpected", "not-possible", "BACKGROUND_MISSING", "NOT_OURS", "BUNDLE_INVALID", "NO_RUNTIME_DIR", "BUSY", "TIMEOUT", "IO", "INVALID_REQUEST", "INVALID_STAGE", "INTERNAL", "lock-status"]
     if (known.indexOf(code) !== -1)
       return FoamyI18n.t("studio.login.reason." + code)
     if (/^(background|avatar|video)-/.test(code) || code === "decoder-unavailable")
@@ -73,26 +76,25 @@ Column {
     var result = login ? login.result : null
     if (!result || result.state !== loginState)
       return ""
-    var action = result.action === "restore" ? "restore" : "copy"
+    var action = result.action === "copy" ? "copy" : "restore"
+    var backend = result.action === "restore-sddm" ? "SDDM" : "greetd"
     switch (result.outcome) {
     case "done":
-      if (login.greetd && action === "copy")
-        return FoamyI18n.t("studio.login.greetd.current")
-      return FoamyI18n.t("studio.login.result." + action + ".done")
+      return FoamyI18n.t("studio.login.result." + action + ".done", backend)
     case "cancelled":
     case "denied":
-      return FoamyI18n.t("studio.login.result." + result.outcome)
+      return FoamyI18n.t("studio.login.result." + result.outcome, backend)
     case "unconfirmed":
       if (result.code === "files-left")
-        return FoamyI18n.t("studio.login.result.restore.filesLeft")
-      return FoamyI18n.t("studio.login.result." + action + ".unconfirmed", reasonText(result.code))
+        return FoamyI18n.t("studio.login.result.restore.filesLeft", backend)
+      return FoamyI18n.t("studio.login.result." + action + ".unconfirmed", [reasonText(result.code, result.action), backend])
     }
     // Refused before the publisher ran, or by the publisher itself after
     // a rollback that worked: nothing changed (Login.unchanged). Otherwise
     // something may have changed: the state above, read again, says what
     // the login screen has now.
     var nothing = Login.unchanged(result.before, result.code)
-    return FoamyI18n.t("studio.login.result." + action + (nothing ? ".failedNothing" : ".failed"), reasonText(result.code))
+    return FoamyI18n.t("studio.login.result." + action + (nothing ? ".failedNothing" : ".failed"), [reasonText(result.code, result.action), backend])
   }
 
   readonly property string result: resultText()
@@ -111,17 +113,15 @@ Column {
     objectName: "studioLoginUnapplied"
     text: section.app && section.app.unapplied && ["checking", "error", "greetd", "hidden"].indexOf(section.loginState) === -1 ? FoamyI18n.t("studio.login.unapplied") : ""
   }
-  // Studio can't read the lock's settings, so it can't copy them (there is
-  // no copy under greetd).
+  // Copy needs a readable lock configuration.
   PaneNote {
     objectName: "studioLoginConfig"
-    text: section.login && !section.login.configValid && section.loginState !== "hidden" && section.loginState !== "greetd" ? FoamyI18n.t("studio.login.configUnreadable") : ""
+    text: section.login && section.login.supportsCopy && !section.login.configValid && section.loginState !== "error" ? FoamyI18n.t("studio.login.configUnreadable") : ""
   }
-  // SDDM doesn't use Foamy's theme, but its files are there: what Remove
-  // is offered for. Under greetd, a copy made while SDDM was in use.
+  // An SDDM copy can coexist with the greetd layout.
   PaneNote {
     objectName: "studioLoginManaged"
-    text: (section.loginState === "not-installed" || section.loginState === "greetd") && section.login && section.login.restorePossible ? FoamyI18n.t(section.loginState === "greetd" || section.login.legacyOnly ? "studio.login.managedGreetd" : "studio.login.managed") : ""
+    text: section.login && section.login.restoreSddm && (section.login.greetd || section.loginState === "greetd" || section.loginState === "not-installed") ? FoamyI18n.t("studio.login.managed") : ""
   }
   // Foamy's theme is in use, but this look couldn't be compared with it.
   PaneNote {
@@ -146,15 +146,26 @@ Column {
     onClicked: section.app.askLogin("copy")
   }
   FoamyButton {
-    id: restoreButton
-    objectName: "studioLoginRestore"
+    id: greetdButton
+    objectName: "studioLoginRestoreGreetd"
     width: parent.width
     focusable: true
-    visible: !!section.login && section.login.restorePossible
-    enabled: !!section.login && section.login.canRestore
-    busy: !!section.login && section.login.op === "restore"
-    text: FoamyI18n.t("studio.login.restore")
-    onClicked: section.app.askLogin("restore")
+    visible: !!section.login && section.login.restoreGreetd
+    enabled: visible && !section.login.busy
+    busy: !!section.login && section.login.op === "restore-greetd"
+    text: FoamyI18n.t("studio.login.removeGreetd")
+    onClicked: section.app.askLogin("restore-greetd")
+  }
+  FoamyButton {
+    id: sddmButton
+    objectName: "studioLoginRestoreSddm"
+    width: parent.width
+    focusable: true
+    visible: !!section.login && section.login.restoreSddm
+    enabled: visible && !section.login.busy
+    busy: !!section.login && section.login.op === "restore-sddm"
+    text: FoamyI18n.t("studio.login.removeSddm")
+    onClicked: section.app.askLogin("restore-sddm")
   }
   FoamyButton {
     objectName: "studioLoginRetry"

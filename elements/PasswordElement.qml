@@ -87,6 +87,8 @@ Rectangle {
   readonly property int fieldFontSize: Math.round(18 * textScale)
   readonly property int passwordDotFontSize: Math.round(17 * textScale)
   readonly property int passwordDotLetterSpacing: Math.round(2 * textScale)
+  // Bounds in the layout of the editor that the stock greeter field replaces.
+  readonly property rect editorRect: Qt.rect(x + editorArea.x, y + editorArea.y, editorArea.width, editorArea.height)
   readonly property alias input: passwordInput
   readonly property real passwordDotScale: dotMetrics.advanceWidth > 0 ? Math.min(1, (passwordInput.width - 4) / dotMetrics.advanceWidth) : 1
   readonly property bool mirrored: view.rightToLeft
