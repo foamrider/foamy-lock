@@ -12,6 +12,7 @@ QtObject {
   property int generation: 0
   // Report a failed password through both signals, as one PAM conversation may.
   property bool doubleReport: false
+  property bool refuseBeforePrompt: false
   signal completed(int result)
   signal error(int error)
   signal pamMessage
@@ -21,7 +22,13 @@ QtObject {
     if (config === "omarchy-lock-fingerprint")
       return true
     Qt.callLater(function () {
-      if (pam.active)
+      if (!pam.active)
+        return
+      if (pam.refuseBeforePrompt) {
+        pam.refuseBeforePrompt = false
+        pam.active = false
+        pam.completed(PamResult.Failed)
+      } else
         pam.responseRequired = true
     })
     return true

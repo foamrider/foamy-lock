@@ -41,11 +41,9 @@ import "Draft.js" as Draft
 //   as new…" asks for a name; rename and delete (asked first) are there
 //   too. Quitting's "Apply and quit" never asks for a name.
 // - **Preview full screen** shows the look on the lock's own preview.
-// - **The login screen** (Library → Scene → Login screen, shown while SDDM
-//   is in use): Copy to login screen copies the applied look (never the
-//   draft) to SDDM's login screen, Restore Omarchy login screen takes it
-//   away; each asks first, naming what changes, and needs the password
-//   (LoginScreen runs it all, one operation at a time).
+// - **The login screen** (Library → Scene → Login screen): copy the applied
+//   look to greetd, remove its layout, or remove an older SDDM theme. Each
+//   action needs confirmation and administrator permission.
 // - **Quitting** (Ctrl+Q, or closing the window) with changes the lock
 //   doesn't have asks: Apply and quit, Discard (deletes the draft), or
 //   Cancel. A pending draft write finishes first.
@@ -137,7 +135,7 @@ FocusScope {
   // Reset can go back to the saved look, or to the preset without changes.
   readonly property bool canReset: session === "ready" && !quitting && (unapplied || presetChanged)
   readonly property bool questionOpen: pendingPreset !== "" || session === "ask" || quitAsked || resetAsked || nameAsked !== "" || deleteAsked !== "" || loginAsked !== ""
-  // The login screen question: "" (closed), "copy" or "restore".
+  // The dialog keeps the selected action across status changes.
   property string loginAsked: ""
 
   // Foamy Weather: unless the lock's catalog says it can't reach it, the
@@ -467,9 +465,9 @@ FocusScope {
 
   // --- the login screen ---------------------------------------------------------------
 
-  // "copy" or "restore": asked first (the dialog names every change).
+  // Keep the selected target even if the manager changes during the dialog.
   function askLogin(action) {
-    if (questionOpen || (action === "copy" ? !lockLogin.canCopy : action === "restore" ? !lockLogin.canRestore : true))
+    if (questionOpen || lockLogin.busy || !lockLogin.offered(action) || (action === "copy" && !lockLogin.canCopy))
       return
     loginAsked = action
     // The safe answer has the keys: Enter alone never asks for root.
@@ -482,9 +480,9 @@ FocusScope {
       return
     loginAsked = ""
     if (confirm)
-      action === "copy" ? lockLogin.copy() : lockLogin.restore()
+      lockLogin.requestAction(action)
     var section = studio.scenePage.loginSection
-    var back = action === "copy" ? section.copyButton : section.restoreButton
+    var back = action === "copy" ? section.copyButton : action === "restore-sddm" ? section.sddmButton : section.greetdButton
     // Busy, the button is inert: the page keeps the keys.
     back.visible && back.enabled ? back.forceActiveFocus(Qt.OtherFocusReason) : section.forceActiveFocus(Qt.OtherFocusReason)
   }
@@ -493,10 +491,7 @@ FocusScope {
   // out, and what else to know.
   function loginCopyBody() {
     var status = lockLogin.status
-    var parts = [FoamyI18n.t("studio.login.ask.copy.intro"), FoamyI18n.t(lockLogin.showsPicture ? "studio.login.ask.copy.steps" : "studio.login.ask.copy.stepsNoPicture")]
-    // Copying replaces another theme the system selects.
-    if (status && status.theme && status.theme !== "foamy-lock")
-      parts.push(status.themeSetIn ? FoamyI18n.t("studio.login.ask.copy.replacesIn", [status.theme, status.themeSetIn]) : FoamyI18n.t("studio.login.ask.copy.replaces", status.theme))
+    var parts = [FoamyI18n.t("studio.login.greetd.copy")]
     var left = lockLogin.leftOut.map(function (key) {
       return FoamyI18n.t("studio.login.leftOut." + key)
     })
@@ -1272,8 +1267,13 @@ FocusScope {
                 }
               ]
               value: studio.previewState
+              Keys.onSpacePressed: picked(value)
+              Keys.onReturnPressed: picked(value)
+              Keys.onEnterPressed: picked(value)
               onPicked: function (value) {
                 studio.previewState = value
+                if (value === "wrong")
+                  lockCanvas.view.passwordRejected()
               }
             }
             Item {
@@ -1871,8 +1871,8 @@ FocusScope {
     id: loginDialog
     objectName: "studioLoginDialog"
     visible: studio.loginAsked !== ""
-    title: studio.loginAsked === "restore" ? FoamyI18n.t("studio.login.ask.restore.title") : FoamyI18n.t("studio.login.copy")
-    body: studio.loginAsked === "restore" ? FoamyI18n.t(lockLogin.sectionState === "greetd" ? "studio.login.ask.restore.bodyGreetd" : "studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root") : studio.loginAsked === "copy" ? studio.loginCopyBody() : ""
+    title: studio.loginAsked === "copy" ? FoamyI18n.t("studio.login.copy") : FoamyI18n.t("studio.login.ask.restore.title", studio.loginAsked === "restore-sddm" ? "SDDM" : "greetd")
+    body: studio.loginAsked === "copy" ? studio.loginCopyBody() : FoamyI18n.t(studio.loginAsked === "restore-sddm" ? "studio.login.ask.restore.body" : "studio.login.greetd.restore") + "\n\n" + FoamyI18n.t("studio.login.ask.root")
     onDismissed: studio.answerLogin(false)
 
     FoamyButton {
@@ -1886,7 +1886,7 @@ FocusScope {
       focusable: true
       objectName: "studioLoginConfirm"
       kind: "primary"
-      text: studio.loginAsked === "restore" ? FoamyI18n.t("studio.login.ask.restore.confirm") : FoamyI18n.t("studio.login.copy")
+      text: studio.loginAsked === "copy" ? FoamyI18n.t("studio.login.copy") : FoamyI18n.t("studio.login.ask.restore.confirm")
       onClicked: studio.answerLogin(true)
     }
   }

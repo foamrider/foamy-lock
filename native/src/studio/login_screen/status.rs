@@ -9,6 +9,11 @@
 //! "hash": …} | null, "managed": {"theme": <bool>, "dropin": <bool>}}`,
 //! plus `"reason"` for `unavailable` and `"detail"` (English) for `broken`.
 //!
+//! A supported Omarchy greeter, or its remaining machine-wide installation,
+//! has backend `greetd`. Compatibility gates Copy. The scene and service
+//! drop-in remain removable after package and display manager changes.
+//!
+//! Legacy SDDM cleanup and other display managers use these states:
 //! - `unavailable` (`reason`): `greetd` when
 //!   `/etc/systemd/system/display-manager.service` is a symlink to a
 //!   `greetd.service` (Omarchy 4.6 replaced SDDM with greetd's login
@@ -16,9 +21,8 @@
 //!   alias `systemctl enable` makes), `greeter-missing` when
 //!   `/usr/bin/sddm-greeter-qt6` isn't an executable file. Nothing of
 //!   SDDM's is read, so `theme` is `""`, `themeSetIn` null, `themeDir`
-//!   SDDM's default and `autologin` false. Both `managed` are false, except
-//!   for `greetd`: a copy made while SDDM was in use stays behind when
-//!   greetd takes over, so Studio can offer to remove it.
+//!   SDDM's default and `autologin` false. The fixed SDDM paths are still inventoried
+//!   so Studio can offer to remove an existing copy.
 //! - `not-installed`: no theme folder, and the effective theme isn't ours.
 //! - `installed`: the folder is complete and the effective theme is ours.
 //! - `overridden`: the folder is complete, but SDDM uses another theme.
@@ -65,13 +69,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use foamy_helper::Failure;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 /// Test override of the system root.
 pub const ROOT_VAR: &str = "FOAMY_LOCK_SYSTEM_ROOT";
@@ -124,15 +129,19 @@ pub fn system_root(value: Option<OsString>) -> PathBuf {
 
 /// The status reply for the system under `root`.
 pub fn status(root: &Path) -> Result<Value, Failure> {
-    if let Some(reason) = unavailable(root)? {
-        let left = reason == "greetd";
+    let reason = unavailable(root)?;
+    let selected = reason == Some("greetd");
+    if let Some(report) = greetd_status(root, selected)? {
+        return Ok(report);
+    }
+    if let Some(reason) = reason {
         return Ok(json!({
             "ok": true, "state": "unavailable", "reason": reason,
             "theme": "", "themeSetIn": null, "themeDir": DEFAULT_THEME_DIR,
             "autologin": false, "installed": null,
             "managed": {
-                "theme": left && present(&root.join(MANAGED_THEME))?,
-                "dropin": left && present(&root.join(MANAGED_DROPIN))?,
+                "theme": present(&root.join(MANAGED_THEME))?,
+                "dropin": present(&root.join(MANAGED_DROPIN))?,
             },
         }));
     }
@@ -171,6 +180,118 @@ pub fn status(root: &Path) -> Result<Value, Failure> {
         reply.insert("detail".into(), detail.into());
     }
     Ok(reply)
+}
+
+// Only Omarchy's greeter consumes this layout. A greetd installation may
+// select a different greeter; it must still be able to remove Foamy's files.
+fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> {
+    const DIR: &str = "/var/lib/foamy-lock";
+    const DROPIN: &str = "etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf";
+    const EXPECTED: &[u8] = include_bytes!("greetd.conf");
+    let dropin_present = present(&root.join(DROPIN))?;
+    if !selected && !dropin_present && !present(&root.join("var/lib/foamy-lock"))? {
+        return Ok(None);
+    }
+    let folder = theme_folder(root, Path::new(DIR))?;
+    let managed = !matches!(folder, Folder::Missing);
+    let removable = managed || dropin_present;
+    let compatible_file = |path: &Path| -> Result<Option<Vec<u8>>, Failure> {
+        if path.canonicalize().is_ok_and(|physical| physical != path)
+            || fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_CONFIG_FILE)
+        {
+            return Ok(None);
+        }
+        match read_config(path) {
+            Err(_) if removable => Ok(None),
+            result => result,
+        }
+    };
+    let config = if selected {
+        compatible_file(&root.join("etc/greetd/config.toml"))?.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let text = String::from_utf8_lossy(&config);
+    let mut section = "";
+    let mut stock = false;
+    let mut autologin = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+        } else if let Some(value) = line
+            .strip_prefix("command = ")
+            .and_then(|v| v.strip_prefix('"'))
+            .and_then(|v| v.strip_suffix('"'))
+        {
+            if section == "[default_session]" {
+                let command = "/usr/share/omarchy/default/splash/greeter";
+                stock = value == command
+                    || value
+                        .strip_prefix(command)
+                        .and_then(|v| v.strip_prefix(' '))
+                        .is_some_and(|user| {
+                            user.as_bytes()
+                                .first()
+                                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                                && user
+                                    .trim_end_matches('$')
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                                && !user.ends_with("$$")
+                        });
+            } else if section == "[initial_session]" {
+                autologin = value == "/usr/share/omarchy/default/splash/login-session";
+            }
+        }
+    }
+    let ui = root.join("usr/share/omarchy/default/splash/ui");
+    // Match the publisher's trusted_dir check before Studio offers Copy.
+    let owner = if root == Path::new("/") {
+        0
+    } else {
+        rustix::process::geteuid().as_raw()
+    };
+    let can_execute = |path: &Path| {
+        rustix::fs::statvfs(path)
+            .is_ok_and(|fs| !fs.f_flag.contains(rustix::fs::StatVfsMountFlags::NOEXEC))
+    };
+    let mut supported = stock
+        && can_execute(&root.join("var/lib"))
+        && ui
+            .ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .all(|dir| {
+                fs::symlink_metadata(dir).is_ok_and(|meta| {
+                    meta.is_dir() && meta.uid() == owner && meta.mode() & 0o022 == 0
+                })
+            });
+    for line in include_str!("../../../upstream.sha256").lines() {
+        let (hash, file) = line.split_once("  ").expect("packaged SHA-256 list");
+        supported = supported
+            && compatible_file(&ui.join(file))?
+                .is_some_and(|data| format!("{:x}", Sha256::digest(data)) == hash);
+    }
+    if !supported && !managed && !dropin_present {
+        return Ok(None);
+    }
+    let installed_dropin = compatible_file(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
+    let launcher = root.join("var/lib/foamy-lock/greeter-bin/quickshell");
+    let launcher_ready = fs::symlink_metadata(&launcher)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o005 == 0o005)
+        && can_execute(&launcher);
+    let (state, installed) = match folder {
+        Folder::Complete { plugin, hash } if supported && installed_dropin && launcher_ready => {
+            ("installed", json!({"plugin": plugin, "hash": hash}))
+        }
+        Folder::Missing if !dropin_present => ("not-installed", Value::Null),
+        _ => ("broken", Value::Null),
+    };
+    Ok(Some(json!({
+        "ok": true, "state": state, "backend": "greetd", "supported": supported,
+        "legacySddm": present(&root.join(MANAGED_THEME))? || present(&root.join(MANAGED_DROPIN))?,
+        "theme": "", "themeSetIn": null, "themeDir": DIR, "autologin": autologin,
+        "installed": installed, "managed": {"theme": managed, "dropin": dropin_present}
+    })))
 }
 
 /// "Not there" as SDDM and `systemctl` see it.
@@ -1863,14 +1984,14 @@ mod tests {
                 true,
             ),
             (
-                "SDDM isn't in use: not read",
+                "SDDM isn't in use: both files remain removable",
                 |s| {
                     theme(s);
                     dropin(s);
                 },
                 "unavailable",
-                false,
-                false,
+                true,
+                true,
             ),
         ];
         for (name, setup, state, theme, dropin) in cases {

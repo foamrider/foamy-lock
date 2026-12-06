@@ -78,6 +78,7 @@ while IFS= read -r line || [[ -n $line ]]; do
   mkdir -p "$theme/$(dirname "$target")"
   cp -- "$root/$line" "$theme/$target"
 done <"$root/sddm/bundle.txt"
+cp -- "$root/sddm/Main.qml" "$root/tests/greeter/metadata.desktop" "$theme/"
 
 # Every process of the run gets the temporary home, no display and dead
 # session and system bus addresses; --window adds the display below, for

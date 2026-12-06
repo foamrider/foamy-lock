@@ -1,0 +1,11 @@
+#!/bin/sh
+# Only the greeter session gets this PATH. A changed package, removed scene,
+# or any other invocation runs the packaged Quickshell command unchanged.
+scene=/var/lib/foamy-lock
+ui=/usr/share/omarchy/default/splash/ui
+if [ "$#" -eq 2 ] && [ "$1" = --path ] && [ "$2" = "$ui/greeter.qml" ] \
+  && [ -r "$scene/greeter.qml" ] \
+  && (cd "$ui" && /usr/bin/timeout -k 1 2 /usr/bin/sha256sum --check --status "$scene/native/upstream.sha256"); then
+  exec /usr/bin/quickshell --path "$scene/greeter.qml"
+fi
+exec /usr/bin/quickshell "$@"

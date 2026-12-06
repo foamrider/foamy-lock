@@ -1018,7 +1018,7 @@ fn look(test: &Test) -> R {
     // tests/layout.test.cjs and tests/shapes.test.cjs; here only the keys
     // and what Service itself puts together.
     let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-    ensure!(num(&catalog, "version")? == 6.0, "{}", catalog["version"]);
+    ensure!(num(&catalog, "version")? == 7.0, "{}", catalog["version"]);
     let mut keys: Vec<&str> = catalog
         .as_object()
         .ok_or("the catalog is not an object")?
@@ -1107,6 +1107,7 @@ fn look(test: &Test) -> R {
     ensure!(
         has("password", "reveal")
             && has("password", "textAlign")
+            && has("password", "shake")
             && !has("clock", "reveal")
             && !has("clock", "textAlign"),
         "elementKeysFor: {}",
@@ -2224,12 +2225,33 @@ fn settings_and_password(test: &Test) -> R {
         failures()? == "1",
         "onError plus onCompleted must count one failure"
     );
+    ensure!(
+        test.test("rejections")? == "0",
+        "a PAM error shook the field"
+    );
     test.ipc("test", "doubleReport", &["false"])?;
     ensure!(on(&test.status()?, "secure")?);
     // A picture the sandbox refuses never reaches Qt: the initial is shown.
     write(&test.path(".face"), "not an image")?;
     test.submit("incorrect")?;
     test.wait_for(|_| Ok(failures()? == "2"))?;
+    ensure!(
+        test.test("rejections")? == "1",
+        "wrong password missed the field"
+    );
+    test.submit("incorrect")?;
+    test.wait_for(|_| Ok(failures()? == "3"))?;
+    ensure!(
+        test.test("rejections")? == "2",
+        "repeated wrong password missed the field"
+    );
+    test.test("refuseBeforePrompt")?;
+    test.submit("test-password")?;
+    test.wait_for(|_| Ok(failures()? == "4"))?;
+    ensure!(
+        test.test("rejections")? == "2",
+        "a PAM refusal before the password prompt shook the field"
+    );
     ensure!(on(&test.status()?, "secure")?);
     test.submit("test-password")?;
     test.wait_for(|s| Ok(!on(s, "locked")?))?;
@@ -2355,7 +2377,12 @@ fn fingerprint(test: &Test) -> R {
         ensure!(num(&state, "delay")? == delay, "{state}");
         Ok(state)
     };
+    let before = test.test("rejections")?;
     let failed = fail(2.0, 2000.0)?;
+    ensure!(
+        test.test("rejections")? == before,
+        "fingerprint error shook the password field"
+    );
     // Input says the reader is worth trying now: a backed-off wait becomes
     // a prompt retry, once per cooldown.
     let due = num(&failed, "due")?;

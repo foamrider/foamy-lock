@@ -362,6 +362,15 @@ FocusScope {
         text: inspector.item && (inspector.item.style === "dots" || inspector.item.style === "terminal") ? FoamyI18n.t("studio.submit.none", inspector.app ? inspector.app.styleLabel(inspector.item.style) : "") : FoamyI18n.t("studio.submit.hint")
       }
 
+      StudioToggle {
+        objectName: "studioShake"
+        width: parent.width
+        visible: inspector.name === "password"
+        text: FoamyI18n.t("studio.shake")
+        checked: Draft.optionOf(inspector.look, "password", "shake") === true
+        onToggled: inspector.commit(Draft.setOption(inspector.app.draft, "password", "shake", !checked))
+      }
+
       // status.items: an ordered checklist.
       ItemChecklist {
         id: itemChecklist

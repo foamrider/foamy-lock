@@ -36,9 +36,18 @@ if [[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
 else
   skip "the aarch64 helper: no qemu-aarch64 binfmt handler"
 fi
+# The greetd fixture runs the real publisher and Quickshell offscreen.
+if ((fast)); then
+  skip "tests/greeter/greetd.sh: offscreen (--fast)"
+elif ((ci)) && ! command -v qs >/dev/null; then
+  skip "tests/greeter/greetd.sh: no Quickshell on the CI runner"
+else
+  run bash tests/greeter/greetd.sh
+fi
 if ((ci)); then
   skip "the harness's unit tests: Rust (tests/harness) isn't on the CI runner"
-  skip "tests/login-screen-publish.sh: checked on the Omarchy host only"
+  run bash tests/login-screen-publish.sh package_compatibility
+  skip "publisher transactions require coreutils mv --exchange and run in the full host suite"
   skip "artwork_runtime.py, the i18n check, tests/harness.sh: offscreen Quickshell"
   skip "tests/greeter.sh: the Omarchy host's sddm-greeter-qt6"
   exit $status

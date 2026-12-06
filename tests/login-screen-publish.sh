@@ -8,6 +8,7 @@
 #   tests/login-screen-publish.sh [CASE…]
 # Nonzero when a case fails. The temporary tree is removed afterwards.
 set -uo pipefail
+umask 0022
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 1
 repo=$PWD
 publisher=$repo/sddm/foamy-lock-login-screen
@@ -25,10 +26,12 @@ tmp=$(realpath -e -- "$tmp")
 trap 'chmod -R u+rwX -- "$tmp" 2>/dev/null; rm -rf -- "$tmp"' EXIT
 
 marker='# Foamy Lock login screen (foamy-lock-login-screen)'
-expected_dropin="$marker
+legacy_dropin="$marker
 [Theme]
 Current=foamy-lock
 ThemeDir=/usr/share/sddm/themes"
+
+expected_dropin=$(cat "$repo/native/src/studio/login_screen/greetd.conf")
 
 # Each case runs in its own subshell; `fail` ends it.
 fail() {
@@ -38,8 +41,9 @@ fail() {
 
 # A fresh system root: SDDM's folders (0755, as the checks need), SDDM as
 # the display manager (for status), and the user's runtime folder.
-new_root() {
+legacy_root() {
   root=$tmp/$1
+  mkdir -p "$root/var/lib"
   themes=$root/usr/share/sddm/themes
   confd=$root/etc/sddm.conf.d
   theme=$themes/foamy-lock
@@ -51,6 +55,23 @@ new_root() {
   ln -s /usr/lib/systemd/system/sddm.service "$root/etc/systemd/system/display-manager.service"
   printf '#!/bin/sh\nexit 0\n' >"$root/usr/bin/sddm-greeter-qt6"
   chmod 0755 -- "$root/usr/bin/sddm-greeter-qt6"
+}
+
+new_root() {
+  root=$tmp/$1
+  themes=$root/var/lib
+  theme=$themes/foamy-lock
+  confd=$root/etc/systemd/system/greetd.service.d
+  dropin=$confd/99-zz-foamy-lock.conf
+  runtime=$root/run/user/$EUID
+  local name ui=$root/usr/share/omarchy/default/splash/ui
+  mkdir -p -- "$themes" "$confd" "$runtime" "$ui" "$root/etc/greetd" "$root/cache"
+  while read -r _ name; do
+    cp -- "$repo/tests/greeter/omarchy-4.6.0/$name.fixture" "$ui/$name"
+  done <"$repo/native/upstream.sha256"
+  ln -s /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
+  printf '%s\n' '[default_session]' 'command = "/usr/share/omarchy/default/splash/greeter tester"' >"$root/etc/greetd/config.toml"
+  chmod 0700 -- "$runtime"
 }
 
 colors=$(jq -cn '["background", "foreground", "accent", "muted", "urgent",
@@ -135,8 +156,8 @@ expect() {
 system_state() {
   (
     cd "$root" || exit 1
-    find usr etc -printf '%p %y %m %i %l\n' | sort
-    find usr etc -type f -exec sha256sum -- {} + | sort
+    find usr etc var/lib -printf '%p %y %m %i %l\n' | sort
+    find usr etc var/lib -type f -exec sha256sum -- {} + | sort
   )
 }
 
@@ -144,24 +165,10 @@ status() {
   FOAMY_LOCK_SYSTEM_ROOT=$root "$helper" studio login-screen status
 }
 
-# The snapshot that theme.conf carries, unescaped as QSettings reads a
-# quoted value, against snapshot.json.
-expect_theme_conf() {
-  python3 -I - "$theme" <<'EOF' || fail "theme.conf doesn't carry snapshot.json"
-import json, re, sys
-theme = sys.argv[1]
-lines = open(f"{theme}/theme.conf", encoding="utf-8").read().split("\n")
-assert lines[0] == "[General]" and lines[2:] == [""], lines
-assert lines[1].startswith('snapshot="') and lines[1].endswith('"'), lines[1]
-value = re.sub(r'\\(.)', r"\1", lines[1][len('snapshot="'):-1])
-assert json.loads(value) == json.load(open(f"{theme}/snapshot.json", encoding="utf-8"))
-EOF
-}
-
 # Folders 0755, files 0644, nothing else, no symlinks.
 expect_modes() {
   local bad
-  bad=$(find "$theme" \( -type d ! -perm 0755 \) -o \( -type f ! -perm 0644 \) -o \( ! -type d ! -type f \))
+  bad=$(find "$theme" \( -type d ! -perm 0755 \) -o \( -type f ! -path "$theme/greeter-bin/quickshell" ! -perm 0644 \) -o \( ! -type d ! -type f \))
   [[ -z $bad ]] || fail "wrong modes or types: $bad"
 }
 
@@ -177,7 +184,7 @@ expect_installed() {
   local reply
   jq -e --slurpfile staged "$stage_dir/manifest.json" '
     .version == 1 and .hash == $staged[0].hash and .plugin == $staged[0].plugin
-    and .files[:-1] == $staged[0].files and .files[-1].name == "theme.conf"' \
+    and .files[:($staged[0].files|length)] == $staged[0].files and any(.files[]; .name == "Logo.qml")' \
     "$theme/manifest.json" >/dev/null || fail "installed manifest.json: $(cat "$theme/manifest.json")"
   reply=$(status)
   jq -e --arg hash "$1" '.state == "installed" and .installed.hash == $hash' <<<"$reply" >/dev/null \
@@ -187,40 +194,37 @@ expect_installed() {
 case_good_publish() {
   new_root good
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   [[ $(cat "$dropin") == "$expected_dropin" ]] || fail "drop-in: $(cat "$dropin")"
   [[ $(stat -c %a -- "$dropin") == 644 ]] || fail "drop-in mode $(stat -c %a -- "$dropin")"
   cmp -s -- "$stage_dir/avatar.png" "$theme/avatar.png" || fail "avatar.png differs"
-  cmp -s -- "$stage_dir/Main.qml" "$theme/Main.qml" || fail "Main.qml differs"
-  expect_theme_conf
+  cmp -s -- "$stage_dir/Scene.qml" "$theme/Scene.qml" || fail "Scene.qml differs"
   expect_modes
   expect_installed "$stage_hash"
   expect_no_leftovers
 }
 
-# The escapes of the "Step 3 contract", against a fixed text.
-case_theme_conf_escapes() {
-  new_root escapes
-  hand_stage 'snapshot.json={"version":1,"q":"a\"b\\c Ø, d"}' 'Main.qml=Item {}'
+case_sddm_copy_removed() {
+  legacy_root sddm-copy
+  stage
   publish publish "$stage_dir"
-  expect ok
-  local expected
-  expected=$(printf '%s\n' '[General]' 'snapshot="{\"version\":1,\"q\":\"a\\\"b\\\\c Ø, d\"}"')
-  [[ $(cat "$theme/theme.conf") == "$expected" ]] || fail "theme.conf: $(cat "$theme/theme.conf")"
+  expect INVALID_ARGUMENT
+  publish publish-greetd "$stage_dir"
+  expect INVALID_REQUEST
+  [[ ! -e $theme && ! -e $dropin ]] || fail "created an SDDM theme"
 }
 
 case_second_publish_replaces() {
   new_root second
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   stage '.timeFormat = "12h"'
   local second=$stage_hash
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   jq -e '.timeFormat == "12h"' "$theme/snapshot.json" >/dev/null || fail "the first look is still there"
-  expect_theme_conf
   expect_installed "$second"
   expect_no_leftovers
 }
@@ -229,7 +233,7 @@ case_missing_config_folder() {
   new_root noconfd
   rmdir -- "$confd"
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   [[ $(stat -c %a -- "$confd") == 755 ]] || fail "sddm.conf.d mode $(stat -c %a -- "$confd")"
   [[ $(cat "$dropin") == "$expected_dropin" ]] || fail "drop-in: $(cat "$dropin")"
@@ -255,7 +259,7 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
   # Through the environment: the path may hold any character.
   export FOAMY_TEST_PICTURE=$picture
   stage '.showsPicture = true | .look.background = {source: "picture", path: "/p/x.png"} | .background = env.FOAMY_TEST_PICTURE'
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   cmp -s -- "$picture" "$theme/background.png" || fail "background.png differs"
   expect_installed "$stage_hash"
@@ -266,7 +270,7 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
 case_leftovers_removed() {
   new_root leftovers
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   # Provably ours: a complete earlier theme, a drop-in cut short, an empty
   # temporary drop-in.
@@ -281,7 +285,7 @@ case_leftovers_removed() {
   printf '[Theme]\nCurrent=breeze\n' >"$confd/.99-zz-foamy-lock.conf.backup"
   mkdir -p -- "$themes/.foamy-lock.new-abc123/elements" "$themes/.other"
   stage '.timeFormat = "12h"'
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   [[ -f $confd/.99-zz-foamy-lock.conf.old-Qw34Er && ! -s $confd/.99-zz-foamy-lock.conf.old-Qw34Er ]] || fail "lost an empty edited backup"
   cmp -s -- "$confd/.99-zz-foamy-lock.conf.old-Zz12Ab" <(head -c 12 -- "$dropin") || fail "lost a shortened backup"
@@ -294,25 +298,25 @@ case_leftovers_removed() {
 case_restore() {
   new_root restore
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
-  publish restore
+  publish restore-greetd
   expect ok
   [[ ! -e $theme && ! -e $dropin ]] || fail "restore left the theme or drop-in"
   expect_no_leftovers
   jq -e '.state == "not-installed"' <<<"$(status)" >/dev/null || fail "status: $(status)"
   # Nothing there is fine too.
-  publish restore
+  publish restore-greetd
   expect ok
 }
 
 # A switch to greetd can leave only the old SDDM drop-in on disk.
 case_restore_without_sddm() {
-  new_root restore-without-sddm
+  legacy_root restore-without-sddm
   stage
   ln -sfn /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
   rmdir -- "$themes" "${themes%/*}"
-  printf '%s\n' "$expected_dropin" >"$dropin"
+  printf '%s\n' "$legacy_dropin" >"$dropin"
   jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": true}' <<<"$(status)" >/dev/null \
     || fail "status did not offer the remaining drop-in for restore"
   local before
@@ -320,7 +324,7 @@ case_restore_without_sddm() {
   at_pause() {
     # A concurrent copy after SDDM is installed again must wait for restore.
     mkdir -p -- "$themes"
-    publish publish "$stage_dir"
+    publish restore
     expect BUSY
     rmdir -- "$themes" "${themes%/*}"
   }
@@ -340,13 +344,13 @@ case_restore_without_sddm() {
   expect NOT_OURS
   [[ $(system_state) == "$before" ]] || fail "restore changed an edited drop-in"
 
-  printf '%s\n' "$expected_dropin" >"$dropin"
+  printf '%s\n' "$legacy_dropin" >"$dropin"
   local backup="$confd/.99-zz-foamy-lock.conf.old-Ab12Cd"
   head -c 10 -- "$dropin" >"$backup"
   publish restore
   expect ok
   [[ ! -e $dropin && ! -e ${themes%/*} ]] || fail "drop-in remains or SDDM folders recreated"
-  cmp -s -- "$backup" <(printf '%.10s' "$expected_dropin") || fail "greetd cleanup lost an edited backup"
+  cmp -s -- "$backup" <(printf '%.10s' "$legacy_dropin") || fail "greetd cleanup lost an edited backup"
   jq -e '.reason == "greetd" and .managed == {"theme": false, "dropin": false}' <<<"$(status)" >/dev/null \
     || fail "status after restore: $(status)"
   [[ -z $(find "$confd" -mindepth 1 ! -path "$backup" -print -quit) ]] || fail "restore left temporary files"
@@ -363,7 +367,7 @@ case_symlink_same_content() {
   cp -- "$stage_dir/LICENSE" "$root/elsewhere"
   rm -- "$stage_dir/LICENSE"
   ln -s -- "$root/elsewhere" "$stage_dir/LICENSE"
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   [[ -f $theme/LICENSE && ! -L $theme/LICENSE ]] || fail "LICENSE isn't a plain file"
 }
@@ -374,7 +378,7 @@ case_symlink_other_content() {
   printf 'other\n' >"$root/elsewhere"
   rm -- "$stage_dir/LICENSE"
   ln -s -- "$root/elsewhere" "$stage_dir/LICENSE"
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect INVALID_STAGE LICENSE
   [[ ! -e $theme ]] || fail "a theme was published"
   expect_no_leftovers
@@ -387,7 +391,7 @@ case_symlink_unreadable() {
   chmod 0000 -- "$root/secret"
   rm -- "$stage_dir/LICENSE"
   ln -s -- "$root/secret" "$stage_dir/LICENSE"
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect INVALID_STAGE "cannot read LICENSE"
   expect_no_leftovers
 }
@@ -398,21 +402,21 @@ case_file_mismatch() {
   for how in longer same-size; do
     new_root "mismatch-$how"
     stage
-    publish publish "$stage_dir"
+    publish publish-greetd "$stage_dir"
     expect ok
     local before
     before=$(system_state)
     stage '.timeFormat = "12h"'
     if [[ $how == longer ]]; then
-      printf 'x' >>"$stage_dir/Main.qml"
-      publish publish "$stage_dir"
-      expect INVALID_STAGE "Main.qml in the staging folder doesn't match its size"
+      printf 'x' >>"$stage_dir/Scene.qml"
+      publish publish-greetd "$stage_dir"
+      expect INVALID_STAGE "Scene.qml in the staging folder doesn't match its size"
     else
       local size
-      size=$(stat -c %s -- "$stage_dir/Main.qml")
-      head -c "$size" /dev/zero >"$stage_dir/Main.qml"
-      publish publish "$stage_dir"
-      expect INVALID_STAGE "Main.qml in the staging folder doesn't match its sha256"
+      size=$(stat -c %s -- "$stage_dir/Scene.qml")
+      head -c "$size" /dev/zero >"$stage_dir/Scene.qml"
+      publish publish-greetd "$stage_dir"
+      expect INVALID_STAGE "Scene.qml in the staging folder doesn't match its sha256"
     fi
     [[ $(system_state) == "$before" ]] || fail "$how: the previous theme changed"
   done
@@ -439,7 +443,7 @@ bad_manifests=(
   '.files |= map(select(.name != "snapshot.json"))|does not list snapshot.json'
   '.files += [{name: "theme.conf", size: 0, sha256: ("0" * 64)}]|lists theme.conf'
   '.files += [{name: "theme.conf.user", size: 0, sha256: ("0" * 64)}]|lists theme.conf'
-  '.files += [{name: "Main.qml/x", size: 0, sha256: ("0" * 64)}]|also a folder'
+  '.files += [{name: "Scene.qml/x", size: 0, sha256: ("0" * 64)}]|also a folder'
   '.files[1].size = 26214401|over 25 MiB'
   '.files[0].size = 262145|snapshot.json over 256 KiB'
   '.files += [range(3) | {name: "big\(.)", size: 26214400, sha256: ("0" * 64)}]|more than 64 MiB'
@@ -459,7 +463,7 @@ case_bad_manifest() {
       two) cat "$root/good-manifest" "$root/good-manifest" >"$stage_dir/manifest.json" ;;
       *) jq -c "$edit" "$root/good-manifest" >"$stage_dir/manifest.json" || fail "bad row: $edit" ;;
     esac
-    publish publish "$stage_dir"
+    publish publish-greetd "$stage_dir"
     (expect INVALID_STAGE "$text") || fail "row: $edit"
     [[ $(system_state) == "$before" ]] || fail "row $edit changed the system"
   done
@@ -470,8 +474,22 @@ case_bad_snapshot() {
   local snapshot
   for snapshot in '{"version":2}' '[1]' '{"version":1'; do
     new_root "bad-snapshot-${#snapshot}"
-    hand_stage "snapshot.json=$snapshot" 'Main.qml=Item {}'
-    publish publish "$stage_dir"
+    stage
+    printf '%s' "$snapshot" >"$stage_dir/snapshot.json"
+    python3 -I - "$stage_dir" <<'PYTHON'
+from pathlib import Path
+import hashlib, json, sys
+root = Path(sys.argv[1])
+path = root / "manifest.json"
+manifest = json.loads(path.read_bytes())
+entry = next(f for f in manifest["files"] if f["name"] == "snapshot.json")
+data = (root / entry["name"]).read_bytes()
+entry.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+lines = [f"plugin {manifest['plugin']}"] + ["{name} {size} {sha256}".format(**f) for f in manifest["files"]]
+manifest["hash"] = hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+path.write_text(json.dumps(manifest))
+PYTHON
+    publish publish-greetd "$stage_dir"
     expect INVALID_STAGE snapshot.json
     [[ ! -e $theme ]] || fail "$snapshot: a theme was published"
     expect_no_leftovers
@@ -492,27 +510,33 @@ case_bad_arguments() {
     "$base/stage-abcdefgh/../stage-abcdefgh" "$base/stage-abcdefgh/" \
     "$root/run/user/$((EUID + 1))/foamy-lock/login-screen/stage-abcdefgh" \
     "$base/other-abcdefgh" "stage-abcdefgh"; do
-    publish publish "$path"
+    publish publish-greetd "$path"
     (expect INVALID_STAGE "studio login-screen stage") || fail "path: $path"
   done
 }
 
 # A folder or drop-in by the same name that isn't ours: refused, untouched.
 # The installed-* ones change what a publish installed.
-foreign_cases=(folder-file folder-manifest folder-symlink folder-is-file dropin-foreign dropin-symlink
+foreign_cases=(installed-receipt-edited folder-other-manifest installed-writable folder-file folder-manifest folder-symlink folder-is-file dropin-foreign dropin-symlink
   installed-edited installed-added-file installed-added-folder installed-symlink-file
   installed-symlink-folder installed-dropin-edited)
 
 make_foreign() {
   case $1 in
-    folder-file) mkdir -p -- "$theme" && echo x >"$theme/Main.qml" ;;
+    folder-other-manifest)
+      mkdir -p -- "$theme"
+      jq '.files = []' "$stage_dir/manifest.json" >"$theme/manifest.json"
+      ;;
+    installed-receipt-edited) printf x >>"$theme/.foamy-lock-greetd-v1" ;;
+    installed-writable) chmod g+w "$theme/elements" ;;
+    folder-file) mkdir -p -- "$theme" && echo x >"$theme/Scene.qml" ;;
     folder-manifest) mkdir -p -- "$theme" && echo '{"version": 1}' >"$theme/manifest.json" ;;
     folder-symlink) mkdir -p -- "$root/real" && ln -s -- "$root/real" "$theme" ;;
     folder-is-file) echo x >"$theme" ;;
     dropin-foreign) printf '[Theme]\nCurrent=foamy-lock\n' >"$dropin" ;;
     dropin-symlink) printf '%s\n' "$marker" >"$root/real-dropin" && ln -s -- "$root/real-dropin" "$dropin" ;;
     # Same size, other content: only the SHA-256 tells.
-    installed-edited) printf 'X' | dd of="$theme/Main.qml" conv=notrunc status=none ;;
+    installed-edited) printf 'X' | dd of="$theme/Scene.qml" conv=notrunc status=none ;;
     installed-added-file) echo x >"$theme/extra.qml" ;;
     installed-added-folder) mkdir -- "$theme/extra" ;;
     # A link to identical content, its target path as long as the file (a
@@ -548,16 +572,16 @@ case_not_ours() {
       stage
       # Restore must not remove our half either when the other is foreign.
       if [[ $name == installed-* || ($name == dropin-* && $mode == restore) ]]; then
-        publish publish "$stage_dir"
+        publish publish-greetd "$stage_dir"
         expect ok
         [[ $name == installed-* ]] || rm -f -- "$dropin"
       fi
       make_foreign "$name"
       before=$(system_state)
       if [[ $mode == publish ]]; then
-        publish publish "$stage_dir"
+        publish publish-greetd "$stage_dir"
       else
-        publish restore
+        publish restore-greetd
       fi
       (expect NOT_OURS) || fail "$name, $mode"
       [[ $(system_state) == "$before" ]] || fail "$name, $mode: changed the system"
@@ -570,13 +594,13 @@ case_not_ours() {
 case_failure_after_swap() {
   new_root middle
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   local before
   before=$(system_state)
   stage '.timeFormat = "12h"'
   chmod 0555 -- "$confd"
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   chmod 0755 -- "$confd"
   expect IO "cannot write"
   [[ $(system_state) == "$before" ]] || fail "the previous theme changed"
@@ -588,12 +612,12 @@ case_failure_after_swap() {
 case_restore_rollback() {
   new_root restore-rollback
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   local before
   before=$(system_state)
   chmod 0555 -- "$themes"
-  publish restore
+  publish restore-greetd
   chmod 0755 -- "$themes"
   expect IO "cannot remove $theme"
   [[ $(system_state) == "$before" ]] || fail "the drop-in or theme changed"
@@ -605,14 +629,14 @@ case_restore_rollback() {
 case_restore_leftover() {
   new_root restore-leftover
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   chmod 0555 -- "$theme/elements"
-  publish restore
+  publish restore-greetd
   expect ok-leftovers
   [[ ! -e $theme && ! -e $dropin ]] || fail "restore left the theme or drop-in in place"
   chmod -R u+w -- "$themes"
-  publish restore
+  publish restore-greetd
   expect ok
   # The half-deleted folder can't be proven ours any more, so it stays,
   # hidden; nothing else is left.
@@ -628,7 +652,7 @@ case_restore_leftover() {
 case_interrupted_recovered() {
   new_root interrupted
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   local first=$stage_hash before
   before=$(system_state)
@@ -636,9 +660,9 @@ case_interrupted_recovered() {
   rm -- "$themes/.foamy-lock.old-aaaaaa/LICENSE"
   mv -T -- "$theme" "$themes/.foamy-lock.new-bbbbbb"
   stage '.timeFormat = "12h"'
-  printf 'x' >>"$stage_dir/Main.qml"
-  publish publish "$stage_dir"
-  expect INVALID_STAGE "Main.qml"
+  printf 'x' >>"$stage_dir/Scene.qml"
+  publish publish-greetd "$stage_dir"
+  expect INVALID_STAGE "Scene.qml"
   # The incomplete copy isn't provably ours: kept, hidden.
   [[ -d $themes/.foamy-lock.old-aaaaaa ]] || fail "removed a folder that isn't provably ours"
   rm -rf -- "$themes/.foamy-lock.old-aaaaaa"
@@ -654,15 +678,15 @@ case_interrupted_recovered() {
 case_deadline() {
   new_root deadline
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   local before start
   before=$(system_state)
   stage '.timeFormat = "12h"'
-  rm -- "$stage_dir/Main.qml"
-  mkfifo -- "$stage_dir/Main.qml"
+  rm -- "$stage_dir/Scene.qml"
+  mkfifo -- "$stage_dir/Scene.qml"
   start=$SECONDS
-  FOAMY_LOCK_PUBLISH_DEADLINE=2 publish publish "$stage_dir"
+  FOAMY_LOCK_PUBLISH_DEADLINE=2 publish publish-greetd "$stage_dir"
   expect TIMEOUT "took too long"
   ((SECONDS - start < 10)) || fail "took $((SECONDS - start)) s"
   [[ $(system_state) == "$before" ]] || fail "the previous theme changed"
@@ -729,13 +753,13 @@ case_term_after_rename() {
       new_root "term-$mode-$point-$before"
       stage
       if [[ $before == installed ]]; then
-        publish publish "$stage_dir"
+        publish publish-greetd "$stage_dir"
         expect ok
         stage '.timeFormat = "12h"'
       fi
       local state
       state=$(system_state)
-      args=("$mode")
+      args=("$mode-greetd")
       [[ $mode == restore ]] || args+=("$stage_dir")
       publish_term_at "$point" "${args[@]}"
       expect TIMEOUT "took too long"
@@ -757,12 +781,12 @@ case_term_after_rename() {
 # it).
 fail_rollback_exchange() {
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   first=$stage_hash
   stage '.timeFormat = "12h"'
   at_pause() { chmod 0555 -- "$themes"; }
-  publish_term_at publish-exchange publish "$stage_dir"
+  publish_term_at publish-exchange publish-greetd "$stage_dir"
   chmod 0755 -- "$themes"
   kept=$(find "$themes" -mindepth 1 -maxdepth 1 -name '.foamy-lock.*' -print -quit)
 }
@@ -791,15 +815,15 @@ case_rescue_kept() {
   fail_rollback_exchange
   [[ -n $kept ]] || fail "no rescue folder"
   stage '.timeFormat = "24h"'
-  printf 'x' >>"$stage_dir/Main.qml"
-  publish publish "$stage_dir"
-  expect INVALID_STAGE "Main.qml"
+  printf 'x' >>"$stage_dir/Scene.qml"
+  publish publish-greetd "$stage_dir"
+  expect INVALID_STAGE "Scene.qml"
   [[ -d $kept ]] || fail "a later run removed the rescue folder"
   jq -e --arg hash "$first" '.hash == $hash' "$kept/manifest.json" >/dev/null \
     || fail "the rescue folder changed"
   rm -rf -- "$theme"
-  publish publish "$stage_dir"
-  expect INVALID_STAGE "Main.qml"
+  publish publish-greetd "$stage_dir"
+  expect INVALID_STAGE "Scene.qml"
   [[ ! -e $kept ]] || fail "the rescue folder wasn't put back"
   jq -e --arg hash "$first" '.state == "installed" and .installed.hash == $hash' <<<"$(status)" >/dev/null \
     || fail "status: $(status)"
@@ -812,11 +836,11 @@ case_rescue_kept() {
 case_restore_rollback_fails() {
   new_root restore-rescue
   stage
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect ok
   local first=$stage_hash kept
   at_pause() { chmod 0555 -- "$themes" "$confd"; }
-  publish_term_at restore-theme restore
+  publish_term_at restore-theme restore-greetd
   chmod 0755 -- "$themes" "$confd"
   expect ROLLBACK_FAILED "took too long"
   kept=$(find "$themes" -mindepth 1 -maxdepth 1 -name '.foamy-lock.*' -print -quit)
@@ -826,18 +850,264 @@ case_restore_rollback_fails() {
     || fail "the error doesn't name the theme: $out"
   [[ ! -e $theme && ! -e $dropin ]] || fail "the theme or drop-in is back"
   stage '.timeFormat = "12h"'
-  printf 'x' >>"$stage_dir/Main.qml"
-  publish publish "$stage_dir"
-  expect INVALID_STAGE "Main.qml"
+  printf 'x' >>"$stage_dir/Scene.qml"
+  publish publish-greetd "$stage_dir"
+  expect INVALID_STAGE "Scene.qml"
   [[ -d $kept ]] || fail "a later run removed the rescue folder"
   jq -e --arg hash "$first" '.hash == $hash' "$kept/manifest.json" >/dev/null || fail "the rescue folder changed"
+}
+
+case_package_compatibility() {
+  new_root compatibility
+  status | jq -e '.supported and .state == "not-installed"' >/dev/null || fail "supported release was not recognized"
+  local name ui=$root/usr/share/omarchy/default/splash/ui
+  while read -r _ name; do
+    mv -- "$ui/$name" "$ui/$name.bak"
+    printf 'package replacement' >"$ui/$name"
+    status | jq -e '.reason == "greetd" and .state == "unavailable"' >/dev/null || fail "accepted changed $name"
+    mv -f -- "$ui/$name.bak" "$ui/$name"
+  done <"$repo/native/upstream.sha256"
+}
+
+case_inactive_greetd() {
+  new_root inactive-greetd
+  stage
+  publish publish-greetd "$stage_dir"
+  expect ok
+  local alias=$root/etc/systemd/system/display-manager.service manager
+  for manager in sddm.service other.service disabled; do
+    rm -f -- "$alias"
+    if [[ $manager != disabled ]]; then
+      ln -s "/usr/lib/systemd/system/$manager" "$alias"
+    fi
+    status | jq -e '.backend == "greetd" and .supported == false and .managed.theme and .managed.dropin' >/dev/null \
+      || fail "Studio lost the removal action with $manager"
+  done
+  publish restore-greetd
+  expect ok
+  [[ ! -e $theme && ! -e $dropin ]] || fail "inactive scene left behind"
+  local legacy=$root/etc/sddm.conf.d/99-zz-foamy-lock.conf
+  mkdir -p -- "${legacy%/*}"
+  printf '%s\n' "$legacy_dropin" >"$legacy"
+  for manager in disabled other.service sddm.service; do
+    rm -f -- "$alias"
+    [[ $manager == disabled ]] || ln -s "/usr/lib/systemd/system/$manager" "$alias"
+    status | jq -e '.state == "unavailable" and .managed.dropin' >/dev/null || fail "lost SDDM drop-in under $manager"
+  done
+  publish restore
+  expect ok
+  status | jq -e '.managed.dropin == false' >/dev/null || fail "removed SDDM drop-in still present"
+}
+
+case_config_compatibility() {
+  new_root configured
+  local config=$root/etc/greetd/config.toml logo=$root/usr/share/omarchy/default/splash/ui/Logo.qml
+  sed -i 's/greeter tester/greeter first.last/' "$config"
+  stage
+  status | jq -e '.supported' >/dev/null || fail "valid dotted account was rejected"
+  publish publish-greetd "$stage_dir"
+  expect ok
+  local parent=${logo%/ui/*}
+  chmod g+w "$parent"
+  status | jq -e '.supported == false and .managed.theme' >/dev/null || fail "offered Copy from a writable package directory"
+  publish publish-greetd "$stage_dir"
+  expect IO
+  chmod g-w "$parent"
+  for name in "$config" "$logo"; do
+    mv "$name" "$name.saved"
+    ln -s "$name.saved" "$name"
+    status | jq -e '.supported == false and .managed.theme' >/dev/null || fail "offered Copy for linked $name"
+    publish publish-greetd "$stage_dir"
+    expect INVALID_REQUEST
+    rm "$name"
+    mv "$name.saved" "$name"
+  done
+}
+
+# Opt-in release check. A source archive or shallow CI checkout may lack
+# these historical Git objects. Each old release stages and publishes its
+# own files, then the current publisher upgrades or restores them.
+case_historical_releases() {
+  local current=$repo current_helper=$helper current_publisher=$publisher rev action original
+  for rev in 8e746eaa3d8c6331922176d10168927580b57bf7 \
+    bc502e3dfe68a2b086ed7bc206d9d0d75897dd0e \
+    5913a077434af323cc99b35408b75262ded3fafe \
+    0edfb92536ede68f920133feaff117b12deeb651; do
+    original=$tmp/release-$rev
+    mkdir -p -- "$original"
+    git -C "$current" archive "$rev" | tar -x -C "$original" || fail "missing release $rev"
+    for action in remove upgrade; do
+      repo=$current
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        [[ $action == remove ]] || continue
+        legacy_root "$rev-$action"
+      else
+        new_root "$rev-$action"
+      fi
+      repo=$original
+      helper=$repo/bin/$(uname -m)/foamy-lock-helper
+      publisher=$repo/sddm/foamy-lock-login-screen
+      stage
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        publish publish "$stage_dir"
+      else
+        publish publish-greetd "$stage_dir"
+      fi
+      expect ok
+      repo=$current
+      helper=$current_helper
+      publisher=$current_publisher
+      if [[ $rev == bc502e3* || $rev == 5913a07* ]]; then
+        local edited sha
+        cp -- "$theme/manifest.json" "$root/original-manifest"
+        for edited in Logo.qml snapshot.json; do
+          cp -- "$theme/$edited" "$root/original-file"
+          printf '\nlocal edit\n' >>"$theme/$edited"
+          sha=$(sha256sum <"$theme/$edited")
+          jq --arg name "$edited" --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/$edited")" \
+            '(.files[] | select(.name == $name)) |= (.sha256 = $sha | .size = $size)' \
+            "$root/original-manifest" >"$theme/manifest.json"
+          if [[ $action == upgrade ]]; then
+            stage
+            publish publish-greetd "$stage_dir"
+          else
+            publish restore-greetd
+          fi
+          expect NOT_OURS
+          [[ -f $dropin && $(sha256sum <"$theme/$edited") == "$sha" ]] || fail "lost local edit in $rev"
+          cp -- "$root/original-file" "$theme/$edited"
+          cp -- "$root/original-manifest" "$theme/manifest.json"
+        done
+      fi
+      if [[ $action == upgrade ]]; then
+        stage
+        publish publish-greetd "$stage_dir"
+        expect ok
+        status | jq -e '.state == "installed"' >/dev/null || fail "upgrade from $rev not confirmed"
+      fi
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        cp -- "$theme/manifest.json" "$root/original-manifest"
+        jq '.hash = ("0" * 64)' "$root/original-manifest" >"$theme/manifest.json"
+        publish restore
+        expect NOT_OURS
+        cp -- "$root/original-manifest" "$theme/manifest.json"
+        printf '[General]\n' >"$theme/theme.conf.user"
+        publish restore
+        expect NOT_OURS
+        [[ -f $theme/theme.conf.user ]] || fail "removed the administrator's SDDM override"
+        rm -- "$theme/theme.conf.user"
+        # An administrator re-indexed a picture this look never included.
+        # Its content and the original stage hash now match the inventory.
+        cp -- "$theme/avatar.png" "$theme/background.png"
+        local sha
+        sha=$(sha256sum <"$theme/background.png")
+        jq --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/background.png")" \
+          '.files |= (.[:1] + [{name:"background.png", size:$size, sha256:$sha}] + .[1:])' \
+          "$root/original-manifest" >"$root/reindexed"
+        sha=$(jq -j '"plugin \(.plugin)\n" + (.files[:-1] | map("\(.name) \(.size) \(.sha256)\n") | join(""))' "$root/reindexed" | sha256sum)
+        jq --arg hash "${sha%% *}" '.hash = $hash' "$root/reindexed" >"$theme/manifest.json"
+        publish restore
+        expect NOT_OURS
+        [[ -f $theme/background.png && -f $dropin ]] || fail "removed the re-indexed administrator picture or drop-in"
+        rm -- "$theme/background.png"
+        cp -- "$root/original-manifest" "$theme/manifest.json"
+        publish restore
+      else
+        publish restore-greetd
+      fi
+      expect ok
+      [[ ! -e $theme && ! -e $dropin ]] || fail "release $rev was not removed"
+    done
+  done
+}
+
+# Opt-in on a noexec TMPDIR, for example a private tmpfs in the test VM.
+case_noexec() {
+  new_root noexec
+  [[ ,$(findmnt -n -o VFS-OPTIONS -T "$themes"), == *,noexec,* ]] || fail "use a noexec TMPDIR"
+  status | jq -e '.state == "unavailable" and .reason == "greetd"' >/dev/null || fail "offered Copy on noexec"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect INVALID_REQUEST
+  [[ ! -e $theme && ! -e $dropin ]] || fail "installed a launcher that cannot run"
+}
+
+case_legacy_theme_restore() {
+  legacy_root legacy-theme
+  hand_stage 'Main.qml=Item {}' 'metadata.desktop=[SddmGreeterTheme]' 'snapshot.json={"version":1}' 'theme.conf=[General]'
+  mkdir -p "$theme"
+  cp -a -- "$stage_dir/." "$theme/"
+  printf '%s\n' "$legacy_dropin" >"$dropin"
+  printf 'edited' >>"$theme/theme.conf"
+  publish restore
+  expect NOT_OURS
+  [[ -f $dropin ]] || fail "removed selection despite edited SDDM theme"
+  cp -- "$stage_dir/theme.conf" "$theme/theme.conf"
+  publish restore
+  expect NOT_OURS
+  [[ -f $theme/theme.conf && -f $dropin ]] || fail "removed a foreign SDDM theme with a self-consistent manifest"
+  # Even genuine old publisher output must contain a released renderer.
+  # This fixture used a minimal Main.qml and a genuine metadata.desktop.
+  cp -a -- "$repo/tests/greeter/legacy-sddm/." "$theme/"
+  publish restore
+  expect NOT_OURS
+  [[ -f $theme/Main.qml && -f $dropin ]] || fail "removed a custom SDDM renderer"
+}
+
+case_indented_config() {
+  new_root indented
+  sed -i 's/^/  /' "$root/etc/greetd/config.toml"
+  status | jq -e '.supported' >/dev/null || fail "status rejected the indented config"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect ok
+}
+
+case_greetd_layout() {
+  new_root greetd
+  local reply
+  reply=$(FOAMY_LOCK_SYSTEM_ROOT=$root "$helper" studio login-screen status)
+  jq -e '.backend == "greetd" and .supported and .state == "not-installed"' <<<"$reply" >/dev/null || fail "the stock greeter cannot be configured: $reply"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect ok
+  local override=$root/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf
+  local scene=$root/var/lib/foamy-lock
+  [[ -f $override && -f $scene/Scene.qml && -f $scene/snapshot.json ]] || fail "missing greetd layout"
+  cmp "$repo/tests/greeter/omarchy-4.6.0/Splash.qml.fixture" "$root/usr/share/omarchy/default/splash/ui/Splash.qml" || fail "packaged view changed"
+  [[ ! -e $root/etc/sddm.conf.d && ! -e $root/usr/share/sddm ]] || fail "modified SDDM"
+  reply=$(FOAMY_LOCK_SYSTEM_ROOT=$root "$helper" studio login-screen status)
+  jq -e --arg hash "$stage_hash" '.state == "installed" and .installed.hash == $hash' <<<"$reply" >/dev/null || fail "staged look not confirmed: $reply"
+  chmod 0644 "$scene/greeter-bin/quickshell"
+  status | jq -e '.state == "broken" and .managed.theme' >/dev/null || fail "non-executable launcher reported installed"
+  chmod 0755 "$scene/greeter-bin/quickshell"
+  # A manifest computed from a different executable scene cannot authorize it.
+  hand_stage 'snapshot.json={"version":1}' 'Scene.qml=changed'
+  publish publish-greetd "$stage_dir"
+  expect INVALID_STAGE "reviewed bundle"
+  jq -e --arg hash "$stage_hash" '.hash == $hash' "$scene/manifest.json" >/dev/null || fail "installer lost the previous scene"
+  # An upgrade invalidates the field geometry contract; removal must still work.
+  truncate -s 65537 "$root/usr/share/omarchy/default/splash/ui/Splash.qml"
+  reply=$(status)
+  jq -e '.backend == "greetd" and (.supported | not) and .state == "broken"' <<<"$reply" >/dev/null || fail "upgrade not detected: $reply"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect INVALID_REQUEST
+  printf 'edited' >>"$override"
+  publish restore-greetd
+  expect NOT_OURS
+  [[ -f $scene/snapshot.json ]] || fail "removed scene after a local edit"
+  truncate -s -6 "$override"
+  publish restore-greetd
+  expect ok
+  [[ ! -e $override && ! -e $scene ]] || fail "restore left the override or scene"
 }
 
 case_untrusted_folder() {
   new_root untrusted
   stage
   chmod 0775 -- "$themes"
-  publish publish "$stage_dir"
+  publish publish-greetd "$stage_dir"
   expect IO "not writable by others"
   [[ ! -e $theme ]] || fail "a theme was published"
 }
@@ -856,7 +1126,7 @@ case_busy() {
       exec {fd}>"${stage_dir%/*}/stage.lock"
     fi
     flock -x "$fd"
-    publish publish "$stage_dir"
+    publish publish-greetd "$stage_dir"
     exec {fd}>&-
     expect BUSY
     [[ $(system_state) == "$before" ]] || fail "$which: changed the system"
@@ -864,7 +1134,7 @@ case_busy() {
   done
 }
 
-cases=(good_publish theme_conf_escapes second_publish_replaces missing_config_folder largest_background
+cases=(package_compatibility config_compatibility legacy_theme_restore inactive_greetd indented_config greetd_layout good_publish sddm_copy_removed second_publish_replaces missing_config_folder largest_background
   leftovers_removed restore restore_without_sddm symlink_same_content symlink_other_content symlink_unreadable file_mismatch
   bad_manifest bad_snapshot bad_arguments not_ours failure_after_swap restore_rollback restore_leftover
   interrupted_recovered deadline term_after_rename rollback_exchange_fails rescue_kept restore_rollback_fails

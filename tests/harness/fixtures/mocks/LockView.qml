@@ -3,6 +3,10 @@
 import QtQuick
 
 Item {
+  objectName: "sessionLockView"
+  property int rejections: 0
+  signal passwordRejected
+  onPasswordRejected: rejections++
   property string backgroundPath: ""
   property int backgroundVersion: 0
   property bool fingerprintConfigured: false

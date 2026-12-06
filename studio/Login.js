@@ -10,8 +10,7 @@
 
 // `status` states (native/src/studio/login_screen/status.rs).
 var STATES = ["unavailable", "not-installed", "installed", "overridden", "broken"]
-// `unavailable`'s reasons. greetd is Omarchy 4.6's login screen, which
-// replaced SDDM: Lock Studio can't copy a look to it.
+// An unavailable greetd report means this greeter cannot accept a copy.
 var REASONS = ["greetd", "not-sddm", "greeter-missing"]
 // The login screen's pictures: at most this size (stage.rs MAX_WIDTH and
 // MAX_HEIGHT).
@@ -113,6 +112,12 @@ function statusReport(exitCode, text) {
     themeDir: shortText(data.themeDir, MAX_PATH_TEXT), autologin: data.autologin, installed: installed,
     managed: { theme: data.managed.theme, dropin: data.managed.dropin }
   }
+  if (data.backend !== undefined || data.supported !== undefined || data.legacySddm !== undefined) {
+    if (data.backend !== "greetd" || typeof data.supported !== "boolean" || typeof data.legacySddm !== "boolean") return bad
+    report.backend = data.backend
+    report.supported = data.supported
+    report.legacySddm = data.legacySddm
+  }
   if (data.state === "unavailable") report.reason = data.reason
   return report
 }
@@ -163,6 +168,12 @@ function stageRequest(input) {
   var look = {}
   for (var key in input.entry) {
     if (LOOK_KEYS.indexOf(key) !== -1) look[key] = input.entry[key]
+  }
+  // At sign-in the user session is unavailable. Copy its reduced-motion choice
+  // into the published look without changing the editable session layout.
+  if (input.reduceMotion === true) {
+    look.layout = Object.assign({}, look.layout)
+    look.layout.password = Object.assign({}, look.layout.password, { shake: false })
   }
   return {
     request: {
@@ -278,7 +289,10 @@ function unchanged(before, code) {
 function sectionState(status, statusError, compareHash) {
   if (statusError) return "error"
   if (!status) return "checking"
-  if (status.state === "unavailable") return status.reason === "greetd" ? "greetd" : "hidden"
+  if (status.state === "unavailable") {
+    if (status.reason === "greetd") return "greetd"
+    return hasManaged(status) ? "legacy" : "hidden"
+  }
   if (status.state !== "installed") return status.state
   if (!compareHash) return "installed"
   return compareHash === status.installed.hash ? "current" : "outdated"
@@ -309,24 +323,33 @@ function hasManaged(status) {
   return !!status && !!status.managed && (status.managed.theme || status.managed.dropin)
 }
 
-// Remove is offered: Foamy's theme is in use or installed, or its files
-// are there although SDDM doesn't use them (another file's `Current` or
-// `ThemeDir`, or greetd in its place). Not while hidden, checking or after
-// a failed check.
-function restoreOffered(sectionState, status) {
-  if (["current", "outdated", "installed", "overridden", "broken"].indexOf(sectionState) !== -1) return true
-  return (sectionState === "not-installed" || sectionState === "greetd") && hasManaged(status)
+// In a greetd report, managed describes greetd and legacySddm inventories
+// the two SDDM files. In an SDDM report, managed describes SDDM instead.
+function restoreFiles(action, status) {
+  if (action === "restore-greetd") return status.backend === "greetd" && hasManaged(status)
+  return action === "restore-sddm" && (status.backend === "greetd" ? status.legacySddm : hasManaged(status))
 }
 
-// After the publisher said ok, `status` must agree: a copy is ours with
-// the staged hash, a restore leaves no Foamy theme in use and none of its
-// files. "done", or "unconfirmed" (the publisher's word alone isn't
-// trusted).
+function restoreOffered(action, sectionState, status) {
+  if (!status || ["hidden", "checking", "error"].indexOf(sectionState) !== -1) return false
+  if (restoreFiles(action, status)) return true
+  // SDDM may select Foamy through another config or theme directory.
+  return action === "restore-sddm" && status.backend !== "greetd"
+    && ["current", "outdated", "installed", "overridden", "broken"].indexOf(sectionState) !== -1
+}
+
 function confirmed(action, status, hash) {
   if (!status || status.ok !== true) return "unconfirmed"
   if (action === "copy")
-    return status.state === "installed" && status.installed.hash === hash ? "done" : "unconfirmed"
-  return (status.state === "not-installed" || status.state === "unavailable") && !hasManaged(status) ? "done" : "unconfirmed"
+    return status.backend === "greetd" && status.state === "installed" && status.installed.hash === hash ? "done" : "unconfirmed"
+  if (restoreFiles(action, status)) return "unconfirmed"
+  // The helper reports greetd while either greetd artifact exists, even
+  // after switching display managers. An SDDM report proves both are gone.
+  if (action === "restore-greetd")
+    return status.backend !== "greetd" || status.state === "not-installed" ? "done" : "unconfirmed"
+  if (action === "restore-sddm" && (status.backend === "greetd" || status.state === "not-installed" || status.state === "unavailable"))
+    return "done"
+  return "unconfirmed"
 }
 
 if (typeof module !== "undefined") module.exports = {

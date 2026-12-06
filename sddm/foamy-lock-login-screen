@@ -2,8 +2,9 @@
 # Foamy Lock's login-screen publisher (docs/plans/lock-login-screen.md,
 # "Parts" item 3 and "Steps 4 and 5 contract"). Lock Studio runs it as the
 # user:
-#   foamy-lock-login-screen publish <staging-folder>
-#   foamy-lock-login-screen restore
+#   foamy-lock-login-screen publish-greetd <staging-folder>
+#   foamy-lock-login-screen restore-greetd
+#   foamy-lock-login-screen restore   (old SDDM installations only)
 # It checks its arguments, then runs one fixed transaction (the function
 # `transaction` below, passed as text) as root through a single pkexec call,
 # as omarchy-plymouth-set does with sudo. The transaction:
@@ -12,10 +13,10 @@
 #     with the invoking user's rights, under that user's stage.lock, into a
 #     new root-owned folder next to the theme; checks manifest.json (schema
 #     version 1, as status.rs reads it), every file's size and SHA-256, and
-#     snapshot.json; writes theme.conf and the installed manifest.json; then
-#     swaps it with /usr/share/sddm/themes/foamy-lock in one exchange
+#     snapshot.json; generates the visual override and its manifest, then
+#     swaps it with /var/lib/foamy-lock in one exchange
 #     (renameat2 RENAME_EXCHANGE, `mv --exchange`), or renames it into place
-#     when there is none, and writes /etc/sddm.conf.d/99-zz-foamy-lock.conf.
+#     when there is none, and selects it in greetd.service.d.
 #     On failure the previous theme folder and drop-in are put back.
 #   restore: moves that drop-in aside, then the theme folder, and deletes
 #     both. If the second move fails, the drop-in goes back.
@@ -42,7 +43,7 @@
 # and 127 are pkexec's own (the prompt was dismissed; not authorized or no
 # polkit agent), with no JSON line. Exit 137: the deadline's SIGKILL
 # (below), with no JSON line.
-# Codes: INVALID_ARGUMENT, INVALID_STAGE, NOT_OURS, BUSY, IO, TIMEOUT,
+# Codes: INVALID_ARGUMENT, INVALID_REQUEST, INVALID_STAGE, NOT_OURS, BUSY, IO, TIMEOUT,
 # INTERNAL, ROLLBACK_FAILED.
 #
 # Deadline: the root side runs under its own `timeout` (120 s, then SIGKILL
@@ -257,6 +258,12 @@ transaction() {
 
   mode=${1-}
   stage=${2-}
+  backend=greetd
+  case $mode in
+    publish-greetd | restore-greetd) mode=${mode%-greetd} ;;
+    restore) backend=sddm ;;
+    *) refuse INVALID_ARGUMENT "expected publish-greetd, restore-greetd or legacy restore" ;;
+  esac
   case $mode in
     publish) (($# == 2)) || refuse INVALID_ARGUMENT "publish takes one staging folder" ;;
     restore) (($# == 1)) || refuse INVALID_ARGUMENT "restore takes no arguments" ;;
@@ -312,6 +319,19 @@ transaction() {
   # The whole drop-in, as it is written and as dropin_ok expects it.
   dropin_text=$(printf '%s\n' "$marker" '[Theme]' 'Current=foamy-lock' 'ThemeDir=/usr/share/sddm/themes' x)
   dropin_text=${dropin_text%x}
+  if [[ $backend == greetd ]]; then
+    themes=$root/var/lib
+    theme=$themes/foamy-lock
+    confd=$root/etc/systemd/system/greetd.service.d
+    dropin=$confd/99-zz-foamy-lock.conf
+    IFS= read -r -d '' dropin_text <<'UNIT' || :
+[Service]
+RuntimeDirectory=foamy-lock-greeter
+RuntimeDirectoryMode=0700
+ExecStart=
+ExecStart=:/usr/bin/sh -c 'if (umask 077; /usr/bin/sed -E "$1" /etc/greetd/config.toml > /run/foamy-lock-greeter/config.toml); then exec /usr/bin/greetd --config /run/foamy-lock-greeter/config.toml; fi; exec /usr/bin/greetd' sh '/^[[:space:]]*\\[default_session\\][[:space:]]*$/,/^[[:space:]]*\\[/s@^([[:space:]]*command = ")(/usr/share/omarchy/default/splash/greeter( [a-zA-Z0-9_][a-zA-Z0-9._-]*[$]?)?"[[:space:]]*)$@\\1/usr/bin/env PATH=/var/lib/foamy-lock/greeter-bin:/usr/local/sbin:/usr/local/bin:/usr/bin \\2@'
+UNIT
+  fi
   max_manifest=65536
   max_file=$((25 * 1024 * 1024))
   max_total=$((64 * 1024 * 1024))
@@ -390,6 +410,20 @@ transaction() {
           end'
   }
 
+  # Only the generated Logo is extra in the installed manifest. Data files
+  # are verified separately against the hashes of the copies on disk.
+  reviewed_renderer() {
+    local skip=$1 digest expected
+    shift
+    digest=$(jq -r --arg skip "$skip" '.files | map(select(.name != $skip and
+      .name != "snapshot.json" and .name != "background.png" and .name != "avatar.png"))
+      | sort_by(.name)[] | "\(.sha256)  \(.name)"' | sha256sum) || return 1
+    for expected in "$@"; do
+      [[ ${digest%% *} != "$expected" ]] || return 0
+    done
+    return 1
+  }
+
   # Whether folder $1 is exactly a theme this publisher wrote: a valid
   # installed manifest.json; every listed file a regular file, with no
   # symlink in any component of its path, of the listed size and SHA-256;
@@ -398,10 +432,30 @@ transaction() {
   theme_ok() {
     local dir=$1 manifest=$1/manifest.json why size sha name actual listed folders entries
     [[ -d $dir && ! -L $dir && $(realpath -e -- "$dir") == "$dir" ]] || return 1
+    local unsafe
+    # Stop before trusting a manifest or traversing a directory another
+    # account can change while the authorized publisher is running.
+    unsafe=$(find "$dir" -xdev \( ! -uid "$owner" -o -perm /022 \) -print -quit) || return 1
+    [[ -z $unsafe ]] || return 1
     [[ -f $manifest && ! -L $manifest ]] || return 1
     (($(stat -c %s -- "$manifest") <= max_manifest)) || return 1
     why=$(manifest_why installed <"$manifest") || return 1
     [[ $why == ok ]] || return 1
+    local receipt=$dir/.foamy-lock-greetd-v1 extra=0
+    if [[ $backend == greetd ]]; then
+      if [[ -e $receipt || -L $receipt ]]; then
+        [[ -f $receipt && ! -L $receipt ]] || return 1
+        cmp -s -- "$receipt" <(sha256sum <"$manifest") || return 1
+        extra=1
+      else
+        # The two published dev builds predate receipts and have distinct renderers.
+        reviewed_renderer Logo.qml a386e639de3ab1109f7d30cc65d4b610cc713b341ff180d1bf047c5e60a78af9 \
+          16eef2e51a1706cb591b2a5ccac5c6eb584f87f0d21fc254a89a28e83002e75d <"$manifest" || return 1
+      fi
+      jq -e '(.files | map(.name)) as $names | (["snapshot.json","Logo.qml"] - $names) == []' "$manifest" >/dev/null || return 1
+    else
+      jq -e '(.files | map(.name)) as $names | (["snapshot.json","Main.qml","metadata.desktop","theme.conf"] - $names) == [] and $names[-1] == "theme.conf"' "$manifest" >/dev/null || return 1
+    fi
     listed=0
     while read -r size sha name; do
       # realpath resolves every symlink on the way, so an unchanged path has
@@ -418,18 +472,72 @@ transaction() {
     folders=$(jq '[.files[].name | split("/") as $p | range(1; $p | length) | $p[:.] | join("/")] | unique | length' <"$manifest") \
       || return 1
     entries=$(find "$dir" -mindepth 1 -printf x | wc -c) || return 1
-    ((entries == 1 + listed + folders))
+    ((entries == 1 + extra + listed + folders)) || return 1
+    # Current greetd installs bind the complete manifest to a receipt. The
+    # older publishers appended one generated file after hashing the stage.
+    ((extra == 0)) || return 0
+    local snapshot restored_hash
+    why=$(jq -c 'del(.files[-1])' "$manifest" | manifest_why staged) || return 1
+    [[ $why == ok ]] || return 1
+    # Staging recorded every optional picture in both inventories.
+    # A re-indexed directory alone cannot establish that Studio copied it.
+    snapshot=$(jq -cse --slurpfile manifest "$manifest" '
+      ($manifest[0].files | map(.name)) as $names
+      | def picture($name): if $names | index($name) then $name else null end;
+      select(length == 1) | .[0]
+      | select(type == "object" and .version == 1 and .files == {
+          background: picture("background.png"), avatar: picture("avatar.png")
+        })' "$dir/snapshot.json") || return 1
+    restored_hash=$(jq -j '"plugin \(.plugin)\n" +
+      (.files[:-1] | map("\(.name) \(.size) \(.sha256)\n") | join(""))' "$manifest" | sha256sum) || return 1
+    [[ ${restored_hash%% *} == "$(jq -r .hash "$manifest")" ]] || return 1
+    if [[ $backend == greetd ]]; then
+      # Both pre-receipt releases generated identical Logo.qml bytes.
+      jq -e '.files[-1] | .name == "Logo.qml" and .sha256 == "546ed4d29b64a0c0b04589a0806bb19a2aa78672c3e398f8046e05cce806c4cc"' "$manifest" >/dev/null
+      return
+    fi
+    # Distinct renderer bundles from the SDDM publisher's introduction
+    # (0efc08d) through its last main release (8e746ea).
+    reviewed_renderer theme.conf \
+      da4621246910c6319cae6fc494626423f4d4dd2845ff5414ef4ac17644884ba3 \
+      11db686d763673651daac2f7a9acb57d493fb80cca415a506f05f297ac3f94ab \
+      1afea7ee48d1c715a8519eb376eb075a8e121802d2654f970c125328cd80b1b8 \
+      98c6050e60c7f5e5758dd40571e3637a772a9b42bbbd1adca8fd3a9a6b1546cf \
+      0472ac05e5f93d2acebca06894356a4e9b822640b0867e0178f95dbf06141abb \
+      05b1dc0601218097bc544b33454fe5558abb5146601a089596ca91889cc54d5b \
+      02d2300df515beb3b173afd20a978fb72a48b240d281b09af8f0b5a68ec71875 \
+      10ac904073aa49c6adccab86536552691913b8707b7c85391a23a2e3074fb66d \
+      446bcc88f71267b36bb15fa95467aa0af5e999b6da2e31baab426aad43578f24 \
+      e8da7d20b05f8b147664bdabb3fa31ff780cad68e324e6a9bdb43cfe37ee626c \
+      4537139b2ad36a5b0f1040bf0e94ca1ade82bac6683d8140909a7691f8377489 \
+      215d60ed7b705d678a3abaa18d2378372ca29371652a787f0f0d4c744c03e083 \
+      585caf9b903ea4fc17c33fdf5d289a44bf2e4e7dd872b653eab22da736822b24 \
+      6f7494db9f4657a2f8d57d4aac4b5e96d742af56a6baea3586361ddb12fd8f28 \
+      78a7810b904322f65ff6e298bd5ec7d040c7d89a0bc0c9fd6afe53f76d33e1ea \
+      d2d0e04cc08b66b46abd3a94a1515f7a5ae5be919b956ea0afe1e920ab4f1d18 \
+      1e6b0cd109259a0e322a16ca3fb296b24c52aa8369b5506ffd9a3452072d00b4 \
+      2244e56e4f33e0f940d8ea500c55afee08f2c26ec8eae51dc27f2b94e04dfee1 \
+      <"$manifest" || return 1
+    snapshot=${snapshot//\\/\\\\}
+    snapshot=${snapshot//\"/\\\"}
+    cmp -s -- "$dir/theme.conf" <(printf '[General]\nsnapshot="%s"\n' "$snapshot") || return 1
   }
 
   # Whether the drop-in is exactly the one this publisher writes. Only call
   # it as a condition.
   dropin_ok() {
-    local path=${1:-$dropin} text
-    [[ -f $path && ! -L $path ]] || return 1
-    (($(stat -c %s -- "$path") == ${#dropin_text})) || return 1
-    # The size matches, so a NUL (which bash drops) makes the text differ.
-    text=$(head -c $((${#dropin_text} + 1)) -- "$path" 2>/dev/null && printf x) || return 1
-    [[ ${text%x} == "$dropin_text" ]]
+    local path=${1:-$dropin}
+    [[ -f $path && ! -L $path && $(stat -c %u -- "$path") == "$owner" ]] || return 1
+    (((8#$(stat -c %a -- "$path") & 8#022) == 0)) || return 1
+    cmp -s -- "$path" <(printf '%s' "$dropin_text") && return 0
+    # Both earlier dev overrides remain removable by their exact installed bytes.
+    [[ $backend == greetd && $(stat -c %s -- "$path") -le 4096 ]] || return 1
+    local digest
+    digest=$(sha256sum <"$path") || return 1
+    case ${digest%% *} in
+      761b6e0c8890ab5255a3d3cfaf42bce7045e9cefe53809695f0134dcd8c77af1 | cea257673e7a94da382c402ec86e81d8908630af902cecd8fbe937cdd5843993) return 0 ;;
+      *) return 1 ;;
+    esac
   }
 
   # Sets theme_present, or refuses with NOT_OURS when the theme folder is
@@ -605,6 +713,24 @@ transaction() {
   context="the staging folder isn't one that studio login-screen stage made for this user"
   [[ $stage =~ ^"$root"/run/user/"$uid"/foamy-lock/login-screen/stage-[a-z0-9]{8}$ ]]
 
+  local ui=$root/usr/share/omarchy/default/splash/ui
+  local unit=$root/etc/systemd/system/display-manager.service
+  local target
+  target=$(readlink -- "$unit") || refuse INVALID_REQUEST "greetd is no longer selected"
+  [[ ${target##*/} == greetd.service ]] || refuse INVALID_REQUEST "greetd is no longer selected"
+  local config=$root/etc/greetd/config.toml
+  [[ -f $config && ! -L $config && $(stat -c %s -- "$config") -le 65536 ]] \
+    || refuse INVALID_REQUEST "Omarchy's greetd configuration is missing"
+  awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+    /^\[/ { section=$0 }
+    section=="[default_session]" && /^command = / { stock=($0 ~ /^command = "\/usr\/share\/omarchy\/default\/splash\/greeter( [a-zA-Z0-9_][a-zA-Z0-9._-]*[$]?)?"$/) }
+    END { exit !stock }' "$config" || refuse INVALID_REQUEST "the selected greetd session is not Omarchy's greeter"
+  trusted_dir "$ui"
+  step_begin
+  new_dir=$(shielded mktemp -d -- "$themes/.foamy-lock.new-XXXXXX") || :
+  step_end
+  [[ -n $new_dir ]]
+
   # The user's stage.lock, held by a process running as the user, so a new
   # `stage` can't remove this folder while it is read. Root never opens the
   # user's lock file itself. The holder prints a line once it has the lock
@@ -629,10 +755,6 @@ transaction() {
 
   code=IO
   context="cannot make a folder in $themes"
-  step_begin
-  new_dir=$(shielded mktemp -d -- "$themes/.foamy-lock.new-XXXXXX") || :
-  step_end
-  [[ -n $new_dir ]]
   # A name no manifest can list (names never start with ".").
   staged_manifest=$new_dir/.manifest.staged
   read_staged manifest.json $((max_manifest + 1)) "$staged_manifest"
@@ -648,6 +770,10 @@ transaction() {
   actual=$(jq -j '"plugin \(.plugin)\n" + (.files | map("\(.name) \(.size) \(.sha256)\n") | join(""))' \
     <"$staged_manifest" | sha256sum)
   [[ ${actual%% *} == "$hash" ]]
+
+  # All executable assets must match the reviewed bundle. The three scene
+  # data files may vary; the manifest alone cannot authorize renderer code.
+  reviewed_renderer "" 49766b931a28bd398a44070c655fb3fd4865f9ff195d8d596f24c6f967c86429 <"$staged_manifest" || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
 
   # Each file at most its listed size plus one byte, read as the user, so
   # the total stays within the 64 MiB the manifest check allowed.
@@ -670,27 +796,71 @@ transaction() {
   context="not every file in manifest.json was copied"
   (($(jq '.files | length' <"$staged_manifest") == copied))
 
-  # theme.conf: the snapshot as one QSettings quoted string, each \ as \\
-  # and each " as \" ("Step 3 contract"), from JSON jq has checked.
   code=INVALID_STAGE
   context="the staging folder's snapshot.json isn't a version-1 snapshot"
   jq -e 'type == "object" and .version == 1' <"$new_dir/snapshot.json" >/dev/null
-  snapshot=$(jq -c . <"$new_dir/snapshot.json")
-  snapshot=${snapshot//\\/\\\\}
-  snapshot=${snapshot//\"/\\\"}
   code=IO
-  context="cannot write the theme's files"
-  printf '[General]\nsnapshot="%s"\n' "$snapshot" >"$new_dir/theme.conf"
-  conf_size=$(stat -c %s -- "$new_dir/theme.conf")
-  conf_sha=$(sha256sum -- "$new_dir/theme.conf")
-  jq -c --argjson size "$conf_size" --arg sha "${conf_sha%% *}" \
-    '.files += [{"name": "theme.conf", "size": $size, "sha256": $sha}]' \
-    <"$staged_manifest" >"$new_dir/manifest.json"
+  context="cannot generate the greeter scene"
+  # Keep a coherent snapshot of the packaged greeter. Verify the bytes in
+  # the private destination before deriving the logo or publishing any QML.
+  # The greeter user's launcher rechecks the package on every login.
+  local stock_name
+  while read -r _ stock_name; do
+    [[ -f $ui/$stock_name && ! -L $ui/$stock_name ]] || refuse INVALID_REQUEST "Omarchy's greeter is missing"
+    head -c 65537 -- "$ui/$stock_name" >"$new_dir/$stock_name"
+  done <"$new_dir/native/upstream.sha256"
+  (cd "$new_dir" && sha256sum --check --status native/upstream.sha256) || refuse INVALID_REQUEST "unsupported Omarchy greeter layout"
+  mv -- "$new_dir/Logo.qml" "$new_dir/.stock-logo"
+  sed -e '$d' -e 's/model: logo.bands/model: scene.activeLayout ? [] : logo.bands/' "$new_dir/.stock-logo" >"$new_dir/Logo.qml"
+  rm -- "$new_dir/.stock-logo"
+  cat >>"$new_dir/Logo.qml" <<'QML'
+  Loader {
+    id: scene
+    parent: logo.parent
+    anchors.fill: parent
+    z: -1
+    enabled: false
+    source: "file:///var/lib/foamy-lock/Scene.qml"
+    readonly property Item stockField: typeof field === "undefined" ? null : field
+    Binding { target: scene.item; property: "layoutIndicator"; when: scene.item !== null; value: typeof layoutIndicator === "undefined" ? null : layoutIndicator }
+    readonly property var layoutRect: status === Loader.Ready && item?.usable ? item.fieldRect : null
+    readonly property bool activeLayout: !!stockField && !!layoutRect
+    visible: activeLayout
+    Binding { target: scene.stockField; property: "x"; when: scene.activeLayout; value: scene.layoutRect?.x ?? 0 }
+    Binding { target: scene.stockField; property: "y"; when: scene.activeLayout; value: scene.layoutRect?.y ?? 0 }
+    Binding { target: scene.stockField; property: "width"; when: scene.activeLayout; value: scene.layoutRect?.width ?? 0 }
+    Binding { target: scene.stockField; property: "height"; when: scene.activeLayout; value: scene.layoutRect?.height ?? 0 }
+  }
+}
+QML
+  # A modified stage can recompute data hashes. Only bounded PNG images
+  # belong in the scene, even when the user bypasses Studio's staging.
+  local picture header width height
+  for picture in "$new_dir/avatar.png" "$new_dir/background.png"; do
+    [[ -f $picture ]] || continue
+    header=$(od -An -v -N16 -tx1 -- "$picture" | tr -d ' \n')
+    [[ $header == 89504e470d0a1a0a0000000d49484452 ]] || refuse INVALID_STAGE "invalid PNG header"
+    read -r width height < <(od -An -v -j16 -N8 --endian=big -tu4 -- "$picture")
+    ((width > 0 && width <= 3840 && height > 0 && height <= 2160)) || refuse INVALID_STAGE "invalid PNG dimensions"
+  done
+  local stock_size actual_hash
+  while read -r _ stock_name; do
+    stock_size=$(stat -c %s -- "$new_dir/$stock_name")
+    actual_hash=$(sha256sum -- "$new_dir/$stock_name")
+    printf '%s %s %s\n' "$stock_size" "${actual_hash%% *}" "$stock_name"
+  done <"$new_dir/native/upstream.sha256" | jq -Rn '[inputs | split(" ") | {size: (.[0] | tonumber), sha256: .[1], name: .[2]}]' >"$new_dir/.stock-files"
+  jq -c --slurpfile stock "$new_dir/.stock-files" '.files += $stock[0]' "$staged_manifest" >"$new_dir/manifest.json"
+  rm -- "$new_dir/.stock-files"
   rm -f -- "$staged_manifest"
   code=INVALID_STAGE
-  context="the staging folder's manifest.json leaves no room for theme.conf (64 KiB)"
+  context="the staging folder's manifest.json leaves no room for Logo.qml (64 KiB)"
   (($(stat -c %s -- "$new_dir/manifest.json") <= max_manifest))
-  # The sddm user reads the theme, and status (as the user) its manifest.
+  # The greeter reads the scene and Studio reads its manifest.
+  # Bind the root-owned installation receipt to all content in the manifest.
+  # A later renderer version can then replace an unchanged older installation.
+  sha256sum <"$new_dir/manifest.json" >"$new_dir/.foamy-lock-greetd-v1"
+  chmod 0755 -- "$new_dir/greeter-bin/quickshell"
+  [[ -x $new_dir/greeter-bin/quickshell ]] || refuse INVALID_REQUEST "the greeter launcher filesystem must permit execution"
   chmod -R u=rwX,go=rX -- "$new_dir"
   sync -f -- "$new_dir/manifest.json"
 
@@ -782,17 +952,17 @@ fi
 # A test root replaces every system path (see the header).
 test_root=${FOAMY_LOCK_PUBLISH_ROOT-}
 case ${1-} in
-  publish)
-    (($# == 2)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish <staging-folder>"
+  publish-greetd)
+    (($# == 2)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish-greetd <staging-folder>"
     # Checked again as root; here it saves a password prompt.
     [[ $2 =~ ^"$test_root"/run/user/"$EUID"/foamy-lock/login-screen/stage-[a-z0-9]{8}$ ]] \
       || fail INVALID_STAGE "the staging folder isn't one that studio login-screen stage made for this user"
     ;;
-  restore)
+  restore | restore-greetd)
     (($# == 1)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen restore"
     ;;
   *)
-    fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish <staging-folder> | restore"
+    fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish-greetd <staging-folder> | restore-greetd | restore"
     ;;
 esac
 

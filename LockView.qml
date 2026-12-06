@@ -41,6 +41,7 @@ LockLayout {
   }
   // Omarchy's animations switch (reduced motion, CPU rendering).
   reduceMotion: Commons.Style.reduceMotion === true
+  motionDuration: FoamyMotion.duration
   onBattery: UPower.onBattery
   // The clock and date read this; the render harness replaces lockClock.date.
   now: lockClock.date

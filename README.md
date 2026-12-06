@@ -271,6 +271,7 @@ optional `scale`, `opacity`, `offset`, `glass`, `screens` and `align` (below the
 | `password.width`, `password.height` | 0.75 to 1.75 (`width`), 0.8 to 1.5 (`height`), in steps of 0.05 | 1 | The field's width and height, as a multiple of its style's own size, on top of `scale`. The text, the arrow and the corners keep their size, and the pill stays round-ended. The field is never wider than the centre column (560 px at 1080p, times `scale`). The `card`'s height is its inner pill's; the greeting keeps its room. |
 | `password.textSize` | 0.75 to 1.25, in steps of 0.05 | 1 | The field's text (the unlock hint and its icon, the placeholder, the checking and failure text, the typed characters, the terminal's prompt, the card's greeting and the notice under the field), as a multiple on top of `scale`. A smaller text lets a long translation of the hint fit on one line. |
 | `password.submit` | `true`, `false` | `true` | `false` leaves out the submit arrow, and in the `box` its segment, so the editor and the hint get the room. Enter still unlocks. The `dots` and `terminal` never draw an arrow. |
+| `password.shake` | `true`, `false` | `true` | Shake the password field briefly on the session lock and the custom sign-in screen when the password is incorrect. Reduced motion keeps the field still. |
 | `password.mask` | `circle` (●), `bullet` (•), `asterisk` (*), `square` (■) | `circle` | The glyph each typed character shows as. |
 | `password.hint` | `normal`, `muted` | `normal` | `muted` draws the unlock hint and its fingerprint icon in the theme's placeholder colour, like the field's other secondary text, instead of the text colour. |
 | `password.textAlign` | `auto`, `start`, `center`, `end` | `auto` | Lines up the text inside the field: the unlock hint, the placeholder, the checking and failure text and the typed characters. `auto` keeps each style's own (the hint centred, at the start in the `terminal`; the typed characters at the start, centred in `dots`). With the others the hint keeps within the editor's insets (wrapping to a second line there if it must) and the `box` keeps it out of the arrow's segment. Start and end mirror in right-to-left languages. The field's position is `align`. |
@@ -502,7 +503,7 @@ every monitor, so a keystroke is never lost.
 the preview overlay with a preset without saving anything. `omarchy-shell lock
 preview` shows your saved look.
 
-Editors use three more calls on the same target: `catalog` (version 6) lists the elements, zones,
+Editors use three more calls on the same target: `catalog` (version 7) lists the elements, zones,
 styles, the element keys with their limits (`elementLimits`: ranges, glass styles, `screens`, the `align` values, and each element's own keys under `options` with their values and defaults, or `min`, `max` and `step` for a number; `elementKeysFor` names every key an element takes), the status items, whether Foamy Weather answers (`weather`), presets (with their thumbnails), background sources (`backgroundSources`, the animations among them in `backgroundAnimations`, the named colours in `backgroundColors`), shapes (`shapeKinds`, `shapeLimits` and `templates`; `backgroundDecor` for older clients), glass tints and the saved look; `previewLook '<json>'` previews an unsaved look;
 `saveLook '<json>'` saves one. Both take the look keys above, validated by the same
 rules; `saveLook` replaces only those keys in the `foamy.lock` entry and writes through
@@ -572,7 +573,7 @@ a warning.
 
 **Element options.** The inspector also sets each element's own keys: the
 password field's **Show the field** (Always, or While typing; each style starts
-from its own), **Typed characters**, **Hint colour**, **Field text** and **Show the arrow**, with
+from its own), **Typed characters**, **Hint colour**, **Field text**, **Show the arrow** and **Shake on wrong password**, with
 its **Width**, **Height** and **Text** sliders under **Size**, the status's items (a checklist: tick what it shows, reorder by
 the grip or with Alt+Up and Alt+Down; a new style starts from its own contents),
 the weather's details and place name (off by default), and the media's
@@ -581,7 +582,8 @@ saved at once through `setCoverArt`, not part of the look or undo) with **Show t
 cover in this look** (`media.artwork`). The canvas shows sample
 volume, Bluetooth, keyboard layout and weather, never yours, and the problem check
 uses the widest samples. When the lock screen can't reach Foamy Weather, the
-Weather row says **Needs Foamy Weather**.
+Weather row says **Needs Foamy Weather**. Select **Wrong password** above the
+canvas to simulate a rejection. Select it again to replay the feedback.
 
 **The background page.** **Source** is **Wallpaper**, **Custom image**, **Solid
 colour** or **Animation**, and what is under it follows the choice: the picture
@@ -679,84 +681,47 @@ the last tip you saw in
 
 Screenshots of the app will follow.
 
-## Login screen (SDDM)
+## Login screen
 
-Lock Studio can copy the lock screen's look to the login screen, the SDDM
-greeter that shows when the computer starts and after you log out. Open
-**Library → Scene → Login screen**. The page is hidden when neither SDDM nor
-greetd is the display manager.
+**Omarchy 4.5 and SDDM.** Lock Studio can remove an existing SDDM copy.
+Copying a new layout requires the Omarchy 4.6 greeter.
 
-**Omarchy 4.6 and greetd.** Omarchy 4.6 replaces SDDM with its own login
-screen, run by greetd: the Omarchy logo and a password field in the
-theme's colours. Lock Studio can't copy a look to it, so under greetd the
-page only says so and offers no **Copy to login screen**. A copy made while
-SDDM was in use stays on the computer after the switch, readable by every
-user; the page then offers **Remove from login screen** for it, which
-removes the two files below and doesn't change the greetd login screen.
+**Omarchy 4.6 and greetd.** In **Library → Scene → Login screen**, choose
+**Copy layout to greetd** to copy the applied layout and pictures. The
+administrator prompt installs them under `/var/lib/foamy-lock`, readable
+by everyone on the machine. Reboot after the first copy. A greetd service
+override under `/etc/systemd/system/greetd.service.d/` reads the stock
+configuration and gives only Omarchy's greeter command a Foamy launcher.
+At each sign-in, the launcher checks the packaged QML against the supported
+version. It opens the custom layout when the files match and the stock
+greeter when they change. Later copies take effect at the next sign-in.
 
-**Copy to login screen** copies the look the lock screen has now, not
-changes you haven't applied. A dialog says what will happen. After **Copy
-to login screen** in the dialog, Omarchy asks for your password, because
-the copy needs administrator (root) permission. Studio then reads SDDM's
-settings again and shows the result; it never assumes success.
+The stock greeter still owns the password field, keyboard selection,
+authentication and session launch. The field uses the Studio layout's
+position and size and Omarchy's input styling. A rejected password keeps the
+red error state and uses the applied look's shake setting. Copy the layout
+again after changing that setting or the session's reduced-motion preference.
+The boot and disk-unlock screens use their ordinary layout.
 
-What is copied:
+Choose **Remove greetd layout** to remove the saved greetd files, then reboot
+to reload the stock service configuration. If an older SDDM copy also exists,
+choose **Remove SDDM theme** to remove it separately. Both removal actions
+remain available after switching display managers.
 
-- the preset, layout, glass and background, the theme's colours, the
-  language and the time format;
-- the background picture (scaled to fit 3840 × 2160, with the look's blur);
-- your profile picture, decoded again from the photo itself. Without a
-  usable photo the login screen shows your initial.
+Studio copies the applied preset, layout, colours, language and time format.
+It can also include a background picture or video still and your profile photo.
+Anyone with access to the computer can see the copied pictures. Media, weather
+and session status are available only after sign-in.
 
-What the login screen doesn't show: media, weather, network and battery
-status, the system panel, fingerprint sign-in and video backgrounds (a
-video shows its still frame). Before login there is no clipboard paste.
+Studio can remove an older SDDM copy, including its drop-in after an upgrade.
+Edited files are preserved. New copies require the supported Omarchy greeter.
 
-**Privacy.** The copied picture, your profile picture and the look are
-installed in `/usr/share/sddm/themes/foamy-lock`, where every user on the
-computer can read them, and they show on the login screen to anyone at the
-computer.
-
-Foamy Lock installs the theme and its SDDM configuration in two places.
-
-- `/usr/share/sddm/themes/foamy-lock`: the theme. It is replaced in one
-  step, so the old one stays until the new one is complete.
-- `/etc/sddm.conf.d/99-zz-foamy-lock.conf`: selects the theme
-  (`Current=foamy-lock`) and SDDM's theme folder
-  (`ThemeDir=/usr/share/sddm/themes`). The name sorts after Omarchy's own
-  files, so it wins over them.
-
-The copy replaces only files it can prove it installed. Anything else with
-those names is left alone, and the copy stops. If another theme was
-selected, the dialog names it.
-
-**Remove from login screen** deletes those two again, under the same
-conditions, and SDDM goes back to the theme its other settings select
-(usually Omarchy's). You see the change the next time the login screen
-shows. After a switch to greetd, Remove can clear the old drop-in even
-when SDDM's theme folder is gone. Copy and Remove use the same lock in
-`/run/foamy-lock-login-screen` so only one can change the files at a time.
-
-**Omarchy's Unlock menu** (Appearance → Unlock) styles the boot screen and
-Omarchy's own login theme. While Foamy Lock's theme is selected, its
-login-screen change doesn't show; the boot screen still changes.
-
-**Autologin.** With autologin on, the login screen shows only after you log
-out; the dialog says so.
-
-**Requirements and limits.**
-
-- SDDM 0.21 with its Qt 6 greeter, and Omarchy's polkit agent
-  (`omarchy.polkit`, enabled by default) for the password prompt. Without
-  an agent the copy reports that permission wasn't granted.
-- If `/etc/sddm.conf` selects another theme, it wins over every file in
-  `/etc/sddm.conf.d`. Studio then says SDDM uses another theme and still
-  offers **Remove from login screen**.
-- A copy that is stopped hard (for example by a power cut) can leave hidden
-  folders in `/usr/share/sddm/themes`. SDDM ignores them; the next copy or
-  removal clears the ones it can prove are its own.
-- To remove it without Studio, as root:
-  `rm -rf /usr/share/sddm/themes/foamy-lock /etc/sddm.conf.d/99-zz-foamy-lock.conf`.
+If the graphical login screen is unavailable, sign in on another TTY
+(Ctrl+Alt+F3). As administrator, move
+`/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf` outside that
+directory, run `systemctl daemon-reload`, and reboot. This restores the
+packaged login configuration and preserves the saved layout and pictures
+in `/var/lib/foamy-lock` for inspection.
 
 ## Fingerprint recovery
 
@@ -1201,8 +1166,8 @@ Omarchy manages the plugin entry in `shell.json`. Packages and data outside
 the plugin directory are retained unless you remove them separately.
 
 If you copied the look to the login screen, remove it first with Lock
-Studio's **Remove from login screen**: removing the plugin leaves the
-login theme in place (see Login screen above).
+Studio’s **Remove greetd layout** or **Remove SDDM theme**. Removing the plugin
+leaves the login layout in place (see Login screen above).
 
 ## License
 

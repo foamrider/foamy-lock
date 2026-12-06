@@ -40,8 +40,8 @@
 //!
 //! **The look, filtered**: `userPreset` goes. In `layout`, `media`,
 //! `status` and `weather` are always `{"hidden": true}` (the greeter has no
-//! player, status services or Foamy Weather); the other elements lose
-//! `screens` (the greeter's outputs differ) and keep the rest. With
+//! player, status services or Foamy Weather); clock, date and calendar keep
+//! their all-screens or primary-screen policy. Other elements use their own focus rules. With
 //! `showsPicture`, the background (or `{}`) becomes `source: "picture"`
 //! without `path`, `motion`, `pauseOnBattery` and `color`; the picture is
 //! the request's `background` file (else `BACKGROUND_MISSING`). Otherwise
@@ -281,7 +281,15 @@ pub fn filter_look(look: &Value, shows_picture: bool) -> Result<Value, String> {
             elements.insert(name.into(), json!({"hidden": true}));
         } else if let Some(Value::Object(item)) = layout.get(name) {
             let mut item = item.clone();
-            item.remove("screens");
+            // "primary" follows the screen with keyboard focus in either session.
+            if !matches!(name, "clock" | "date" | "calendar")
+                || !matches!(
+                    item.get("screens").and_then(Value::as_str),
+                    Some("primary" | "all")
+                )
+            {
+                item.remove("screens");
+            }
             elements.insert(name.into(), Value::Object(item));
         }
     }
@@ -1245,6 +1253,8 @@ mod tests {
         for name in ELEMENTS {
             let expected = if GREETER_HIDDEN.contains(&name) {
                 json!({"hidden": true})
+            } else if matches!(name, "clock" | "date" | "calendar") {
+                item.clone()
             } else {
                 kept.clone()
             };
@@ -1659,7 +1669,7 @@ mod tests {
         assert_eq!(
             snapshot["look"],
             json!({"preset": "foamy", "background": {"source": "picture", "blur": 0.2},
-                   "layout": {"clock": {"scale": 1.5}, "media": {"hidden": true},
+                   "layout": {"clock": {"scale": 1.5, "screens": "primary"}, "media": {"hidden": true},
                               "status": {"hidden": true}, "weather": {"hidden": true}}})
         );
         assert_eq!(snapshot["lockThemed"], json!(["lockBorder", "lockText"]));
