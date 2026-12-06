@@ -698,7 +698,7 @@ UNIT
   # data files may vary; the manifest alone cannot authorize renderer code.
   actual=$(jq -r '.files | map(select(.name != "snapshot.json" and .name != "background.png" and .name != "avatar.png"))
     | sort_by(.name)[] | "\(.sha256)  \(.name)"' <"$staged_manifest" | sha256sum)
-  [[ ${actual%% *} == a386e639de3ab1109f7d30cc65d4b610cc713b341ff180d1bf047c5e60a78af9 ]] || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
+  [[ ${actual%% *} == 16eef2e51a1706cb591b2a5ccac5c6eb584f87f0d21fc254a89a28e83002e75d ]] || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
 
   # Each file at most its listed size plus one byte, read as the user, so
   # the total stays within the 64 MiB the manifest check allowed.

@@ -113,6 +113,13 @@ Item {
     width: clock.width
     textFormat: Text.PlainText
     text: clock.view.userLocale.toString(clock.view.now, clock.twelveHour ? "h:mm AP" : "HH:mm")
+
+    // At large sizes, distance-field rendering breaks the serif numerals' hairlines.
+    Binding on renderType {
+      when: clock.serif
+      value: Text.CurveRendering
+    }
+
     // Shrink to fit only when it doesn't fit at full size (measured once
     // per text and font). Text.Fit lays the line out again on every resize,
     // and with Arabic's AM/PM (a fallback font, right to left) that cost
