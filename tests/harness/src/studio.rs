@@ -233,6 +233,7 @@ case $1:$# in
     rm -rf "$theme"
     mkdir -p "$theme"
     cp -R "$2/." "$theme/"
+    chmod 0755 "$theme/greeter-bin/quickshell"
     cp "@PLUGIN@/native/src/studio/login_screen/greetd.conf" "$dropin"
     echo '{"ok":true}' ;;
   restore:1)
@@ -291,7 +292,7 @@ fn system_tree(base: &Path) -> Result<PathBuf, String> {
         units.join("display-manager.service"),
     )
     .map_err(app::io("display-manager.service"))?;
-    for line in include_str!("../../../sddm/upstream.sha256").lines() {
+    for line in include_str!("../../../native/upstream.sha256").lines() {
         let (_, name) = line.split_once("  ").expect("packaged SHA-256 list");
         let fixture = app::plugin_root()
             .join("tests/greeter/omarchy-4.6.0")

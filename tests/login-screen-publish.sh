@@ -68,7 +68,7 @@ new_root() {
   mkdir -p -- "$themes" "$confd" "$runtime" "$ui" "$root/etc/greetd" "$root/cache"
   while read -r _ name; do
     cp -- "$repo/tests/greeter/omarchy-4.6.0/$name.fixture" "$ui/$name"
-  done <"$repo/sddm/upstream.sha256"
+  done <"$repo/native/upstream.sha256"
   ln -s /usr/lib/systemd/system/greetd.service "$root/etc/systemd/system/display-manager.service"
   printf '%s\n' '[default_session]' 'command = "/usr/share/omarchy/default/splash/greeter tester"' >"$root/etc/greetd/config.toml"
   chmod 0700 -- "$runtime"
@@ -866,7 +866,7 @@ case_package_compatibility() {
     printf 'package replacement' >"$ui/$name"
     status | jq -e '.reason == "greetd" and .state == "unavailable"' >/dev/null || fail "accepted changed $name"
     mv -f -- "$ui/$name.bak" "$ui/$name"
-  done <"$repo/sddm/upstream.sha256"
+  done <"$repo/native/upstream.sha256"
 }
 
 case_inactive_greetd() {
@@ -886,6 +886,17 @@ case_inactive_greetd() {
   publish restore-greetd
   expect ok
   [[ ! -e $theme && ! -e $dropin ]] || fail "inactive scene left behind"
+  local legacy=$root/etc/sddm.conf.d/99-zz-foamy-lock.conf
+  mkdir -p -- "${legacy%/*}"
+  printf '%s\n' "$legacy_dropin" >"$legacy"
+  for manager in disabled other.service sddm.service; do
+    rm -f -- "$alias"
+    [[ $manager == disabled ]] || ln -s "/usr/lib/systemd/system/$manager" "$alias"
+    status | jq -e '.state == "unavailable" and .managed.dropin' >/dev/null || fail "lost SDDM drop-in under $manager"
+  done
+  publish restore
+  expect ok
+  status | jq -e '.managed.dropin == false' >/dev/null || fail "removed SDDM drop-in still present"
 }
 
 case_config_compatibility() {
@@ -896,6 +907,12 @@ case_config_compatibility() {
   status | jq -e '.supported' >/dev/null || fail "valid dotted account was rejected"
   publish publish-greetd "$stage_dir"
   expect ok
+  local parent=${logo%/ui/*}
+  chmod g+w "$parent"
+  status | jq -e '.supported == false and .managed.theme' >/dev/null || fail "offered Copy from a writable package directory"
+  publish publish-greetd "$stage_dir"
+  expect IO
+  chmod g-w "$parent"
   for name in "$config" "$logo"; do
     mv "$name" "$name.saved"
     ln -s "$name.saved" "$name"
@@ -904,6 +921,52 @@ case_config_compatibility() {
     expect INVALID_REQUEST
     rm "$name"
     mv "$name.saved" "$name"
+  done
+}
+
+# Opt-in release check. A source archive or shallow CI checkout may lack
+# these historical Git objects. Each old release stages and publishes its
+# own files, then the current publisher upgrades or restores them.
+case_historical_releases() {
+  local current=$repo current_helper=$helper current_publisher=$publisher rev action original
+  for rev in 8e746eaa3d8c6331922176d10168927580b57bf7 \
+    bc502e3dfe68a2b086ed7bc206d9d0d75897dd0e \
+    5913a077434af323cc99b35408b75262ded3fafe \
+    0edfb92536ede68f920133feaff117b12deeb651; do
+    original=$tmp/release-$rev
+    mkdir -p -- "$original"
+    git -C "$current" archive "$rev" | tar -x -C "$original" || fail "missing release $rev"
+    for action in remove upgrade; do
+      repo=$current
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        [[ $action == remove ]] || continue
+        legacy_root "$rev-$action"
+      else
+        new_root "$rev-$action"
+      fi
+      repo=$original
+      helper=$repo/bin/$(uname -m)/foamy-lock-helper
+      publisher=$repo/sddm/foamy-lock-login-screen
+      stage
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        publish publish "$stage_dir"
+      else
+        publish publish-greetd "$stage_dir"
+      fi
+      expect ok
+      repo=$current
+      helper=$current_helper
+      publisher=$current_publisher
+      if [[ $action == upgrade ]]; then
+        stage
+        publish publish-greetd "$stage_dir"
+        expect ok
+        status | jq -e '.state == "installed"' >/dev/null || fail "upgrade from $rev not confirmed"
+      fi
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then publish restore; else publish restore-greetd; fi
+      expect ok
+      [[ ! -e $theme && ! -e $dropin ]] || fail "release $rev was not removed"
+    done
   done
 }
 
@@ -918,6 +981,24 @@ case_legacy_theme_restore() {
   expect NOT_OURS
   [[ -f $dropin ]] || fail "removed selection despite edited SDDM theme"
   cp -- "$stage_dir/theme.conf" "$theme/theme.conf"
+  publish restore
+  expect NOT_OURS
+  [[ -f $theme/theme.conf && -f $dropin ]] || fail "removed a foreign SDDM theme with a self-consistent manifest"
+  # Install the unchanged output of the historical SDDM publisher.
+  local fixture=$repo/tests/greeter/legacy-sddm
+  cp -a -- "$fixture/." "$theme/"
+  jq '.hash = ("0" * 64)' "$fixture/manifest.json" >"$theme/manifest.json"
+  publish restore
+  expect NOT_OURS
+  printf '[General]\n' >"$theme/theme.conf"
+  local sha
+  sha=$(sha256sum <"$theme/theme.conf")
+  jq --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/theme.conf")" \
+    '(.files[] | select(.name == "theme.conf")) |= (.sha256 = $sha | .size = $size)' \
+    "$fixture/manifest.json" >"$theme/manifest.json"
+  publish restore
+  expect NOT_OURS
+  cp -- "$fixture/theme.conf" "$fixture/manifest.json" "$theme/"
   publish restore
   expect ok
   [[ ! -e $theme && ! -e $dropin ]] || fail "legacy theme or drop-in remains"
@@ -947,6 +1028,9 @@ case_greetd_layout() {
   [[ ! -e $root/etc/sddm.conf.d && ! -e $root/usr/share/sddm ]] || fail "modified SDDM"
   reply=$(FOAMY_LOCK_SYSTEM_ROOT=$root "$helper" studio login-screen status)
   jq -e --arg hash "$stage_hash" '.state == "installed" and .installed.hash == $hash' <<<"$reply" >/dev/null || fail "staged look not confirmed: $reply"
+  chmod 0644 "$scene/greeter-bin/quickshell"
+  status | jq -e '.state == "broken" and .managed.theme' >/dev/null || fail "non-executable launcher reported installed"
+  chmod 0755 "$scene/greeter-bin/quickshell"
   # A manifest computed from a different executable scene cannot authorize it.
   hand_stage 'snapshot.json={"version":1}' 'Scene.qml=changed'
   publish publish-greetd "$stage_dir"

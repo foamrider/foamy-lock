@@ -21,9 +21,8 @@
 //!   alias `systemctl enable` makes), `greeter-missing` when
 //!   `/usr/bin/sddm-greeter-qt6` isn't an executable file. Nothing of
 //!   SDDM's is read, so `theme` is `""`, `themeSetIn` null, `themeDir`
-//!   SDDM's default and `autologin` false. Both `managed` are false, except
-//!   for `greetd`: a copy made while SDDM was in use stays behind when
-//!   greetd takes over, so Studio can offer to remove it.
+//!   SDDM's default and `autologin` false. The fixed SDDM paths are still inventoried
+//!   so Studio can offer to remove an existing copy.
 //! - `not-installed`: no theme folder, and the effective theme isn't ours.
 //! - `installed`: the folder is complete and the effective theme is ours.
 //! - `overridden`: the folder is complete, but SDDM uses another theme.
@@ -70,7 +69,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use foamy_helper::Failure;
@@ -136,14 +135,13 @@ pub fn status(root: &Path) -> Result<Value, Failure> {
         return Ok(report);
     }
     if let Some(reason) = reason {
-        let left = reason == "greetd";
         return Ok(json!({
             "ok": true, "state": "unavailable", "reason": reason,
             "theme": "", "themeSetIn": null, "themeDir": DEFAULT_THEME_DIR,
             "autologin": false, "installed": null,
             "managed": {
-                "theme": left && present(&root.join(MANAGED_THEME))?,
-                "dropin": left && present(&root.join(MANAGED_DROPIN))?,
+                "theme": present(&root.join(MANAGED_THEME))?,
+                "dropin": present(&root.join(MANAGED_DROPIN))?,
             },
         }));
     }
@@ -247,8 +245,22 @@ fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> 
         }
     }
     let ui = root.join("usr/share/omarchy/default/splash/ui");
-    let mut supported = stock;
-    for line in include_str!("../../../../sddm/upstream.sha256").lines() {
+    // Match the publisher's trusted_dir check before Studio offers Copy.
+    let owner = if root == Path::new("/") {
+        0
+    } else {
+        rustix::process::geteuid().as_raw()
+    };
+    let mut supported = stock
+        && ui
+            .ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .all(|dir| {
+                fs::symlink_metadata(dir).is_ok_and(|meta| {
+                    meta.is_dir() && meta.uid() == owner && meta.mode() & 0o022 == 0
+                })
+            });
+    for line in include_str!("../../../upstream.sha256").lines() {
         let (hash, file) = line.split_once("  ").expect("packaged SHA-256 list");
         supported = supported
             && compatible_file(&ui.join(file))?
@@ -258,8 +270,11 @@ fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> 
         return Ok(None);
     }
     let installed_dropin = compatible_file(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
+    let launcher_ready =
+        fs::symlink_metadata(root.join("var/lib/foamy-lock/greeter-bin/quickshell"))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o005 == 0o005);
     let (state, installed) = match folder {
-        Folder::Complete { plugin, hash } if supported && installed_dropin => {
+        Folder::Complete { plugin, hash } if supported && installed_dropin && launcher_ready => {
             ("installed", json!({"plugin": plugin, "hash": hash}))
         }
         Folder::Missing if !dropin_present => ("not-installed", Value::Null),
@@ -1963,14 +1978,14 @@ mod tests {
                 true,
             ),
             (
-                "SDDM isn't in use: not read",
+                "SDDM isn't in use: both files remain removable",
                 |s| {
                     theme(s);
                     dropin(s);
                 },
                 "unavailable",
-                false,
-                false,
+                true,
+                true,
             ),
         ];
         for (name, setup, state, theme, dropin) in cases {

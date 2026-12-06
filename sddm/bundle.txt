@@ -9,7 +9,7 @@
 # The visual scene and per-launch guard for Omarchy's greetd session.
 sddm/LoginScene.qml
 sddm/Scene.qml
-sddm/upstream.sha256
+native/upstream.sha256
 sddm/greeter-bin/quickshell
 sddm/Greeter.js
 

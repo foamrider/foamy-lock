@@ -29,6 +29,8 @@ Column {
     if (login && login.greetd && ["not-installed", "current", "outdated", "installed"].indexOf(loginState) !== -1)
       return FoamyI18n.t("studio.login.greetd." + loginState)
     switch (loginState) {
+    case "legacy":
+      return FoamyI18n.t("studio.login.managed")
     case "checking":
       return FoamyI18n.t("studio.login.state.checking")
     case "error":
@@ -111,7 +113,7 @@ Column {
   // The applied look is copied, never the draft.
   PaneNote {
     objectName: "studioLoginUnapplied"
-    text: section.app && section.app.unapplied && ["checking", "error", "greetd", "hidden"].indexOf(section.loginState) === -1 ? FoamyI18n.t("studio.login.unapplied") : ""
+    text: section.login && section.login.supportsCopy && section.app && section.app.unapplied && ["checking", "error", "greetd", "hidden"].indexOf(section.loginState) === -1 ? FoamyI18n.t("studio.login.unapplied") : ""
   }
   // Copy needs a readable lock configuration.
   PaneNote {

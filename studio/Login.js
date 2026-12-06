@@ -283,7 +283,10 @@ function unchanged(before, code) {
 function sectionState(status, statusError, compareHash) {
   if (statusError) return "error"
   if (!status) return "checking"
-  if (status.state === "unavailable") return status.reason === "greetd" ? "greetd" : "hidden"
+  if (status.state === "unavailable") {
+    if (status.reason === "greetd") return "greetd"
+    return hasManaged(status) ? "legacy" : "hidden"
+  }
   if (status.state !== "installed") return status.state
   if (!compareHash) return "installed"
   return compareHash === status.installed.hash ? "current" : "outdated"
@@ -338,7 +341,7 @@ function confirmed(action, status, hash) {
   // after switching display managers. An SDDM report proves both are gone.
   if (action === "restore-greetd")
     return status.backend !== "greetd" || status.state === "not-installed" ? "done" : "unconfirmed"
-  if (action === "restore-sddm" && (status.backend === "greetd" || status.state === "not-installed" || status.reason === "greetd"))
+  if (action === "restore-sddm" && (status.backend === "greetd" || status.state === "not-installed" || status.state === "unavailable"))
     return "done"
   return "unconfirmed"
 }

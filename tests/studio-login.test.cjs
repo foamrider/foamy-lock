@@ -97,6 +97,7 @@ test('the section state follows status and the compared hash', () => {
     [null, '', '', 'checking'], [null, 'IO', '', 'error'], [installed, 'IO', HASH, 'error'],
     [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'not-sddm' }))), '', '', 'hidden'],
     [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greeter-missing' }))), '', '', 'hidden'],
+    [status({ state: 'unavailable', reason: 'not-sddm', managed: { theme: false, dropin: true } }), '', '', 'legacy'],
     // Omarchy 4.6's greetd login screen: the page says why nothing is copied.
     [Login.statusReport(0, line(status({ state: 'unavailable', reason: 'greetd' }))), '', '', 'greetd'],
     [Login.statusReport(0, line(status())), '', '', 'not-installed'],
@@ -331,8 +332,7 @@ test('the publisher\'s ok counts only when status agrees', () => {
     ['restore-greetd', installed, 'done'],
     ['restore-greetd', status({ state: 'unavailable', reason: 'not-sddm' }), 'done'],
     ['restore-greetd', status({ backend: 'greetd', supported: true, legacySddm: true }), 'done'],
-    // With no manager this reply does not inventory SDDM files.
-    ['restore-sddm', status({ state: 'unavailable', reason: 'not-sddm' }), 'unconfirmed'],
+    ['restore-sddm', status({ state: 'unavailable', reason: 'not-sddm' }), 'done'],
     ['restore-sddm', status({ state: 'unavailable', reason: 'greetd' }), 'done']
   ]
   for (const managed of [{ theme: true, dropin: false }, { theme: false, dropin: true }]) {
