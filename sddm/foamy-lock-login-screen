@@ -2,8 +2,9 @@
 # Foamy Lock's login-screen publisher (docs/plans/lock-login-screen.md,
 # "Parts" item 3 and "Steps 4 and 5 contract"). Lock Studio runs it as the
 # user:
-#   foamy-lock-login-screen publish <staging-folder>
-#   foamy-lock-login-screen restore
+#   foamy-lock-login-screen publish-greetd <staging-folder>
+#   foamy-lock-login-screen restore-greetd
+#   foamy-lock-login-screen restore   (old SDDM installations only)
 # It checks its arguments, then runs one fixed transaction (the function
 # `transaction` below, passed as text) as root through a single pkexec call,
 # as omarchy-plymouth-set does with sudo. The transaction:
@@ -12,10 +13,10 @@
 #     with the invoking user's rights, under that user's stage.lock, into a
 #     new root-owned folder next to the theme; checks manifest.json (schema
 #     version 1, as status.rs reads it), every file's size and SHA-256, and
-#     snapshot.json; writes theme.conf and the installed manifest.json; then
-#     swaps it with /usr/share/sddm/themes/foamy-lock in one exchange
+#     snapshot.json; generates the visual override and its manifest, then
+#     swaps it with /var/lib/foamy-lock in one exchange
 #     (renameat2 RENAME_EXCHANGE, `mv --exchange`), or renames it into place
-#     when there is none, and writes /etc/sddm.conf.d/99-zz-foamy-lock.conf.
+#     when there is none, and selects it in greetd.service.d.
 #     On failure the previous theme folder and drop-in are put back.
 #   restore: moves that drop-in aside, then the theme folder, and deletes
 #     both. If the second move fails, the drop-in goes back.
@@ -257,6 +258,12 @@ transaction() {
 
   mode=${1-}
   stage=${2-}
+  backend=greetd
+  case $mode in
+    publish-greetd | restore-greetd) mode=${mode%-greetd} ;;
+    restore) backend=sddm ;;
+    *) refuse INVALID_ARGUMENT "expected publish-greetd, restore-greetd or legacy restore" ;;
+  esac
   case $mode in
     publish) (($# == 2)) || refuse INVALID_ARGUMENT "publish takes one staging folder" ;;
     restore) (($# == 1)) || refuse INVALID_ARGUMENT "restore takes no arguments" ;;
@@ -312,6 +319,21 @@ transaction() {
   # The whole drop-in, as it is written and as dropin_ok expects it.
   dropin_text=$(printf '%s\n' "$marker" '[Theme]' 'Current=foamy-lock' 'ThemeDir=/usr/share/sddm/themes' x)
   dropin_text=${dropin_text%x}
+  if [[ $backend == greetd ]]; then
+    themes=$root/var/lib
+    theme=$themes/foamy-lock
+    confd=$root/etc/systemd/system/greetd.service.d
+    dropin=$confd/99-zz-foamy-lock.conf
+    # Each start checks the packaged components before mounting our visual override.
+    # A failed check leaves the optional source absent and greetd starts normally.
+    IFS= read -r -d '' dropin_text <<'UNIT' || :
+[Service]
+RuntimeDirectory=foamy-lock-greeter
+ExecStartPre=-/usr/bin/rm -f /run/foamy-lock-greeter/Logo.qml
+ExecStartPre=-/usr/bin/sh -c 'cd /usr/share/omarchy/default/splash/ui && /usr/bin/sha256sum --check --status /var/lib/foamy-lock/upstream.sha256 && /usr/bin/ln -s /var/lib/foamy-lock/Logo.qml /run/foamy-lock-greeter/Logo.qml'
+BindReadOnlyPaths=-/run/foamy-lock-greeter/Logo.qml:/usr/share/omarchy/default/splash/ui/Logo.qml
+UNIT
+  fi
   max_manifest=65536
   max_file=$((25 * 1024 * 1024))
   max_total=$((64 * 1024 * 1024))
@@ -605,6 +627,29 @@ transaction() {
   context="the staging folder isn't one that studio login-screen stage made for this user"
   [[ $stage =~ ^"$root"/run/user/"$uid"/foamy-lock/login-screen/stage-[a-z0-9]{8}$ ]]
 
+  local ui=$root/usr/share/omarchy/default/splash/ui
+  local unit=$root/etc/systemd/system/display-manager.service
+  local target
+  target=$(readlink -- "$unit") || refuse INVALID_REQUEST "greetd is no longer selected"
+  [[ ${target##*/} == greetd.service ]] || refuse INVALID_REQUEST "greetd is no longer selected"
+  local config=$root/etc/greetd/config.toml
+  [[ -f $config && ! -L $config && $(stat -c %s -- "$config") -le 65536 ]] \
+    || refuse INVALID_REQUEST "Omarchy's greetd configuration is missing"
+  awk '/^\[/ { section=$0 }
+    section=="[default_session]" && /^command = / { stock=($0 ~ /^command = "\/usr\/share\/omarchy\/default\/splash\/greeter( [a-zA-Z0-9_$-]+)?"$/) }
+    END { exit !stock }' "$config" || refuse INVALID_REQUEST "the selected greetd session is not Omarchy's greeter"
+  trusted_dir "$ui"
+  [[ -f $ui/Logo.qml && ! -L $ui/Logo.qml && -f $ui/Splash.qml && ! -L $ui/Splash.qml ]] \
+    || refuse INVALID_REQUEST "Omarchy's greeter is missing"
+  # The field placement below depends on Omarchy 4.6's visual component.
+  # Other versions can still remove the override.
+  actual=$(sha256sum -- "$ui/Splash.qml")
+  [[ ${actual%% *} == f11d37eea0fecc36b53fc2ab4027c4f8af7bc993da154e7efc78256dafe21647 ]] \
+    || refuse INVALID_REQUEST "unsupported Omarchy greeter layout"
+  actual=$(sha256sum -- "$ui/Logo.qml")
+  [[ ${actual%% *} == 7b3ff249b9742fa39a4ba286e19acaf524efa64af420d437ba7ac9bb6054e4f7 ]] \
+    || refuse INVALID_REQUEST "unsupported Omarchy logo"
+
   # The user's stage.lock, held by a process running as the user, so a new
   # `stage` can't remove this folder while it is read. Root never opens the
   # user's lock file itself. The holder prints a line once it has the lock
@@ -649,6 +694,12 @@ transaction() {
     <"$staged_manifest" | sha256sum)
   [[ ${actual%% *} == "$hash" ]]
 
+  # All executable assets must match the reviewed bundle. The three scene
+  # data files may vary; the manifest alone cannot authorize renderer code.
+  actual=$(jq -r '.files | map(select(.name != "snapshot.json" and .name != "background.png" and .name != "avatar.png"))
+    | sort_by(.name)[] | "\(.sha256)  \(.name)"' <"$staged_manifest" | sha256sum)
+  [[ ${actual%% *} == a386e639de3ab1109f7d30cc65d4b610cc713b341ff180d1bf047c5e60a78af9 ]] || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
+
   # Each file at most its listed size plus one byte, read as the user, so
   # the total stays within the 64 MiB the manifest check allowed.
   copied=0
@@ -670,27 +721,52 @@ transaction() {
   context="not every file in manifest.json was copied"
   (($(jq '.files | length' <"$staged_manifest") == copied))
 
-  # theme.conf: the snapshot as one QSettings quoted string, each \ as \\
-  # and each " as \" ("Step 3 contract"), from JSON jq has checked.
   code=INVALID_STAGE
   context="the staging folder's snapshot.json isn't a version-1 snapshot"
   jq -e 'type == "object" and .version == 1' <"$new_dir/snapshot.json" >/dev/null
-  snapshot=$(jq -c . <"$new_dir/snapshot.json")
-  snapshot=${snapshot//\\/\\\\}
-  snapshot=${snapshot//\"/\\\"}
   code=IO
-  context="cannot write the theme's files"
-  printf '[General]\nsnapshot="%s"\n' "$snapshot" >"$new_dir/theme.conf"
-  conf_size=$(stat -c %s -- "$new_dir/theme.conf")
-  conf_sha=$(sha256sum -- "$new_dir/theme.conf")
-  jq -c --argjson size "$conf_size" --arg sha "${conf_sha%% *}" \
-    '.files += [{"name": "theme.conf", "size": $size, "sha256": $sha}]' \
-    <"$staged_manifest" >"$new_dir/manifest.json"
+  context="cannot generate the greeter scene"
+  # Mount only the wordmark. The stock greeter retains the keyboard,
+  # password field, focus, retries, layout switcher and session launch.
+  sed -e '$d' -e 's/model: logo.bands/model: scene.activeLayout ? [] : logo.bands/' "$ui/Logo.qml" >"$new_dir/Logo.qml"
+  cat >>"$new_dir/Logo.qml" <<'QML'
+  Loader {
+    id: scene
+    parent: logo.parent
+    anchors.fill: parent
+    z: -1
+    enabled: false
+    source: "file:///var/lib/foamy-lock/Scene.qml"
+    readonly property Item stockField: typeof field === "undefined" ? null : field
+    readonly property bool activeLayout: !!stockField && status === Loader.Ready && item.usable
+    visible: activeLayout
+    Binding { target: scene.stockField; property: "x"; when: scene.activeLayout; value: scene.activeLayout ? scene.item.fieldRect.x : 0 }
+    Binding { target: scene.stockField; property: "y"; when: scene.activeLayout; value: scene.activeLayout ? scene.item.fieldRect.y : 0 }
+    Binding { target: scene.stockField; property: "width"; when: scene.activeLayout; value: scene.activeLayout ? scene.item.fieldRect.width : 0 }
+    Binding { target: scene.stockField; property: "height"; when: scene.activeLayout; value: scene.activeLayout ? scene.item.fieldRect.height : 0 }
+  }
+}
+QML
+  # A modified stage can recompute data hashes. Only bounded PNG images
+  # belong in the scene, even when the user bypasses Studio's staging.
+  local picture header width height
+  for picture in "$new_dir/avatar.png" "$new_dir/background.png"; do
+    [[ -f $picture ]] || continue
+    header=$(od -An -v -N16 -tx1 -- "$picture" | tr -d ' \n')
+    [[ $header == 89504e470d0a1a0a0000000d49484452 ]] || refuse INVALID_STAGE "invalid PNG header"
+    read -r width height < <(od -An -v -j16 -N8 --endian=big -tu4 -- "$picture")
+    ((width > 0 && width <= 3840 && height > 0 && height <= 2160)) || refuse INVALID_STAGE "invalid PNG dimensions"
+  done
+  local logo_size logo_sha
+  logo_size=$(stat -c %s -- "$new_dir/Logo.qml")
+  logo_sha=$(sha256sum -- "$new_dir/Logo.qml")
+  jq -c --argjson size "$logo_size" --arg sha "${logo_sha%% *}" \
+    '.files += [{name: "Logo.qml", size: $size, sha256: $sha}]' <"$staged_manifest" >"$new_dir/manifest.json"
   rm -f -- "$staged_manifest"
   code=INVALID_STAGE
-  context="the staging folder's manifest.json leaves no room for theme.conf (64 KiB)"
+  context="the staging folder's manifest.json leaves no room for Logo.qml (64 KiB)"
   (($(stat -c %s -- "$new_dir/manifest.json") <= max_manifest))
-  # The sddm user reads the theme, and status (as the user) its manifest.
+  # The greeter reads the scene and Studio reads its manifest.
   chmod -R u=rwX,go=rX -- "$new_dir"
   sync -f -- "$new_dir/manifest.json"
 
@@ -782,17 +858,17 @@ fi
 # A test root replaces every system path (see the header).
 test_root=${FOAMY_LOCK_PUBLISH_ROOT-}
 case ${1-} in
-  publish)
-    (($# == 2)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish <staging-folder>"
+  publish-greetd)
+    (($# == 2)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish-greetd <staging-folder>"
     # Checked again as root; here it saves a password prompt.
     [[ $2 =~ ^"$test_root"/run/user/"$EUID"/foamy-lock/login-screen/stage-[a-z0-9]{8}$ ]] \
       || fail INVALID_STAGE "the staging folder isn't one that studio login-screen stage made for this user"
     ;;
-  restore)
+  restore | restore-greetd)
     (($# == 1)) || fail INVALID_ARGUMENT "usage: foamy-lock-login-screen restore"
     ;;
   *)
-    fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish <staging-folder> | restore"
+    fail INVALID_ARGUMENT "usage: foamy-lock-login-screen publish-greetd <staging-folder> | restore"
     ;;
 esac
 

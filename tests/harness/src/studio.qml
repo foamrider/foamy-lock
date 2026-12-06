@@ -493,7 +493,7 @@ Item {
     return Number(readFile(fake + "/status-count").trim()) || 0
   }
   function installedNames() {
-    return JSON.parse(readFile(systemRoot + "/usr/share/sddm/themes/foamy-lock/manifest.json")).files.map(function (f) {
+    return JSON.parse(readFile(systemRoot + "/var/lib/foamy-lock/manifest.json")).files.map(function (f) {
       return f.name
     })
   }
@@ -545,6 +545,7 @@ Item {
   function confirmLogin(action, mode, next) {
     setPublish(mode)
     var calls = publishCalls().length
+    var command = action === "copy" ? "publish-greetd" : login.restoreBackend === "greetd" ? "restore-greetd" : "restore"
     studio.askLogin(action)
     expect(studio.loginAsked === action && find(studio, "studioLoginDialog").visible, action + " asked: " + studio.loginAsked)
     find(studio, "studioLoginConfirm").clicked()
@@ -555,7 +556,7 @@ Item {
       // Cancel and permission go through the publisher too: one call each.
       var made = publishCalls()
       if (login.result.before !== true)
-        expect(made.length === calls + 1 && made[made.length - 1].split(" ")[0] === (action === "copy" ? "publish" : "restore"), "publisher calls " + json(made))
+        expect(made.length === calls + 1 && made[made.length - 1].split(" ")[0] === command, "publisher calls " + json(made))
       next(made)
     }, 40000)
   }
@@ -615,7 +616,7 @@ Item {
 
   function loginSteps() {
     var theme = function () {
-      return systemRoot + "/usr/share/sddm/themes/foamy-lock"
+      return systemRoot + "/var/lib/foamy-lock"
     }
     var foamyCopy = FoamyI18n.t("studio.login.copy")
     return [
@@ -629,7 +630,7 @@ Item {
           waitFor(function () {
             return loginIdle() && login.status !== null
           }, "the first check", function () {
-            expect(login.sectionState === "not-installed" && login.status.theme === "omarchy" && login.status.themeSetIn === "/etc/sddm.conf.d/10-theme.conf" && login.status.autologin === true, "status " + json(login.status))
+            expect(login.sectionState === "not-installed" && login.greetd && login.status.supported && login.status.autologin === true, "status " + json(login.status))
             login.helper = fake + "/login-helper"
             login.publisher = fake + "/foamy-lock-login-screen"
             setLoginMode("real")
@@ -639,7 +640,7 @@ Item {
             expect(studio.page === "login" && studio.scenePage.loginSection.visible, "the login page")
             var copy = loginButton("studioLoginCopy")
             expect(copy.visible && copy.enabled && copy.text === foamyCopy && !loginButton("studioLoginRestore").visible, "Copy only")
-            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.not-installed"), "state text " + loginText("studioLoginState"))
+            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.greetd.not-installed"), "state text " + loginText("studioLoginState"))
             expect(loginText("studioLoginUnapplied") === "", "nothing unapplied")
             captureSizes("studio-login", next)
           })
@@ -656,7 +657,7 @@ Item {
           expect(dialog.visible && studio.questionOpen && dialog.title === foamyCopy, "the dialog")
           expect(find(studio, "studioLoginCancel").activeFocus, "Cancel has the keys")
           var body = dialog.body
-          var parts = [FoamyI18n.t("studio.login.ask.copy.intro"), FoamyI18n.t("studio.login.ask.copy.steps"), FoamyI18n.t("studio.login.ask.copy.replacesIn", ["omarchy", "/etc/sddm.conf.d/10-theme.conf"]), FoamyI18n.t("studio.login.ask.copy.leftOut", ["media", "status", "fingerprint"].map(function (k) {
+          var parts = [FoamyI18n.t("studio.login.greetd.copy"), FoamyI18n.t("studio.login.ask.copy.leftOut", ["media", "status", "fingerprint"].map(function (k) {
               return FoamyI18n.t("studio.login.leftOut." + k)
             }).join(", ")), FoamyI18n.t("studio.login.ask.root"), FoamyI18n.t("studio.login.ask.autologin")]
           expect(body === parts.join("\n\n"), "the copy dialog's text:\n" + body)
@@ -683,7 +684,7 @@ Item {
               capture("studio-login-copy-dialog-long", function () {
                 // Shorter than the dialog (as with large text): the body
                 // scrolls, the title and the buttons stay in the window.
-                windowSize(1100, 400, function () {
+                windowSize(800, 265, function () {
                   var bottom = confirm.mapToItem(studio, 0, confirm.height).y
                   var flick = find(dialog, "studioQuestionBody")
                   var heading = find(dialog, "studioQuestionTitle")
@@ -750,16 +751,16 @@ Item {
         wait: 0,
         run: function (next) {
           confirmLogin("copy", "ok", function () {
-            expectResult("done", "", FoamyI18n.t("studio.login.result.copy.done"))
+            expectResult("done", "", FoamyI18n.t("studio.login.greetd.current"))
             expect(login.sectionState === "current" && login.status.installed.hash === login.compareHash, "current: " + login.sectionState + " " + json(login.status))
             expect(!loginButton("studioLoginCopy").enabled && loginButton("studioLoginRestore").visible && loginButton("studioLoginRestore").enabled, "Copy disabled, Restore offered")
-            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.current"), "matches")
+            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.greetd.current"), "matches")
             // What reached the tree: the snapshot, the pictures and the bundle.
             var manifest = JSON.parse(readFile(theme() + "/manifest.json"))
             var names = manifest.files.map(function (f) {
               return f.name
             })
-            expect(names[0] === "snapshot.json" && names[1] === "background.png" && names[2] === "avatar.png" && names.indexOf("Main.qml") !== -1, "files " + names.slice(0, 5))
+            expect(names[0] === "snapshot.json" && names[1] === "background.png" && names[2] === "avatar.png" && names.indexOf("Scene.qml") !== -1, "files " + names.slice(0, 5))
             var snapshot = JSON.parse(readFile(theme() + "/snapshot.json"))
             expect(snapshot.look.background.source === "picture" && snapshot.look.background.path === undefined && snapshot.timeFormat === "12h" && snapshot.language === FoamyI18n.language && snapshot.files.avatar === "avatar.png" && snapshot.look.layout.media.hidden === true, "snapshot " + json(snapshot).slice(0, 400))
             expect(readFile(fake + "/pkexec-calls") === "", "pkexec never ran")
@@ -877,7 +878,7 @@ Item {
             }, function () {
               expect(lockStatusCalls() > asked, "the lock was asked again")
               confirmLogin("copy", "ok", function () {
-                expectResult("done", "", FoamyI18n.t("studio.login.result.copy.done"))
+                expectResult("done", "", FoamyI18n.t("studio.login.greetd.current"))
                 var snapshot = JSON.parse(readFile(theme() + "/snapshot.json"))
                 expect(snapshot.files.avatar === null && installedNames().indexOf("avatar.png") === -1, "no avatar: " + json(snapshot.files) + " " + installedNames().slice(0, 4))
                 expect(login.sectionState === "current", "matches without it")
@@ -889,7 +890,7 @@ Item {
                     return loginIdle() && login.sectionState === "outdated"
                   }, "out of date with the avatar back", function () {
                     confirmLogin("copy", "ok", function () {
-                      expectResult("done", "", FoamyI18n.t("studio.login.result.copy.done"))
+                      expectResult("done", "", FoamyI18n.t("studio.login.greetd.current"))
                       var again = JSON.parse(readFile(theme() + "/snapshot.json"))
                       expect(again.files.avatar === "avatar.png" && installedNames().indexOf("avatar.png") !== -1, "the avatar copied: " + json(again.files))
                       next()
@@ -944,7 +945,7 @@ Item {
               return loginIdle() && login.sectionState === "outdated"
             }, "out of date with the picture look", function () {
               confirmLogin("copy", "ok", function () {
-                expectResult("done", "", FoamyI18n.t("studio.login.result.copy.done"))
+                expectResult("done", "", FoamyI18n.t("studio.login.greetd.current"))
                 sh('cp "$1" "$3/picture.before"; cp "$2" "$1.new"; mv "$1.new" "$1"', [picture, login.lockAvatar, fake], function () {
                   waitFor(function () {
                     return loginIdle() && login.sectionState === "outdated"
@@ -980,28 +981,39 @@ Item {
             return "out of date: " + login.sectionState + " " + login.compareError
           }, function () {
             expect(loginButton("studioLoginCopy").enabled && loginButton("studioLoginRestore").enabled, "both buttons")
-            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.outdated"), "an older look")
+            expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.greetd.outdated"), "an older look")
             capture("studio-login-outdated", next)
           }, 30000)
         }
       },
       {
-        name: "login: another theme selected after ours",
+        name: "login: changed upstream layout disables Copy and leaves removal available",
         wait: 0,
         run: function (next) {
-          sh('printf "[Theme]\\nCurrent=miriam-lock\\n" > "$1/etc/sddm.conf"', [systemRoot], function () {
+          var splash = systemRoot + "/usr/share/omarchy/default/splash/ui/Splash.qml";
+          sh('cp "$1" "$1.stock"; echo "// Updated" >> "$1"', [splash], function () {
             login.refresh()
             waitFor(function () {
-              return loginIdle() && login.sectionState === "overridden"
-            }, "overridden", function () {
-              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.overriddenIn", ["miriam-lock", "/etc/sddm.conf"]), "names the theme and file: " + loginText("studioLoginState"))
-              expect(loginButton("studioLoginCopy").enabled && loginButton("studioLoginRestore").enabled, "both buttons")
-              studio.askLogin("copy")
-              expect(find(studio, "studioLoginDialog").body.indexOf(FoamyI18n.t("studio.login.ask.copy.replacesIn", ["miriam-lock", "/etc/sddm.conf"])) !== -1, "the dialog names what it replaces")
-              studio.answerLogin(false)
-              capture("studio-login-overridden", function () {
-                sh('rm "$1/etc/sddm.conf"', [systemRoot], next)
-              })
+              return loginIdle() && login.sectionState === "broken"
+            }, "upstream layout changed", function () {
+              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.greetd.unsupported") && !loginButton("studioLoginCopy").visible && login.canRestore, "stock layout and removal available")
+              sh('mv "$1.stock" "$1"', [splash], next)
+            })
+          })
+        }
+      },
+      {
+        name: "login: a modified service drop-in is reported",
+        wait: 0,
+        run: function (next) {
+          var dropin = systemRoot + "/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf";
+          sh('cp "$1" "$1.before"; echo "# custom" >> "$1"', [dropin], function () {
+            login.refresh()
+            waitFor(function () {
+              return loginIdle() && login.sectionState === "broken"
+            }, "changed service override", function () {
+              expect(loginButton("studioLoginRestore").enabled, "the modified override is visible")
+              sh('mv "$1.before" "$1"', [dropin], next)
             })
           })
         }
@@ -1035,7 +1047,7 @@ Item {
             restore.forceActiveFocus(Qt.TabFocusReason)
             restore.clicked()
             var dialog = find(studio, "studioLoginDialog")
-            expect(dialog.visible && dialog.title === FoamyI18n.t("studio.login.ask.restore.title") && dialog.body === FoamyI18n.t("studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root"), "the restore dialog")
+            expect(dialog.visible && dialog.title === FoamyI18n.t("studio.login.ask.restore.title") && dialog.body === FoamyI18n.t("studio.login.greetd.restore") + "\n\n" + FoamyI18n.t("studio.login.ask.root"), "the restore dialog")
             expect(find(studio, "studioLoginCancel").activeFocus && find(studio, "studioLoginConfirm").text === FoamyI18n.t("studio.login.ask.restore.confirm"), "Cancel has the keys")
             captureSizes("studio-login-restore-dialog", function () {
               studio.answerLogin(false)
@@ -1056,37 +1068,22 @@ Item {
         }
       },
       {
-        // /etc/sddm.conf picks another theme in another folder: SDDM uses
-        // none of Foamy's files, but a leftover theme folder is there, so
-        // Remove is offered, and a removal that leaves it isn't believed.
-        name: "login: Foamy's files that SDDM doesn't use can still be removed",
+        name: "login: the supported greeter can remove a legacy SDDM copy",
         wait: 0,
         run: function (next) {
-          sh('printf "[Theme]\\nCurrent=miriam-lock\\nThemeDir=/usr/local/share/sddm/themes\\n" > "$1/etc/sddm.conf"; mkdir -p "$2"; : > "$2/Main.qml"', [systemRoot, theme()], function () {
+          var legacy = systemRoot + "/usr/share/sddm/themes/foamy-lock";
+          sh('mkdir -p "$1"; : > "$1/Main.qml"', [legacy], function () {
             login.refresh()
             waitFor(function () {
-              return loginIdle() && login.sectionState === "not-installed" && login.status.managed.theme
-            }, function () {
-              return "not installed, the folder there: " + login.sectionState + " " + json(login.status)
-            }, function () {
-              var restore = loginButton("studioLoginRestore")
-              expect(!login.status.managed.dropin && restore.visible && restore.enabled && loginButton("studioLoginCopy").enabled, "Copy and Remove")
-              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.not-installed") && loginText("studioLoginManaged") === FoamyI18n.t("studio.login.managed"), "the state and the note: " + loginText("studioLoginManaged"))
-              capture("studio-login-managed", function () {
-                confirmLogin("restore", "lie", function () {
-                  expectResult("unconfirmed", "files-left", FoamyI18n.t("studio.login.result.restore.filesLeft"))
-                  expect(restore.visible && restore.enabled, "Remove still offered")
-                  confirmLogin("restore", "ok", function () {
-                    expectResult("done", "", FoamyI18n.t("studio.login.result.restore.done"))
-                    expect(!login.status.managed.theme && !restore.visible && loginText("studioLoginManaged") === "", "removed, nothing left to offer")
-                    // The folder is gone (a failed test fails the run).
-                    sh('test ! -e "$2"; rm "$1/etc/sddm.conf"', [systemRoot, theme()], function () {
-                      login.refresh()
-                      waitFor(function () {
-                        return loginIdle() && login.sectionState === "not-installed" && login.status.theme === "omarchy"
-                      }, "Omarchy's theme again", next)
-                    })
-                  })
+              return loginIdle() && login.sectionState === "not-installed" && login.status.legacySddm
+            }, "legacy theme detected", function () {
+              expect(login.canCopy && login.canRestore && login.legacyOnly, "copy new layout or remove old SDDM files")
+              confirmLogin("restore", "lie", function () {
+                expectResult("unconfirmed", "files-left", FoamyI18n.t("studio.login.result.restore.filesLeft"))
+                confirmLogin("restore", "ok", function () {
+                  expectResult("done", "", FoamyI18n.t("studio.login.result.restore.done"))
+                  expect(!login.canRestore && !login.status.legacySddm, "legacy files gone")
+                  sh('test ! -e "$1"', [legacy], next)
                 })
               })
             })
@@ -1151,7 +1148,7 @@ Item {
         name: "login: a check that fails shows, and Retry",
         wait: 0,
         run: function (next) {
-          sh('printf "[Theme]\\n" > "$1/etc/sddm.conf.d/50-locked.conf"; chmod 000 "$1/etc/sddm.conf.d/50-locked.conf"', [systemRoot], function () {
+          sh('chmod 000 "$1/etc/greetd/config.toml"', [systemRoot], function () {
             login.refresh()
             waitFor(function () {
               return loginIdle() && login.sectionState === "error"
@@ -1162,12 +1159,35 @@ Item {
               var retry = loginButton("studioLoginRetry")
               expect(retry.visible && retry.enabled, "Retry")
               capture("studio-login-error", function () {
-                sh('rm -f "$1/etc/sddm.conf.d/50-locked.conf"', [systemRoot], function () {
+                sh('chmod 0644 "$1/etc/greetd/config.toml"', [systemRoot], function () {
                   retry.clicked()
                   waitFor(function () {
                     return loginIdle() && login.sectionState === "not-installed"
                   }, "back after Retry", next)
                 })
+              })
+            })
+          })
+        }
+      },
+      {
+        name: "login: an active SDDM installation offers no Copy action",
+        wait: 0,
+        run: function (next) {
+          var alias = systemRoot + "/etc/systemd/system/display-manager.service";
+          var calls = publishCalls().length
+          sh('mv "$1" "$1.saved"; ln -s /usr/lib/systemd/system/sddm.service "$1"; mkdir -p "$2/usr/bin"; touch "$2/usr/bin/sddm-greeter-qt6"; chmod 0755 "$2/usr/bin/sddm-greeter-qt6"', [alias, systemRoot], function () {
+            login.refresh()
+            waitFor(function () {
+              return loginIdle() && !login.greetd
+            }, "SDDM selected", function () {
+              studio.askLogin("copy")
+              expect(!login.canCopy && !loginButton("studioLoginCopy").visible && studio.loginAsked === "" && publishCalls().length === calls, "SDDM cannot dispatch Copy")
+              sh('mv -Tf "$1.saved" "$1"', [alias], function () {
+                login.refresh()
+                waitFor(function () {
+                  return loginIdle() && login.greetd
+                }, "stock greeter again", next)
               })
             })
           })
@@ -1199,10 +1219,10 @@ Item {
         // Omarchy 4.6 replaced SDDM with greetd's login screen: the page
         // says Lock Studio can't copy to it, offers no Copy, and a copy made
         // while SDDM was in use (its theme folder) can still be removed.
-        name: "login: under greetd, no Copy, and an SDDM copy left behind can be removed",
+        name: "login: under an unsupported greeter, no Copy, and an SDDM copy left behind can be removed",
         wait: 0,
         run: function (next) {
-          sh('cd "$1/etc/systemd/system"; mv display-manager.service dm.away; ln -s /usr/lib/systemd/system/greetd.service display-manager.service; mkdir -p "$2"; : > "$2/Main.qml"', [systemRoot, theme()], function () {
+          sh('mv "$1/etc/greetd/config.toml" "$1/etc/greetd/config.saved"; mkdir -p "$2"; : > "$2/Main.qml"', [systemRoot, systemRoot + "/usr/share/sddm/themes/foamy-lock"], function () {
             login.refresh()
             waitFor(function () {
               return loginIdle() && login.sectionState === "greetd" && login.status.managed.theme
@@ -1224,11 +1244,11 @@ Item {
                 confirmLogin("restore", "ok", function () {
                   expectResult("done", "", FoamyI18n.t("studio.login.result.restore.done"))
                   expect(login.sectionState === "greetd" && !restore.visible && loginText("studioLoginManaged") === "" && loginText("studioLoginState") === FoamyI18n.t("studio.login.state.greetd"), "removed, the page stays: " + login.sectionState)
-                  sh('test ! -e "$2"; cd "$1/etc/systemd/system"; rm display-manager.service; mv dm.away display-manager.service', [systemRoot, theme()], function () {
+                  sh('test ! -e "$2"; mv "$1/etc/greetd/config.saved" "$1/etc/greetd/config.toml"', [systemRoot, systemRoot + "/usr/share/sddm/themes/foamy-lock"], function () {
                     login.refresh()
                     waitFor(function () {
                       return loginIdle() && login.sectionState === "not-installed"
-                    }, "SDDM again", next)
+                    }, "stock greeter again", next)
                   })
                 })
               })
@@ -1266,7 +1286,7 @@ Item {
               return "a fresh comparison: " + login.sectionState + " " + json(login.result)
             }, function () {
               expect(login.result.outcome === "done" && login.sectionState === "outdated", "out of date, not matching: " + login.sectionState)
-              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.state.outdated") && loginText("studioLoginResult") === "", "the old copy isn't shown as current: " + loginText("studioLoginResult"))
+              expect(loginText("studioLoginState") === FoamyI18n.t("studio.login.greetd.outdated") && loginText("studioLoginResult") === "", "the old copy isn't shown as current: " + loginText("studioLoginResult"))
               next()
             }, 40000)
           })

@@ -4,7 +4,7 @@ import "kit"
 import "Login.js" as Login
 
 // The login screen page (Library → Scene → Login screen): the state of the
-// SDDM login screen against the applied look, Copy to login screen and
+// login screen against the applied look, Copy to login screen and
 // Restore Omarchy login screen (each asks first: StudioWindow's dialogs),
 // what is running, and how the last copy or restore went. LoginScreen.qml
 // owns the state and the processes; this only shows them.
@@ -23,6 +23,10 @@ Column {
   // The state in words.
   function stateText() {
     var status = login ? login.status : null
+    if (loginState === "broken" && status && status.backend === "greetd" && !status.supported)
+      return FoamyI18n.t("studio.login.greetd.unsupported")
+    if (login && login.greetd && ["not-installed", "current", "outdated", "installed"].indexOf(loginState) !== -1)
+      return FoamyI18n.t("studio.login.greetd." + loginState)
     switch (loginState) {
     case "checking":
       return FoamyI18n.t("studio.login.state.checking")
@@ -72,6 +76,8 @@ Column {
     var action = result.action === "restore" ? "restore" : "copy"
     switch (result.outcome) {
     case "done":
+      if (login.greetd && action === "copy")
+        return FoamyI18n.t("studio.login.greetd.current")
       return FoamyI18n.t("studio.login.result." + action + ".done")
     case "cancelled":
     case "denied":
@@ -115,7 +121,7 @@ Column {
   // is offered for. Under greetd, a copy made while SDDM was in use.
   PaneNote {
     objectName: "studioLoginManaged"
-    text: (section.loginState === "not-installed" || section.loginState === "greetd") && section.login && section.login.restorePossible ? FoamyI18n.t(section.loginState === "greetd" ? "studio.login.managedGreetd" : "studio.login.managed") : ""
+    text: (section.loginState === "not-installed" || section.loginState === "greetd") && section.login && section.login.restorePossible ? FoamyI18n.t(section.loginState === "greetd" || section.login.legacyOnly ? "studio.login.managedGreetd" : "studio.login.managed") : ""
   }
   // Foamy's theme is in use, but this look couldn't be compared with it.
   PaneNote {
@@ -132,8 +138,8 @@ Column {
     focusable: true
     focus: true
     kind: "primary"
-    // Nothing to copy to under greetd.
-    visible: ["error", "hidden", "greetd"].indexOf(section.loginState) === -1
+    // Only the supported Omarchy greeter accepts a new layout.
+    visible: !!section.login && section.login.supportsCopy && ["error", "hidden", "greetd"].indexOf(section.loginState) === -1
     enabled: !!section.login && section.login.canCopy
     busy: !!section.login && section.login.op === "copy"
     text: FoamyI18n.t("studio.login.copy")

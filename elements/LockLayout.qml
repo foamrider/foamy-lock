@@ -45,6 +45,8 @@ Item {
   property bool authenticatingPassword: false
   property string failureMessage: ""
   property int failedAttempts: 0
+  // The login greeter can reserve the field geometry and draw its own input.
+  property bool externalPasswordField: false
   property bool inputEnabled: true
   // The password field's "Enter password to unlock" (false in the preview
   // overlay, which isn't a lock).
@@ -188,7 +190,8 @@ Item {
   }
 
   function forcePasswordFocus() {
-    inputField.input.forceActiveFocus()
+    if (!externalPasswordField)
+      inputField.input.forceActiveFocus()
   }
 
   function syncPasswordText() {
@@ -870,6 +873,7 @@ Item {
       uiScale: root.elementScale("password")
       opacity: root.elementOpacity("password")
       glassOpacity: root.elementGlass("password")
+      visible: !root.externalPasswordField
       chromeVisible: root.primary
       styleName: root.placed.password.style
       reveal: Layout.revealOf(root.placed.password)

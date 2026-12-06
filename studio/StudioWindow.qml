@@ -493,10 +493,7 @@ FocusScope {
   // out, and what else to know.
   function loginCopyBody() {
     var status = lockLogin.status
-    var parts = [FoamyI18n.t("studio.login.ask.copy.intro"), FoamyI18n.t(lockLogin.showsPicture ? "studio.login.ask.copy.steps" : "studio.login.ask.copy.stepsNoPicture")]
-    // Copying replaces another theme the system selects.
-    if (status && status.theme && status.theme !== "foamy-lock")
-      parts.push(status.themeSetIn ? FoamyI18n.t("studio.login.ask.copy.replacesIn", [status.theme, status.themeSetIn]) : FoamyI18n.t("studio.login.ask.copy.replaces", status.theme))
+    var parts = [FoamyI18n.t("studio.login.greetd.copy")]
     var left = lockLogin.leftOut.map(function (key) {
       return FoamyI18n.t("studio.login.leftOut." + key)
     })
@@ -1872,7 +1869,7 @@ FocusScope {
     objectName: "studioLoginDialog"
     visible: studio.loginAsked !== ""
     title: studio.loginAsked === "restore" ? FoamyI18n.t("studio.login.ask.restore.title") : FoamyI18n.t("studio.login.copy")
-    body: studio.loginAsked === "restore" ? FoamyI18n.t(lockLogin.sectionState === "greetd" ? "studio.login.ask.restore.bodyGreetd" : "studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root") : studio.loginAsked === "copy" ? studio.loginCopyBody() : ""
+    body: studio.loginAsked === "restore" ? FoamyI18n.t(lockLogin.sectionState === "greetd" || lockLogin.legacyOnly ? "studio.login.ask.restore.bodyGreetd" : lockLogin.greetd ? "studio.login.greetd.restore" : "studio.login.ask.restore.body") + "\n\n" + FoamyI18n.t("studio.login.ask.root") : studio.loginAsked === "copy" ? studio.loginCopyBody() : ""
     onDismissed: studio.answerLogin(false)
 
     FoamyButton {

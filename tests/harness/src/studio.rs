@@ -225,17 +225,20 @@ case $mode in
     sleep 60 & wait $!
     exit 1 ;;
 esac
-theme="$root/usr/share/sddm/themes/foamy-lock"
-dropin="$root/etc/sddm.conf.d/99-zz-foamy-lock.conf"
+theme="$root/var/lib/foamy-lock"
+dropin="$root/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf"
 case $1:$# in
-  publish:2)
+  publish-greetd:2)
     [[ -f $2/manifest.json ]] || { echo '{"ok":false,"code":"STAGE_INVALID","error":"no manifest"}'; exit 1; }
     rm -rf "$theme"
     mkdir -p "$theme"
     cp -R "$2/." "$theme/"
-    printf '[Theme]\nCurrent=foamy-lock\nThemeDir=/usr/share/sddm/themes\n' > "$dropin"
+    cp "@PLUGIN@/native/src/studio/login_screen/greetd.conf" "$dropin"
     echo '{"ok":true}' ;;
   restore:1)
+    rm -rf "$root/usr/share/sddm/themes/foamy-lock" "$root/etc/sddm.conf.d/99-zz-foamy-lock.conf"
+    echo '{"ok":true}' ;;
+  restore-greetd:1)
     rm -rf "$theme" "$dropin"
     echo '{"ok":true}' ;;
   *) echo "fake publisher: unexpected call" >&2; exit 2 ;;
@@ -274,34 +277,35 @@ else
 fi
 "#;
 
-/// The SDDM system the login screen's `status` reads
-/// (`$FOAMY_LOCK_SYSTEM_ROOT`): SDDM as the display manager with its Qt 6
-/// greeter, Omarchy's theme selected, autologin on.
+/// A stock Omarchy 4.6 greeter for the real read-only status helper.
 fn system_tree(base: &Path) -> Result<PathBuf, String> {
-    use std::os::unix::fs::PermissionsExt;
     let root = base.join("system");
     let units = root.join("etc/systemd/system");
-    let conf = root.join("etc/sddm.conf.d");
-    let bin = root.join("usr/bin");
-    for dir in [&units, &conf, &bin, &root.join("usr/share/sddm/themes/omarchy")] {
+    let conf = root.join("etc/greetd");
+    let ui = root.join("usr/share/omarchy/default/splash/ui");
+    for dir in [&conf, &ui, &units.join("greetd.service.d")] {
         fs::create_dir_all(dir).map_err(app::io(dir.display()))?;
     }
     symlink(
-        "/usr/lib/systemd/system/sddm.service",
+        "/usr/lib/systemd/system/greetd.service",
         units.join("display-manager.service"),
     )
     .map_err(app::io("display-manager.service"))?;
-    let greeter = bin.join("sddm-greeter-qt6");
-    fs::write(&greeter, "#!/bin/sh\nexit 1\n").map_err(app::io("sddm-greeter-qt6"))?;
-    fs::set_permissions(&greeter, fs::Permissions::from_mode(0o755))
-        .map_err(app::io("sddm-greeter-qt6"))?;
-    fs::write(conf.join("10-theme.conf"), "[Theme]\nCurrent=omarchy\n")
-        .map_err(app::io("10-theme.conf"))?;
+    for name in ["Splash.qml", "Logo.qml"] {
+        let fixture = app::plugin_root()
+            .join("tests/greeter/omarchy-4.6.0")
+            .join(format!("{name}.fixture"));
+        fs::copy(&fixture, ui.join(name)).map_err(app::io(fixture.display()))?;
+    }
     fs::write(
-        conf.join("autologin.conf"),
-        "[Autologin]\nUser=sample\nSession=hyprland-uwsm\n",
+        conf.join("config.toml"),
+        r#"[default_session]
+command = "/usr/share/omarchy/default/splash/greeter sample"
+[initial_session]
+command = "/usr/share/omarchy/default/splash/login-session"
+"#,
     )
-    .map_err(app::io("autologin.conf"))?;
+    .map_err(app::io("config.toml"))?;
     Ok(root)
 }
 
@@ -326,7 +330,10 @@ fn fake_shell(base: &Path) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(app::io("plugin"))?;
     for (name, body) in [
-        ("foamy-lock-login-screen", FAKE_PUBLISHER.to_string()),
+        (
+            "foamy-lock-login-screen",
+            FAKE_PUBLISHER.replace("@PLUGIN@", &plugin.display().to_string()),
+        ),
         (
             "login-helper",
             FAKE_LOGIN_HELPER.replace("@PLUGIN@", &plugin.display().to_string()),
@@ -334,8 +341,7 @@ fn fake_shell(base: &Path) -> Result<PathBuf, String> {
     ] {
         let script = dir.join(name);
         fs::write(&script, body).map_err(app::io(name))?;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .map_err(app::io(name))?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).map_err(app::io(name))?;
     }
     fs::write(dir.join("catalog"), CATALOG).map_err(app::io("catalog"))?;
     let helper = dir.join("foamy-lock-helper");

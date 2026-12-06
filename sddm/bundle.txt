@@ -6,9 +6,10 @@
 # background.png, avatar.png and theme.conf come from stage and the publisher.
 # tests/greeter.sh assembles a theme from this list.
 
-# The theme: SDDM's entry point and its snapshot reading.
-sddm/metadata.desktop
-sddm/Main.qml
+# The visual scene mounted for Omarchy's greetd service.
+sddm/LoginScene.qml
+sddm/Scene.qml
+sddm/upstream.sha256
 sddm/Greeter.js
 
 # The greeter's kit: what the elements import from ../kit, without the

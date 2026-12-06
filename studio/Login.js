@@ -113,6 +113,12 @@ function statusReport(exitCode, text) {
     themeDir: shortText(data.themeDir, MAX_PATH_TEXT), autologin: data.autologin, installed: installed,
     managed: { theme: data.managed.theme, dropin: data.managed.dropin }
   }
+  if (data.backend !== undefined) {
+    if (data.backend !== "greetd" || typeof data.supported !== "boolean" || typeof data.legacySddm !== "boolean") return bad
+    report.backend = data.backend
+    report.supported = data.supported
+    report.legacySddm = data.legacySddm
+  }
   if (data.state === "unavailable") report.reason = data.reason
   return report
 }
@@ -315,7 +321,7 @@ function hasManaged(status) {
 // a failed check.
 function restoreOffered(sectionState, status) {
   if (["current", "outdated", "installed", "overridden", "broken"].indexOf(sectionState) !== -1) return true
-  return (sectionState === "not-installed" || sectionState === "greetd") && hasManaged(status)
+  return (sectionState === "not-installed" || sectionState === "greetd") && (hasManaged(status) || (status && status.legacySddm === true))
 }
 
 // After the publisher said ok, `status` must agree: a copy is ours with

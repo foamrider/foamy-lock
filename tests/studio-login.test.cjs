@@ -37,6 +37,15 @@ test('the stage limits and colour keys match stage.rs', () => {
   for (const reason of Login.REASONS) assert.ok(statusRs.includes(`Some("${reason}")`), reason)
 })
 
+test('greetd reports distinguish copy support from a removable legacy theme', () => {
+  const extra = { backend: 'greetd', supported: true, legacySddm: true }
+  const report = Login.statusReport(0, line(status(extra)))
+  assert.equal(report.supported, true)
+  assert.equal(Login.restoreOffered('not-installed', report), true)
+  for (const invalid of [{ backend: 'other' }, { supported: 'true' }, { legacySddm: null }])
+    assert.equal(Login.statusReport(0, line(status({ ...extra, ...invalid }))).ok, false)
+})
+
 test('status replies become reports, and anything else is an error', () => {
   assert.deepEqual(plain(Login.statusReport(0, line(status()))), status())
   const installed = status({ state: 'installed', theme: 'foamy-lock', installed: { plugin: '1.2.0', hash: HASH } })

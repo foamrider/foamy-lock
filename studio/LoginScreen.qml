@@ -33,7 +33,7 @@ import "Login.js" as Login
 //   cache; no usable answer: the copy stops, it never guesses). Then
 //   `studio login-screen stage` with the applied look (the
 //   colours from Commons, the language), then the publisher
-//   `sddm/foamy-lock-login-screen publish <dir>`, which asks for the
+//   `sddm/foamy-lock-login-screen publish-greetd <dir>`, which asks for the
 //   password through pkexec, then `status` again: the result counts only
 //   when status agrees (Login.confirmed).
 // - **Restore** (restore(), after its dialog): the publisher's `restore`,
@@ -96,6 +96,7 @@ Item {
   property string step: ""
   // A copy or restore confirmed while a check ran: it runs next.
   property string queued: ""
+  property string queuedBackend: ""
   readonly property bool busy: op !== "" || queued !== ""
   // A check asked for while busy.
   property bool pending: false
@@ -175,7 +176,11 @@ Item {
   // The lock keeps its last good settings when shell.json can't be read,
   // so Studio's would be a guess: no copy then (Remove stays).
   property bool configValid: true
-  readonly property bool copyPossible: !!look && configValid && ["hidden", "greetd", "checking", "error"].indexOf(sectionState) === -1
+  readonly property bool greetd: !!status && status.backend === "greetd"
+  readonly property bool supportsCopy: !!status && status.backend === "greetd" && status.supported === true
+  readonly property bool legacyOnly: greetd && status.legacySddm === true && !Login.hasManaged(status)
+  readonly property string restoreBackend: greetd && !legacyOnly ? "greetd" : "sddm"
+  readonly property bool copyPossible: supportsCopy && !!look && configValid && ["hidden", "greetd", "checking", "error"].indexOf(sectionState) === -1
   readonly property bool restorePossible: Login.restoreOffered(sectionState, status)
   readonly property bool canCopy: !busy && copyPossible && sectionState !== "current"
   readonly property bool canRestore: !busy && restorePossible
@@ -222,6 +227,7 @@ Item {
   // action waits for it, then runs if the new state still offers it.
   function start(action, allowed) {
     if (op === "check" && queued === "") {
+      queuedBackend = action === "copy" ? "greetd" : restoreBackend
       queued = action
       return true
     }
@@ -251,8 +257,9 @@ Item {
     step = ""
     job = null
     var next = queued
+    var backendMatches = queuedBackend === (next === "copy" ? "greetd" : restoreBackend)
     queued = ""
-    if (next !== "" && !start(next, next === "copy" ? copyPossible : restorePossible))
+    if (next !== "" && (!backendMatches || !start(next, next === "copy" ? copyPossible : restorePossible)))
       result = {
         action: next,
         outcome: "failed",
@@ -367,7 +374,7 @@ Item {
       statusError = report.code
     }
     if (op === "check") {
-      if (report.ok && report.state === "installed")
+      if (report.ok && report.backend === "greetd" && report.state === "installed")
         return prepare()
       return finish()
     }
@@ -381,6 +388,10 @@ Item {
     if (published.result !== "ok")
       return finish(published.result, published.code, false)
     var outcome = Login.confirmed(op, report, job.hash)
+    if (job.backend === "greetd" && report.backend !== "greetd" && (op !== "restore" || report.reason !== "greetd"))
+      outcome = "unconfirmed"
+    if (op === "restore" && job.backend === "sddm" && report.legacySddm)
+      outcome = "unconfirmed"
     // A restore that leaves SDDM off Foamy's theme but its files there.
     var left = op === "restore" && report.ok && (report.state === "not-installed" || report.state === "unavailable")
     finish(outcome, outcome === "done" ? "" : left ? "files-left" : report.ok ? report.state : report.code, false)
@@ -481,7 +492,12 @@ Item {
   // 70 here (a failed start) before exec. After authentication the root
   // side bounds itself; the deadline ends a prompt left open.
   function runPublisher(action, dir) {
-    var args = dir ? [action, dir] : [action]
+    var backend = action === "publish" ? "greetd" : restoreBackend
+    var command = backend === "greetd" ? action + "-greetd" : action
+    var args = dir ? [command, dir] : [command]
+    job = Object.assign({}, job || {}, {
+      backend: backend
+    })
     var script = publisher || pluginDir + "/sddm/foamy-lock-login-screen";
     run(action, "1830s", ["bash", "-c", '[[ -f $1 && -x $1 ]] || exit 70; exec -- "$@"', "foamy-lock-studio-publish", script].concat(args), "", false, ({}))
   }

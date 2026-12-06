@@ -72,6 +72,7 @@ use foamy_helper::Failure;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 /// Test override of the system root.
 pub const ROOT_VAR: &str = "FOAMY_LOCK_SYSTEM_ROOT";
@@ -126,6 +127,9 @@ pub fn system_root(value: Option<OsString>) -> PathBuf {
 pub fn status(root: &Path) -> Result<Value, Failure> {
     if let Some(reason) = unavailable(root)? {
         let left = reason == "greetd";
+        if left && let Some(report) = greetd_status(root)? {
+            return Ok(report);
+        }
         return Ok(json!({
             "ok": true, "state": "unavailable", "reason": reason,
             "theme": "", "themeSetIn": null, "themeDir": DEFAULT_THEME_DIR,
@@ -171,6 +175,80 @@ pub fn status(root: &Path) -> Result<Value, Failure> {
         reply.insert("detail".into(), detail.into());
     }
     Ok(reply)
+}
+
+// Only Omarchy's greeter consumes this layout. A greetd installation may
+// select a different greeter; it must still be able to remove Foamy's files.
+fn greetd_status(root: &Path) -> Result<Option<Value>, Failure> {
+    const DIR: &str = "/var/lib/foamy-lock";
+    const DROPIN: &str = "etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf";
+    const EXPECTED: &[u8] = include_bytes!("greetd.conf");
+    let folder = theme_folder(root, Path::new(DIR))?;
+    let dropin_present = present(&root.join(DROPIN))?;
+    let config = read_config(&root.join("etc/greetd/config.toml"))?.unwrap_or_default();
+    let text = String::from_utf8_lossy(&config);
+    let mut section = "";
+    let mut stock = false;
+    let mut autologin = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+        } else if let Some(value) = line
+            .strip_prefix("command = ")
+            .and_then(|v| v.strip_prefix('"'))
+            .and_then(|v| v.strip_suffix('"'))
+        {
+            if section == "[default_session]" {
+                let command = "/usr/share/omarchy/default/splash/greeter";
+                stock = value == command
+                    || value
+                        .strip_prefix(command)
+                        .and_then(|v| v.strip_prefix(' '))
+                        .is_some_and(|user| {
+                            !user.is_empty()
+                                && user
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"_-\x24".contains(&b))
+                        });
+            } else if section == "[initial_session]" {
+                autologin = value == "/usr/share/omarchy/default/splash/login-session";
+            }
+        }
+    }
+    let ui = root.join("usr/share/omarchy/default/splash/ui");
+    let mut supported = stock;
+    for (file, hash) in [
+        (
+            "Splash.qml",
+            "f11d37eea0fecc36b53fc2ab4027c4f8af7bc993da154e7efc78256dafe21647",
+        ),
+        (
+            "Logo.qml",
+            "7b3ff249b9742fa39a4ba286e19acaf524efa64af420d437ba7ac9bb6054e4f7",
+        ),
+    ] {
+        supported = supported
+            && read_config(&ui.join(file))?
+                .is_some_and(|data| format!("{:x}", Sha256::digest(data)) == hash);
+    }
+    let managed = !matches!(folder, Folder::Missing);
+    if !supported && !managed && !dropin_present {
+        return Ok(None);
+    }
+    let selected = read_config(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
+    let (state, installed) = match folder {
+        Folder::Complete { plugin, hash } if supported && selected => {
+            ("installed", json!({"plugin": plugin, "hash": hash}))
+        }
+        Folder::Missing if !dropin_present => ("not-installed", Value::Null),
+        _ => ("broken", Value::Null),
+    };
+    Ok(Some(json!({
+        "ok": true, "state": state, "backend": "greetd", "supported": supported,
+        "legacySddm": present(&root.join(MANAGED_THEME))? || present(&root.join(MANAGED_DROPIN))?,
+        "theme": "", "themeSetIn": null, "themeDir": DIR, "autologin": autologin,
+        "installed": installed, "managed": {"theme": managed, "dropin": dropin_present}
+    })))
 }
 
 /// "Not there" as SDDM and `systemctl` see it.

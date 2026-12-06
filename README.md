@@ -679,84 +679,33 @@ the last tip you saw in
 
 Screenshots of the app will follow.
 
-## Login screen (SDDM)
+## Login screen
 
-Lock Studio can copy the lock screen's look to the login screen, the SDDM
-greeter that shows when the computer starts and after you log out. Open
-**Library → Scene → Login screen**. The page is hidden when neither SDDM nor
-greetd is the display manager.
+**Omarchy 4.6 and greetd.** In **Library → Scene → Login screen**, choose
+**Copy to login screen** to copy the applied layout and pictures. The
+administrator prompt installs them under `/var/lib/foamy-lock`, readable
+by everyone on the machine. A service drop-in in
+`/etc/systemd/system/greetd.service.d/99-zz-foamy-lock.conf` mounts the
+decorated logo read-only for greetd. Reboot after the first copy. Later
+copies are read when the greeter starts again. Each service start checks
+the packaged greeter files. If an Omarchy update changes either file,
+greetd starts with its stock layout. Studio reports the layout configured on disk.
 
-**Omarchy 4.6 and greetd.** Omarchy 4.6 replaces SDDM with its own login
-screen, run by greetd: the Omarchy logo and a password field in the
-theme's colours. Lock Studio can't copy a look to it, so under greetd the
-page only says so and offers no **Copy to login screen**. A copy made while
-SDDM was in use stays on the computer after the switch, readable by every
-user; the page then offers **Remove from login screen** for it, which
-removes the two files below and doesn't change the greetd login screen.
+The stock greeter still owns the password field, keyboard selection,
+authentication and session launch. The field uses the Studio layout's
+position and size and Omarchy's input styling. The boot and disk-unlock
+screens use their ordinary layout. Copy is available for the tested
+Omarchy 4.6 view. **Remove from login screen** removes the Foamy files;
+reboot to restore the stock service configuration. If an older SDDM copy
+also exists, Studio offers to remove it separately.
 
-**Copy to login screen** copies the look the lock screen has now, not
-changes you haven't applied. A dialog says what will happen. After **Copy
-to login screen** in the dialog, Omarchy asks for your password, because
-the copy needs administrator (root) permission. Studio then reads SDDM's
-settings again and shows the result; it never assumes success.
+Studio copies the applied preset, layout, colours, language and time format.
+It can also include a background picture or video still and your profile photo.
+Anyone with access to the computer can see the copied pictures. Media, weather
+and session status are available only after sign-in.
 
-What is copied:
-
-- the preset, layout, glass and background, the theme's colours, the
-  language and the time format;
-- the background picture (scaled to fit 3840 × 2160, with the look's blur);
-- your profile picture, decoded again from the photo itself. Without a
-  usable photo the login screen shows your initial.
-
-What the login screen doesn't show: media, weather, network and battery
-status, the system panel, fingerprint sign-in and video backgrounds (a
-video shows its still frame). Before login there is no clipboard paste.
-
-**Privacy.** The copied picture, your profile picture and the look are
-installed in `/usr/share/sddm/themes/foamy-lock`, where every user on the
-computer can read them, and they show on the login screen to anyone at the
-computer.
-
-Foamy Lock installs the theme and its SDDM configuration in two places.
-
-- `/usr/share/sddm/themes/foamy-lock`: the theme. It is replaced in one
-  step, so the old one stays until the new one is complete.
-- `/etc/sddm.conf.d/99-zz-foamy-lock.conf`: selects the theme
-  (`Current=foamy-lock`) and SDDM's theme folder
-  (`ThemeDir=/usr/share/sddm/themes`). The name sorts after Omarchy's own
-  files, so it wins over them.
-
-The copy replaces only files it can prove it installed. Anything else with
-those names is left alone, and the copy stops. If another theme was
-selected, the dialog names it.
-
-**Remove from login screen** deletes those two again, under the same
-conditions, and SDDM goes back to the theme its other settings select
-(usually Omarchy's). You see the change the next time the login screen
-shows. After a switch to greetd, Remove can clear the old drop-in even
-when SDDM's theme folder is gone. Copy and Remove use the same lock in
-`/run/foamy-lock-login-screen` so only one can change the files at a time.
-
-**Omarchy's Unlock menu** (Appearance → Unlock) styles the boot screen and
-Omarchy's own login theme. While Foamy Lock's theme is selected, its
-login-screen change doesn't show; the boot screen still changes.
-
-**Autologin.** With autologin on, the login screen shows only after you log
-out; the dialog says so.
-
-**Requirements and limits.**
-
-- SDDM 0.21 with its Qt 6 greeter, and Omarchy's polkit agent
-  (`omarchy.polkit`, enabled by default) for the password prompt. Without
-  an agent the copy reports that permission wasn't granted.
-- If `/etc/sddm.conf` selects another theme, it wins over every file in
-  `/etc/sddm.conf.d`. Studio then says SDDM uses another theme and still
-  offers **Remove from login screen**.
-- A copy that is stopped hard (for example by a power cut) can leave hidden
-  folders in `/usr/share/sddm/themes`. SDDM ignores them; the next copy or
-  removal clears the ones it can prove are its own.
-- To remove it without Studio, as root:
-  `rm -rf /usr/share/sddm/themes/foamy-lock /etc/sddm.conf.d/99-zz-foamy-lock.conf`.
+Studio can remove an older SDDM copy, including its drop-in after an upgrade.
+Edited files are preserved. New copies require the supported Omarchy greeter.
 
 ## Fingerprint recovery
 
