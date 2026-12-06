@@ -68,6 +68,7 @@ const built = [...Layout.ELEMENTS.map(n => 'module.' + n), ...Layout.ZONES.map(z
   ...['decode-failed', 'unsupported-format', 'video-missing', 'decoder-unavailable'].map(c => 'video.problem.' + c),
   ...['busy', 'job-timeout', 'output-too-large'].map(c => 'video.failed.' + c),
   // The login screen (LoginSection.qml, StudioWindow.loginCopyBody): states, reasons, results, what is left out.
+  'login.detail.legacy',
   ...['not-installed', 'current', 'outdated', 'installed'].map(s => 'login.greetd.' + s),
   ...['checking', 'error', 'greetd', 'not-installed', 'current', 'outdated', 'installed', 'overridden', 'broken'].flatMap(s => ['login.detail.' + s, ...(s === 'overridden' ? [] : ['login.state.' + s])]),
   ...['timeout', 'start-failed', 'unexpected', 'not-possible', 'BACKGROUND_MISSING', 'NOT_OURS', 'BUNDLE_INVALID',

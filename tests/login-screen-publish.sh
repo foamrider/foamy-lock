@@ -963,11 +963,36 @@ case_historical_releases() {
         expect ok
         status | jq -e '.state == "installed"' >/dev/null || fail "upgrade from $rev not confirmed"
       fi
-      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then publish restore; else publish restore-greetd; fi
+      if [[ $rev == 8e746eaa3d8c6331922176d10168927580b57bf7 ]]; then
+        cp -- "$theme/manifest.json" "$root/original-manifest"
+        jq '.hash = ("0" * 64)' "$root/original-manifest" >"$theme/manifest.json"
+        publish restore
+        expect NOT_OURS
+        cp -- "$root/original-manifest" "$theme/manifest.json"
+        printf '[General]\n' >"$theme/theme.conf.user"
+        publish restore
+        expect NOT_OURS
+        [[ -f $theme/theme.conf.user ]] || fail "removed the administrator's SDDM override"
+        rm -- "$theme/theme.conf.user"
+        publish restore
+      else
+        publish restore-greetd
+      fi
       expect ok
       [[ ! -e $theme && ! -e $dropin ]] || fail "release $rev was not removed"
     done
   done
+}
+
+# Opt-in on a noexec TMPDIR, for example a private tmpfs in the test VM.
+case_noexec() {
+  new_root noexec
+  [[ ,$(findmnt -n -o VFS-OPTIONS -T "$themes"), == *,noexec,* ]] || fail "use a noexec TMPDIR"
+  status | jq -e '.state == "unavailable" and .reason == "greetd"' >/dev/null || fail "offered Copy on noexec"
+  stage
+  publish publish-greetd "$stage_dir"
+  expect INVALID_REQUEST
+  [[ ! -e $theme && ! -e $dropin ]] || fail "installed a launcher that cannot run"
 }
 
 case_legacy_theme_restore() {
@@ -984,24 +1009,12 @@ case_legacy_theme_restore() {
   publish restore
   expect NOT_OURS
   [[ -f $theme/theme.conf && -f $dropin ]] || fail "removed a foreign SDDM theme with a self-consistent manifest"
-  # Install the unchanged output of the historical SDDM publisher.
-  local fixture=$repo/tests/greeter/legacy-sddm
-  cp -a -- "$fixture/." "$theme/"
-  jq '.hash = ("0" * 64)' "$fixture/manifest.json" >"$theme/manifest.json"
+  # Even genuine old publisher output must contain a released renderer.
+  # This fixture used a minimal Main.qml and a genuine metadata.desktop.
+  cp -a -- "$repo/tests/greeter/legacy-sddm/." "$theme/"
   publish restore
   expect NOT_OURS
-  printf '[General]\n' >"$theme/theme.conf"
-  local sha
-  sha=$(sha256sum <"$theme/theme.conf")
-  jq --arg sha "${sha%% *}" --argjson size "$(stat -c %s -- "$theme/theme.conf")" \
-    '(.files[] | select(.name == "theme.conf")) |= (.sha256 = $sha | .size = $size)' \
-    "$fixture/manifest.json" >"$theme/manifest.json"
-  publish restore
-  expect NOT_OURS
-  cp -- "$fixture/theme.conf" "$fixture/manifest.json" "$theme/"
-  publish restore
-  expect ok
-  [[ ! -e $theme && ! -e $dropin ]] || fail "legacy theme or drop-in remains"
+  [[ -f $theme/Main.qml && -f $dropin ]] || fail "removed a custom SDDM renderer"
 }
 
 case_indented_config() {

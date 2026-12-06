@@ -251,7 +251,12 @@ fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> 
     } else {
         rustix::process::geteuid().as_raw()
     };
+    let can_execute = |path: &Path| {
+        rustix::fs::statvfs(path)
+            .is_ok_and(|fs| !fs.f_flag.contains(rustix::fs::StatVfsMountFlags::NOEXEC))
+    };
     let mut supported = stock
+        && can_execute(&root.join("var/lib"))
         && ui
             .ancestors()
             .take_while(|dir| dir.starts_with(root))
@@ -270,9 +275,10 @@ fn greetd_status(root: &Path, selected: bool) -> Result<Option<Value>, Failure> 
         return Ok(None);
     }
     let installed_dropin = compatible_file(&root.join(DROPIN))?.as_deref() == Some(EXPECTED);
-    let launcher_ready =
-        fs::symlink_metadata(root.join("var/lib/foamy-lock/greeter-bin/quickshell"))
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o005 == 0o005);
+    let launcher = root.join("var/lib/foamy-lock/greeter-bin/quickshell");
+    let launcher_ready = fs::symlink_metadata(&launcher)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o005 == 0o005)
+        && can_execute(&launcher);
     let (state, installed) = match folder {
         Folder::Complete { plugin, hash } if supported && installed_dropin && launcher_ready => {
             ("installed", json!({"plugin": plugin, "hash": hash}))

@@ -586,6 +586,7 @@
   "studio.login.detail.installed": "Foamy Lock",
   "studio.login.detail.overridden": "Et annet tema",
   "studio.login.detail.broken": "Ufullstendig",
+  "studio.login.detail.legacy": "SDDM-temafiler",
   "studio.login.detail.greetd": "Omarchys",
   "studio.login.state.checking": "Sjekker innloggingsskjermen…",
   "studio.login.state.error": "Kunne ikke sjekke innloggingsskjermen: %1.",

@@ -586,6 +586,7 @@
   "studio.login.detail.installed": "Foamy Lock",
   "studio.login.detail.overridden": "Another theme",
   "studio.login.detail.broken": "Incomplete",
+  "studio.login.detail.legacy": "SDDM theme files",
   "studio.login.detail.greetd": "Omarchy's",
   "studio.login.state.checking": "Checking the login screen…",
   "studio.login.state.error": "Couldn't check the login screen: %1.",

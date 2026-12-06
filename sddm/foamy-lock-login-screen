@@ -476,10 +476,31 @@ UNIT
     if [[ $backend == sddm ]]; then
       # SDDM had no receipt. Its publisher appended theme.conf after hashing
       # the stage and generated its quoted value from the snapshot.
-      local snapshot restored_hash metadata
-      metadata=$(sha256sum -- "$dir/metadata.desktop") || return 1
-      [[ ${metadata%% *} == 0fedf0a6f1f5558b39545309facd68bd296f0147ccf54b36e06251aff30bfc2f ]] || return 1
-      (($(stat -c %s -- "$dir/snapshot.json") <= max_snapshot)) || return 1
+      local snapshot restored_hash
+      why=$(jq -c 'del(.files[-1])' "$manifest" | manifest_why staged) || return 1
+      [[ $why == ok ]] || return 1
+      # Distinct renderer bundles from the SDDM publisher's introduction
+      # (0efc08d) through its last main release (8e746ea).
+      reviewed_renderer theme.conf \
+        da4621246910c6319cae6fc494626423f4d4dd2845ff5414ef4ac17644884ba3 \
+        11db686d763673651daac2f7a9acb57d493fb80cca415a506f05f297ac3f94ab \
+        1afea7ee48d1c715a8519eb376eb075a8e121802d2654f970c125328cd80b1b8 \
+        98c6050e60c7f5e5758dd40571e3637a772a9b42bbbd1adca8fd3a9a6b1546cf \
+        0472ac05e5f93d2acebca06894356a4e9b822640b0867e0178f95dbf06141abb \
+        05b1dc0601218097bc544b33454fe5558abb5146601a089596ca91889cc54d5b \
+        02d2300df515beb3b173afd20a978fb72a48b240d281b09af8f0b5a68ec71875 \
+        10ac904073aa49c6adccab86536552691913b8707b7c85391a23a2e3074fb66d \
+        446bcc88f71267b36bb15fa95467aa0af5e999b6da2e31baab426aad43578f24 \
+        e8da7d20b05f8b147664bdabb3fa31ff780cad68e324e6a9bdb43cfe37ee626c \
+        4537139b2ad36a5b0f1040bf0e94ca1ade82bac6683d8140909a7691f8377489 \
+        215d60ed7b705d678a3abaa18d2378372ca29371652a787f0f0d4c744c03e083 \
+        585caf9b903ea4fc17c33fdf5d289a44bf2e4e7dd872b653eab22da736822b24 \
+        6f7494db9f4657a2f8d57d4aac4b5e96d742af56a6baea3586361ddb12fd8f28 \
+        78a7810b904322f65ff6e298bd5ec7d040c7d89a0bc0c9fd6afe53f76d33e1ea \
+        d2d0e04cc08b66b46abd3a94a1515f7a5ae5be919b956ea0afe1e920ab4f1d18 \
+        1e6b0cd109259a0e322a16ca3fb296b24c52aa8369b5506ffd9a3452072d00b4 \
+        2244e56e4f33e0f940d8ea500c55afee08f2c26ec8eae51dc27f2b94e04dfee1 \
+        <"$manifest" || return 1
       snapshot=$(jq -ce 'select(type == "object" and .version == 1)' "$dir/snapshot.json") || return 1
       snapshot=${snapshot//\\/\\\\}
       snapshot=${snapshot//\"/\\\"}
@@ -827,6 +848,7 @@ QML
   # A later renderer version can then replace an unchanged older installation.
   sha256sum <"$new_dir/manifest.json" >"$new_dir/.foamy-lock-greetd-v1"
   chmod 0755 -- "$new_dir/greeter-bin/quickshell"
+  [[ -x $new_dir/greeter-bin/quickshell ]] || refuse INVALID_REQUEST "the greeter launcher filesystem must permit execution"
   chmod -R u=rwX,go=rX -- "$new_dir"
   sync -f -- "$new_dir/manifest.json"
 

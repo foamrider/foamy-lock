@@ -284,7 +284,7 @@ fn system_tree(base: &Path) -> Result<PathBuf, String> {
     let units = root.join("etc/systemd/system");
     let conf = root.join("etc/greetd");
     let ui = root.join("usr/share/omarchy/default/splash/ui");
-    for dir in [&conf, &ui, &units.join("greetd.service.d")] {
+    for dir in [&conf, &ui, &units.join("greetd.service.d"), &root.join("var/lib")] {
         fs::create_dir_all(dir).map_err(app::io(dir.display()))?;
     }
     symlink(
