@@ -630,7 +630,7 @@
   "studio.login.reason.BUSY": "en annen kopi gjøres klar",
   "studio.login.reason.TIMEOUT": "det tok for lang tid og ble stoppet",
   "studio.login.reason.IO": "en fil kunne ikke leses eller skrives",
-  "studio.login.reason.INVALID_REQUEST": "gjeldende utseende eller innloggingsoppsett støttes ikke. Oppdater innstillingene for innloggingsskjermen og prøv igjen",
+  "studio.login.reason.INVALID_REQUEST": "gjeldende utseende eller innloggingsoppsett støttes ikke",
   "studio.login.reason.picture": "bildene kunne ikke gjøres klare (%1)",
   "studio.login.reason.INVALID_STAGE": "det klargjorte innloggingsoppsettet besto ikke kontrollen",
   "studio.login.reason.INTERNAL": "en intern feil stoppet handlingen",

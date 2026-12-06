@@ -2774,7 +2774,7 @@ Item {
       for (var e = 0; e < Layout.ELEMENTS.length; e++)
         keysFor[Layout.ELEMENTS[e]] = Layout.elementKeys(Layout.ELEMENTS[e])
       return JSON.stringify({
-        version: 6,
+        version: 7,
         elements: Layout.ELEMENTS,
         elementKeys: Layout.ELEMENT_KEYS,
         elementKeysFor: keysFor,

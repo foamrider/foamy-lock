@@ -630,7 +630,7 @@
   "studio.login.reason.BUSY": "another copy is being prepared",
   "studio.login.reason.TIMEOUT": "it took too long and was stopped",
   "studio.login.reason.IO": "a file couldn't be read or written",
-  "studio.login.reason.INVALID_REQUEST": "the current look or login screen configuration is unsupported. Refresh the login screen settings and try again",
+  "studio.login.reason.INVALID_REQUEST": "the current look or login screen configuration is unsupported",
   "studio.login.reason.picture": "the pictures couldn't be prepared (%1)",
   "studio.login.reason.INVALID_STAGE": "the prepared login layout failed validation",
   "studio.login.reason.INTERNAL": "an internal error stopped the operation",

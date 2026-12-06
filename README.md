@@ -503,7 +503,7 @@ every monitor, so a keystroke is never lost.
 the preview overlay with a preset without saving anything. `omarchy-shell lock
 preview` shows your saved look.
 
-Editors use three more calls on the same target: `catalog` (version 6) lists the elements, zones,
+Editors use three more calls on the same target: `catalog` (version 7) lists the elements, zones,
 styles, the element keys with their limits (`elementLimits`: ranges, glass styles, `screens`, the `align` values, and each element's own keys under `options` with their values and defaults, or `min`, `max` and `step` for a number; `elementKeysFor` names every key an element takes), the status items, whether Foamy Weather answers (`weather`), presets (with their thumbnails), background sources (`backgroundSources`, the animations among them in `backgroundAnimations`, the named colours in `backgroundColors`), shapes (`shapeKinds`, `shapeLimits` and `templates`; `backgroundDecor` for older clients), glass tints and the saved look; `previewLook '<json>'` previews an unsaved look;
 `saveLook '<json>'` saves one. Both take the look keys above, validated by the same
 rules; `saveLook` replaces only those keys in the `foamy.lock` entry and writes through

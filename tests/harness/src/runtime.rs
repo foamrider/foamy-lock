@@ -1018,7 +1018,7 @@ fn look(test: &Test) -> R {
     // tests/layout.test.cjs and tests/shapes.test.cjs; here only the keys
     // and what Service itself puts together.
     let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
-    ensure!(num(&catalog, "version")? == 6.0, "{}", catalog["version"]);
+    ensure!(num(&catalog, "version")? == 7.0, "{}", catalog["version"]);
     let mut keys: Vec<&str> = catalog
         .as_object()
         .ok_or("the catalog is not an object")?
@@ -1107,6 +1107,7 @@ fn look(test: &Test) -> R {
     ensure!(
         has("password", "reveal")
             && has("password", "textAlign")
+            && has("password", "shake")
             && !has("clock", "reveal")
             && !has("clock", "textAlign"),
         "elementKeysFor: {}",
