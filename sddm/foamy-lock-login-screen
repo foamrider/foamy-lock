@@ -773,7 +773,7 @@ UNIT
 
   # All executable assets must match the reviewed bundle. The three scene
   # data files may vary; the manifest alone cannot authorize renderer code.
-  reviewed_renderer "" 49766b931a28bd398a44070c655fb3fd4865f9ff195d8d596f24c6f967c86429 <"$staged_manifest" || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
+  reviewed_renderer "" 44e4b75be5dd3fa17a8c85ffca09d4ba30f5a4c026aeaee95695b72b62835f5a <"$staged_manifest" || refuse INVALID_STAGE "greetd renderer differs from the reviewed bundle"
 
   # Each file at most its listed size plus one byte, read as the user, so
   # the total stays within the 64 MiB the manifest check allowed.

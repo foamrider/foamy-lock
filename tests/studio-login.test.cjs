@@ -78,6 +78,7 @@ test('status replies become reports, and anything else is an error', () => {
     [0, line(status({ themeSetIn: 3 })), 'unexpected'],
     [0, line(status({ state: 'installed' })), 'unexpected'],
     [0, line(status({ installed: { plugin: '1', hash: HASH } })), 'unexpected'],
+    [0, line(status({ state: 'installed', installed: { plugin: '1', hash: [HASH] } })), 'unexpected'],
     [0, line(status({ state: 'installed', installed: { plugin: '1', hash: 'nothex' } })), 'unexpected'],
     [0, line(status({ managed: undefined })), 'unexpected'], [0, line(status({ managed: null })), 'unexpected'],
     [0, line(status({ managed: { theme: true } })), 'unexpected'],
@@ -208,6 +209,7 @@ test('stage replies: a stage folder in the runtime directory, or a code', () => 
     [124, '', 'timeout'], [-1, '', 'start-failed'], [127, '', 'helper-unavailable'],
     [0, line({ ok: true, dir: '/tmp/stage-Ab12', hash: HASH }), 'unexpected'],
     [0, line({ ok: true, dir: dir + '/../../x', hash: HASH }), 'unexpected'],
+    [0, line({ ok: true, dir, hash: [HASH] }), 'unexpected'],
     [0, line({ ok: true, dir, hash: 'short' }), 'unexpected'],
     [0, 'garbage', 'unexpected']
   ]

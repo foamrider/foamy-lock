@@ -239,13 +239,7 @@ function oldSurfaces(kind, frame) {
     const bottom = Math.min(H - margin, Math.ceil(bottomRow.y + bottomRow.height + pad))
     return [{x: margin, y: top, width: W - 2 * margin, height: bottom - top}]
   }
-  case 'island': case 'card': {
-    const held = zonesRect([kind === 'island' ? 'top-center' : 'middle-center'])
-    if (!held) return []
-    const padX = Math.round((kind === 'island' ? 34 : 36) * unit), padY = Math.round((kind === 'island' ? 12 : 36) * unit)
-    return [{x: Math.floor(held.x - padX), y: Math.floor(held.y - padY), width: Math.ceil(held.width + 2 * padX),
-      height: Math.ceil(held.height + 2 * padY)}]
-  }
+  case 'island': case 'card': return oldBox(kind, zonesRect, unit)
   case 'frame': {
     const inset = Math.round(12 * unit)
     return [{x: inset, y: inset, width: W - 2 * inset, height: H - 2 * inset}]
@@ -254,29 +248,41 @@ function oldSurfaces(kind, frame) {
   return []
 }
 
+function oldBox(kind, zonesRect, unit) {
+  const held = zonesRect([kind === 'island' ? 'top-center' : 'middle-center'])
+  if (!held) return []
+  const padX = Math.round((kind === 'island' ? 34 : 36) * unit), padY = Math.round((kind === 'island' ? 12 : 36) * unit)
+  return [{x: Math.floor(held.x - padX), y: Math.floor(held.y - padY), width: Math.ceil(held.width + 2 * padX),
+    height: Math.ceil(held.height + 2 * padY)}]
+}
+
 const SIZES = [[1920, 1080], [3440, 1440], [1280, 720], [1080, 1920], [800, 1000]]
 const ZONE_SETS = [[], ['top-center'], ['middle-center'], ['top-start', 'middle-start', 'bottom-start'],
   ['top-end', 'middle-end', 'bottom-end'], ['bottom-start', 'bottom-center', 'bottom-end'], ['top-start', 'top-center', 'top-end'],
   ['top-center', 'bottom-start', 'middle-start'], ['bottom-end', 'top-end'], ['bottom-start'], ['bottom-end', 'middle-center']]
+
+function assertTemplateGeometry(kind, frame, zones) {
+  const old = oldSurfaces(kind, frame)
+  const now = Layout.shapeRects(Layout.template(kind), frame)
+  const where = `${kind} ${frame.width}x${frame.height}${frame.rightToLeft ? ' rtl' : ''} ${zones.join(',') || 'empty'}`
+  assert.equal(now.length, old.length, where)
+  // Split and sheet round their thickness up now (they rounded to the
+  // nearest): a pixel at most. Everything else is exact.
+  const slack = kind === 'split' || kind === 'sheet' ? 1 : 0
+  for (let i = 0; i < old.length; i++) {
+    for (const key of ['x', 'y', 'width', 'height']) {
+      const off = Math.abs(now[i][key] - old[i][key])
+      assert.ok(off <= slack, `${where} surface ${i} ${key}: ${now[i][key]}, was ${old[i][key]}`)
+    }
+  }
+}
 
 test('the templates draw what the fixed decorations drew, over a grid of screens', () => {
   let cases = 0
   for (const [width, height] of SIZES) for (const rightToLeft of [false, true]) for (let z = 0; z < ZONE_SETS.length; z++) {
     const frame = screen(width, height, rightToLeft, ZONE_SETS[z], 7 * z + width + (rightToLeft ? 1 : 0))
     for (const kind of Layout.DECORATIONS.filter(d => d !== 'none')) {
-      const old = oldSurfaces(kind, frame)
-      const now = Layout.shapeRects(Layout.template(kind), frame)
-      const where = `${kind} ${width}x${height}${rightToLeft ? ' rtl' : ''} ${ZONE_SETS[z].join(',') || 'empty'}`
-      assert.equal(now.length, old.length, where)
-      // Split and sheet round their thickness up now (they rounded to the
-      // nearest): a pixel at most. Everything else is exact.
-      const slack = kind === 'split' || kind === 'sheet' ? 1 : 0
-      for (let i = 0; i < old.length; i++) {
-        for (const key of ['x', 'y', 'width', 'height']) {
-          const off = Math.abs(now[i][key] - old[i][key])
-          assert.ok(off <= slack, `${where} surface ${i} ${key}: ${now[i][key]}, was ${old[i][key]}`)
-        }
-      }
+      assertTemplateGeometry(kind, frame, ZONE_SETS[z])
       cases++
     }
   }
