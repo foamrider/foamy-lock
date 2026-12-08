@@ -40,6 +40,10 @@ var TAG = /^[A-Za-z0-9_-]{1,35}$/
 var CODE = /^[A-Z_]{1,40}$/
 var KIND_CODE = /^[a-z-]{1,48}$/
 
+function validHash(value) {
+  return typeof value === "string" && HASH.test(value)
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
@@ -90,22 +94,8 @@ function shortText(text, limit) {
 function statusReport(exitCode, text) {
   var data = replyOf(text)
   if (exitCode !== 0 || !data || data.ok !== true) return { ok: false, code: failureCode(exitCode, data) }
-  var bad = { ok: false, code: "unexpected" }
-  if (STATES.indexOf(data.state) === -1 || typeof data.theme !== "string" || typeof data.themeDir !== "string"
-      || typeof data.autologin !== "boolean") return bad
-  if (data.themeSetIn !== null && typeof data.themeSetIn !== "string") return bad
-  if (!isPlainObject(data.managed) || typeof data.managed.theme !== "boolean" || typeof data.managed.dropin !== "boolean")
-    return bad
-  var installed = null
-  if (data.installed !== null) {
-    if (!isPlainObject(data.installed) || typeof data.installed.plugin !== "string" || !HASH.test(String(data.installed.hash)))
-      return bad
-    installed = { plugin: data.installed.plugin, hash: data.installed.hash }
-  }
-  // `installed` comes with exactly these two states (status.rs).
-  if ((installed !== null) !== (data.state === "installed" || data.state === "overridden")) return bad
-  // A reason exactly with `unavailable`.
-  if (data.state === "unavailable" ? REASONS.indexOf(data.reason) === -1 : data.reason !== undefined) return bad
+  if (!validStatusFields(data) || !validInstallation(data)) return { ok: false, code: "unexpected" }
+  var installed = data.installed && { plugin: data.installed.plugin, hash: data.installed.hash }
   var report = {
     ok: true, state: data.state, theme: shortText(data.theme, MAX_THEME_TEXT),
     themeSetIn: data.themeSetIn === null ? null : shortText(data.themeSetIn, MAX_PATH_TEXT),
@@ -113,13 +103,31 @@ function statusReport(exitCode, text) {
     managed: { theme: data.managed.theme, dropin: data.managed.dropin }
   }
   if (data.backend !== undefined || data.supported !== undefined || data.legacySddm !== undefined) {
-    if (data.backend !== "greetd" || typeof data.supported !== "boolean" || typeof data.legacySddm !== "boolean") return bad
+    if (data.backend !== "greetd" || typeof data.supported !== "boolean" || typeof data.legacySddm !== "boolean")
+      return { ok: false, code: "unexpected" }
     report.backend = data.backend
     report.supported = data.supported
     report.legacySddm = data.legacySddm
   }
   if (data.state === "unavailable") report.reason = data.reason
   return report
+}
+
+function validStatusFields(data) {
+  if (STATES.indexOf(data.state) === -1 || typeof data.theme !== "string" || typeof data.themeDir !== "string"
+      || typeof data.autologin !== "boolean") return false
+  if (data.themeSetIn !== null && typeof data.themeSetIn !== "string") return false
+  if (!isPlainObject(data.managed) || typeof data.managed.theme !== "boolean" || typeof data.managed.dropin !== "boolean")
+    return false
+  // A reason exactly with `unavailable`.
+  return data.state === "unavailable" ? REASONS.indexOf(data.reason) !== -1 : data.reason === undefined
+}
+
+function validInstallation(data) {
+  var installed = data.installed
+  // The publisher reports an installation only in these two states.
+  if (data.state !== "installed" && data.state !== "overridden") return installed === null
+  return isPlainObject(installed) && typeof installed.plugin === "string" && validHash(installed.hash)
 }
 
 // The look shows a picture: an Omarchy wallpaper or a custom image (a
@@ -200,7 +208,7 @@ function stageReport(exitCode, text, runtimeDir) {
   var parent = String(runtimeDir || "") + "/foamy-lock/login-screen/"
   var dir = typeof data.dir === "string" ? data.dir : ""
   if (parent[0] !== "/" || dir.indexOf(parent) !== 0 || !/^stage-[A-Za-z0-9]{1,32}$/.test(dir.slice(parent.length))
-      || !HASH.test(String(data.hash))) return { ok: false, code: "unexpected" }
+      || !validHash(data.hash)) return { ok: false, code: "unexpected" }
   return { ok: true, dir: dir, hash: data.hash }
 }
 
