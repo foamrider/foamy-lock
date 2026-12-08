@@ -933,22 +933,9 @@ bash tests/greeter.sh                        # the login-screen theme in sddm-gr
 bash tests/kit-check.sh
 ```
 
-The tests are Rust (`tests/harness`), Python 3 and Node (development only; the plugin does not need
-them at runtime). `tests/plaintext.test.cjs` is a lint: every `Text` in the plugin's QML sets
-`textFormat: Text.PlainText` (Text's default renders markup, so a file name like
-`<img src='data:…'>` would make Qt decode an image outside the sandbox); an exception needs an
-entry with its reason in the test's `ALLOWED`. `artwork_test.py` runs the helper as a process: it checks the
-request/reply contract, the exact Bubblewrap command line, environment, rlimits,
-inherited descriptors, policy and seccomp program (through stand-in `bwrap` and
-`magick` scripts in an outer Bubblewrap namespace), HTTPS against a local TLS
-server, and the real sandbox. It also covers the `wallpaper` subcommand (link chains,
-touches, rewrites and failures against `readlink -f`). The `background` job's request
-checks, limits, PNG writer and a real-sandbox decode are Rust unit tests in `native/`
-(run by `build-native.sh --test`). `FOAMY_HELPER` selects another
-build; the aarch64 binary runs through qemu binfmt, which has no seccomp, so its
-real-sandbox tests are skipped. The HTTPS tests use the helper's test-only `FOAMY_LOCK_TEST_RESOLVE`
-and `FOAMY_LOCK_TEST_CONNECT` overrides (documented in `native/src/main.rs`; the
-shell clears the helper's environment, so they never apply there).
+[tests/suite.sh](tests/suite.sh) selects the Node, Python and offscreen
+tests. Unit tests run the artwork helper against fake tools and local HTTPS.
+Set `FOAMY_HELPER` to test a different binary. qemu-user skips real seccomp tests.
 
 ### Rebuilding the helper
 
@@ -979,108 +966,11 @@ property, so a host can supply samples (`liveSources: false` opens no PipeWire,
 Bluetooth or Hyprland connection). The tests replace those data sources in
 `LockView.qml` alone (`tests/harness/fixtures`).
 
-The render, parity, layout, styles, placement, runtime, password, studio and thumbnails commands run through `tests/harness.sh`, which builds and
-runs `tests/harness`: a development-only Rust crate (std only apart from `serde_json`
-for the runtime test's status replies, its own workspace, so the helper's `native.pin`
-doesn't cover it; built under `~/.cache/foamy-native`, never inside the plugin;
-`cargo test` checks that the real Service.qml and `LockView.qml` still have every
-pattern the harness patches, and the harness's other unit checks). Each run
-works in a new directory under `$TMPDIR`, kept as evidence, with Quickshell's IPC
-socket inside it; a `TMPDIR` so deep that the socket's path could pass the 107
-bytes a Unix socket path holds is refused (`tests/suite.sh` makes a short one).
-
-The parity test renders the current view next to 1.2.0's `LockView.qml` (from git) with the same synthetic
-data, and compares the position, size, visibility, text and font size of every
-named item, within 1 px, in nine states (sizes from 700 × 1200 to 3440 × 1440,
-12-hour time, failure, checking, hidden identity, no media or battery, fingerprint
-unavailable, no wallpaper, right-to-left), once the current view's geometry check
-has run and both views are still. `--baseline REV` compares with another
-revision.
-
-The layout test runs every preset in `Layout.SELECTABLE_PRESETS` (four
-quickshells at a time) through five sizes (1920 × 1080, 3440 × 1440, 1280 × 720,
-1080 × 1920 and 800 × 1000), 12- and 24-hour time, typing,
-secondary screens and right-to-left, where every element and shape must
-mirror. No preset may fall back or have any geometry problem; the field and every element must sit wholly
-inside or outside each shape (and inside a frame), shapes must be under every
-element (frosted ones first) and draw what the fixed decorations of 6efe1fd drew
-(within a pixel); a drawn
-background must hold its still frame under the software renderer; the system
-panel must have its readings (from fixtures, not the real `/proc`). The foamy
-run also switches one view through every preset and back, which must restore
-its geometry exactly, and forces the fallback chain.
-
-The thumbnails show each preset at 1920 × 1080 with the synthetic data and a
-fixed dark theme, scaled to 480 × 270. The offscreen platform has no GPU, so
-they show CPU rendering: no blur, and the avatar's initial instead of a
-picture. `tests/thumbnails.test.cjs` checks that every selectable preset has a
-480 × 270 thumbnail there and that none is left for a preset that can no longer be
-chosen; `thumbnails` waits for each preset's geometry check before it captures, and
-fails when the preset falls back. On the Omarchy host (not with `--ci`),
-`tests/suite.sh` runs `thumbnails --check`: it renders them again and fails,
-naming the presets, when a committed thumbnail differs in any byte from what
-its preset draws now. Re-render those with
-`tests/harness.sh thumbnails --preset NAME` (all of them after a Qt or font
-update), look at them and commit them.
-
-The placement cases (`placement`, also run by `layout` without `--preset`) put
-`scale`, `opacity`, `offset`, `glass`, `screens` and `align` on one view: an offset off
-the screen, onto another zone's element, into its own stack or onto the field,
-the field moved above the top third, a scale that overflows, an offset mirrored
-right-to-left, a primary-only element on a secondary view, an element aligned in
-a side zone (mirrored) and in the centre column, the field's text alignment, zone shapes that keep
-fitting the un-offset zones and module shapes that follow their modules (offset,
-scale, late media, mirrored), an absorbing box compared pixel for
-pixel with the module's own surface, weather arriving after the check, the weather's
-glass, details and screens, and the status sources (made only while an item needs
-them, none with `liveSources: false`, an empty status hidden, a reading kept while the display sleeps and dropped once it is no longer
-listed, the keyboard pill's short layout name). Each expects its
-geometry code, and a view with `latchFallback: false` (for an editor) must report
-it without falling back.
-
-The style sweep (`styles`, also run by `layout` without `--preset`) shows every
-style of every element in each column of its row at 1920 × 1080 and 800 × 1000,
-in the states that can change its row: 12- and 24-hour time for the date, clock,
-status and weather, typing and idle on primary and secondary screens for the account
-and the field, primary and secondary for the media, idle on the primary screen
-otherwise. The field must stay on screen, uncovered, live, focused and one size;
-every element and its parts must stay in place, the avatar square, and nothing
-may fall back.
-It also shows every status item at once in each status style and column, and the
-weather with its widest sample (every detail, a 64-character condition and an
-80-character place). It then switches one view through every style, left-to-right
-and mirrored, and back to the default, whose geometry must return exactly, and
-types into each field style with `reveal: "typing"` on primary and secondary
-screens (hidden while idle with the hint kept, shown when typed into, failed or
-checking, never moved). With `FOAMY_RENDER_OUT` it keeps two captures per case.
-
-The render test uses the real view with synthetic account, network, battery, and
-media data. It saves wide, narrow, error, and busy-state images in a temporary
-folder, including populated artwork and icon fallbacks; set `FOAMY_RENDER_OUT` to
-a directory to keep a copy. It is hermetic: a temporary home and config, in English and Norwegian
-(the shipped catalogs) unless `--language CODE` picks one, whatever the desktop uses;
-it also checks that the unlock hint is never truncated or clipped. It clicks the media's
-next button, checks the failure and "Checking…" text in each language, and fails on plugin
-QML warnings. `preview.png` is the first
-1920 × 1080 capture with `artworkPath` cleared: the offscreen software renderer
-draws no masked artwork, so the screenshot shows the music icon. Artwork tests exercise
-the real sandbox with small synthetic images, a local TLS fixture, URL and file
-restrictions, byte and decoder limits, caching, cancellation, and stale results.
-They require host support for unprivileged namespaces and a private session bus;
-a restricted agent/container sandbox may prevent these even when the desktop
-supports them. The runtime test runs the real `Service.qml` with an isolated home,
-runtime directory and session bus, simulated PAM, session-lock and view objects, a
-stand-in for Hyprland's monitor list (the DPMS state the display commands set), and
-stand-in desktop commands, and drives it over `quickshell ipc`; it does not lock the
-desktop or authenticate a user. It also covers the weather: a stand-in
-`foamy.weather` target in IpcRegistry (no target: nothing is called; an older one
-without `current()` reaches a recording `omarchy-shell` stand-in), asked on opening
-and every poll only for a shown weather and never while blanked, pending retries,
-and stale, not-ok and invalid replies hidden.
-It runs the real helper against a temporary wallpaper link: relative and retargeted
-links, touched and rewritten files, dangling links, directories and a missing helper.
-A real password/fingerprint unlock, suspend/resume, and multi-monitor lock cycle
-still require supervised validation after installation.
+[tests/harness.sh](tests/harness.sh) builds the test harness outside the
+watched plugin directory. Parity checks need Git history. Use
+`thumbnails --check` to compare renders without updating the tracked PNGs.
+Runtime tests use simulated PAM, session lock and display commands. Real
+unlock, suspend/resume and multi-monitor locking need supervised validation.
 
 The Rust harness runs once per invocation. By default it uses the first configured shell
 in this order: `$OMARCHY_TEST_ROOT/shell`, `FOAMY_HOST_45`, `FOAMY_HOST_46`,

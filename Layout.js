@@ -428,6 +428,12 @@ function elementError(name, value) {
     var problem = optionError(name, option, options[option], value[option])
     if (problem) return problem
   }
+  var limits = limitsFor(name)
+  return elementPlacementError(name, value) || elementDimensionsError(name, value, limits)
+    || elementSurfaceError(name, value, limits)
+}
+
+function elementPlacementError(name, value) {
   if (value.zone !== undefined && ZONES.indexOf(value.zone) === -1)
     return "layout." + name + ".zone must be one of " + ZONES.join(", ")
   if (value.style !== undefined && STYLES[name].indexOf(value.style) === -1)
@@ -437,7 +443,10 @@ function elementError(name, value) {
     return "layout." + name + ".order must be an integer from -99 to 99"
   if (value.hidden !== undefined && typeof value.hidden !== "boolean")
     return "layout." + name + ".hidden must be true or false"
-  var limits = limitsFor(name)
+  return ""
+}
+
+function elementDimensionsError(name, value, limits) {
   if (value.scale !== undefined && !(inRange(value.scale, limits.scale) && onStep(value.scale, limits.scale.step)))
     return "layout." + name + ".scale must be a number from " + limits.scale.min + " to " + limits.scale.max
       + " in steps of " + limits.scale.step
@@ -454,6 +463,10 @@ function elementError(name, value) {
           + limits.offset.max + " (a fraction of the screen's " + (axis === "x" ? "width" : "height") + ")"
     }
   }
+  return ""
+}
+
+function elementSurfaceError(name, value, limits) {
   if (value.glass !== undefined) {
     if (!GLASS_STYLES[name]) return "layout." + name + ".glass isn't supported: the " + label(name) + " has no glass surface"
     if (!inRange(value.glass, limits.glass))
@@ -652,6 +665,13 @@ function layoutError(elements) {
   return ""
 }
 
+function validBackgroundPath(path) {
+  if (path === undefined || path === "") return true
+  if (typeof path !== "string" || path.length > 4096) return false
+  return path[0] === "/" && path.indexOf("\u0000") === -1 && path.split("/").indexOf("..") === -1
+    && (PICTURE_PATTERN.test(path) || isVideoPath(path))
+}
+
 function backgroundError(value) {
   if (!isPlainObject(value)) return "background must be an object"
   for (var key in value) {
@@ -659,13 +679,11 @@ function backgroundError(value) {
   }
   if (value.source !== undefined && BACKGROUND_SOURCES.indexOf(value.source) === -1)
     return "background.source must be one of " + BACKGROUND_SOURCES.join(", ")
-  if (value.path !== undefined && (typeof value.path !== "string" || value.path.length > 4096
-      || (value.path !== "" && (value.path[0] !== "/" || value.path.indexOf("\u0000") !== -1
-        || value.path.split("/").indexOf("..") !== -1 || !(PICTURE_PATTERN.test(value.path) || isVideoPath(value.path))))))
+  if (!validBackgroundPath(value.path))
     return "background.path must be an absolute picture (.png, .jpg, .webp) or video (.mp4, .m4v, .mov, .mkv, .webm) path without parent traversal"
-  if (value.blur !== undefined && (typeof value.blur !== "number" || !(value.blur >= 0 && value.blur <= 1)))
+  if (value.blur !== undefined && !inRange(value.blur, { min: 0, max: 1 }))
     return "background.blur must be a number from 0 to 1"
-  if (value.dim !== undefined && (typeof value.dim !== "number" || !(value.dim >= 0 && value.dim <= 0.9)))
+  if (value.dim !== undefined && !inRange(value.dim, { min: 0, max: 0.9 }))
     return "background.dim must be a number from 0 to 0.9"
   if (value.decor !== undefined && DECORATIONS.indexOf(value.decor) === -1)
     return "background.decor must be one of " + DECORATIONS.join(", ")
@@ -989,7 +1007,7 @@ function parseUserPresets(entry) {
   var result = { presets: [], invalid: 0, error: "" }
   if (list === undefined) return result
   if (!Array.isArray(list)) return { presets: [], invalid: 1, error: "userPresets must be a list" }
-  var seen = {}
+  var seen = new Set()
   var bytes = 2
   function drop(index, problem) {
     result.invalid++
@@ -1014,10 +1032,10 @@ function parseUserPresets(entry) {
       break
     }
     var problem = userPresetError(item)
-    if (!problem && seen[item.id]) problem = "id " + item.id + " is used twice"
+    if (!problem && seen.has(item.id)) problem = "id " + item.id + " is used twice"
     if (problem) drop(i, problem)
     else {
-      seen[item.id] = true
+      seen.add(item.id)
       result.presets.push({ id: item.id, name: item.name, look: copy(item.look), effective: parseLook(item.look).look })
     }
   }
@@ -1282,61 +1300,88 @@ function shapeError(shape, index) {
     if (SHAPE_KEY_ORDER.indexOf(key) === -1) return path + " has an unknown key: " + key
     if (SHAPE_KEYS[kind].indexOf(key) === -1) return path + "." + key + " isn't taken by a " + kind
   }
+  var problem = shapePlacementError(path, shape) || shapeDimensionsError(path, shape)
+    || shapeFillError(path, shape.fill) || shapeBorderError(path, shape.border, kind)
+  if (problem) return problem
+  if (shape.absorb !== undefined && typeof shape.absorb !== "boolean") return path + ".absorb must be true or false"
+  return shape.style === undefined ? "" : choiceError(path + ".style", shape.style, FRAME_STYLES)
+}
+
+function shapePlacementError(path, shape) {
+  var kind = shape.kind
   var problem = ""
   if (kind === "box" && shape.wrap === undefined) return path + ".wrap is required for a box"
   if (shape.wrap !== undefined && (problem = wrapError(path + ".wrap", shape.wrap))) return problem
   if (kind === "panel" && shape.edge === undefined) return path + ".edge is required for a panel"
   if (shape.edge !== undefined && (problem = choiceError(path + ".edge", shape.edge, SHAPE_EDGES))) return problem
-  if (shape.pad !== undefined) {
-    if (kind === "box") {
-      var pad = shape.pad
-      if (!isPlainObject(pad) || pad.x === undefined || pad.y === undefined)
-        return path + ".pad must be an object with both x and y"
-      for (var axis in pad) {
-        if (axis !== "x" && axis !== "y") return path + ".pad has an unknown key: " + axis
-        if ((problem = integerError(path + ".pad." + axis, pad[axis], SHAPE_LIMITS.pad.box))) return problem
-      }
-    } else if ((problem = integerError(path + ".pad", shape.pad, SHAPE_LIMITS.pad.panel))) return problem
+  return ""
+}
+
+function shapePadError(path, pad, kind) {
+  if (pad === undefined) return ""
+  if (kind !== "box") return integerError(path + ".pad", pad, SHAPE_LIMITS.pad.panel)
+  if (!isPlainObject(pad) || pad.x === undefined || pad.y === undefined)
+    return path + ".pad must be an object with both x and y"
+  for (var axis in pad) {
+    if (axis !== "x" && axis !== "y") return path + ".pad has an unknown key: " + axis
+    var problem = integerError(path + ".pad." + axis, pad[axis], SHAPE_LIMITS.pad.box)
+    if (problem) return problem
   }
+  return ""
+}
+
+function shapeDimensionsError(path, shape) {
+  var kind = shape.kind
+  var problem = shapePadError(path, shape.pad, kind)
+  if (problem) return problem
   if (shape.stretch !== undefined && (problem = choiceError(path + ".stretch", shape.stretch, SHAPE_STRETCHES))) return problem
   if (shape.inset !== undefined) {
     if (kind === "box" && shape.stretch !== "across") return path + ".inset needs stretch \"across\" on a box"
     if ((problem = integerError(path + ".inset", shape.inset, SHAPE_LIMITS.inset[kind]))) return problem
   }
-  if (shape.size !== undefined) {
-    var size = shape.size
-    if (!isPlainObject(size)) return path + ".size must be an object with min, max or fillPast"
-    for (var part in size) {
-      if (["min", "max", "fillPast"].indexOf(part) === -1) return path + ".size has an unknown key: " + part
-      if ((problem = lengthError(path + ".size." + part, size[part]))) return problem
-    }
-    if (size.min && size.max && Object.keys(size.min)[0] === Object.keys(size.max)[0]
-        && size.min[Object.keys(size.min)[0]] > size.max[Object.keys(size.max)[0]])
-      return path + ".size.min must not be more than size.max"
-  }
+  problem = shapeSizeError(path, shape.size)
+  if (problem) return problem
   if (shape.radius !== undefined && !(kind === "box" && shape.radius === "auto")
       && (problem = integerError(path + ".radius", shape.radius, SHAPE_LIMITS.radius[kind])))
     return kind === "box" ? problem + ", or \"auto\"" : problem
-  if (shape.fill !== undefined) {
-    var fill = shape.fill
-    if (!isPlainObject(fill)) return path + ".fill must be an object with color, opacity or frost"
-    for (var f in fill) if (["color", "opacity", "frost"].indexOf(f) === -1) return path + ".fill has an unknown key: " + f
-    if (fill.color !== undefined && (problem = choiceError(path + ".fill.color", fill.color, SHAPE_FILLS))) return problem
-    if (fill.opacity !== undefined && !inRange(fill.opacity, SHAPE_LIMITS.opacity))
-      return path + ".fill.opacity must be a number from 0 to 1"
-    if (fill.frost !== undefined && typeof fill.frost !== "boolean") return path + ".fill.frost must be true or false"
+  return ""
+}
+
+function shapeSizeError(path, size) {
+  if (size === undefined) return ""
+  if (!isPlainObject(size)) return path + ".size must be an object with min, max or fillPast"
+  for (var part in size) {
+    if (["min", "max", "fillPast"].indexOf(part) === -1) return path + ".size has an unknown key: " + part
+    var problem = lengthError(path + ".size." + part, size[part])
+    if (problem) return problem
   }
-  if (shape.border !== undefined) {
-    var border = shape.border
-    if (!isPlainObject(border)) return path + ".border must be an object with color, width or sides"
-    for (var b in border) if (["color", "width", "sides"].indexOf(b) === -1) return path + ".border has an unknown key: " + b
-    if (border.color !== undefined && (problem = choiceError(path + ".border.color", border.color, SHAPE_BORDERS))) return problem
-    if (border.width !== undefined && (problem = integerError(path + ".border.width", border.width, SHAPE_LIMITS.border))) return problem
-    if (border.sides !== undefined && (problem = choiceError(path + ".border.sides", border.sides, SHAPE_SIDES))) return problem
-    if (border.sides === "inner" && kind !== "panel") return path + ".border.sides \"inner\" is for a panel"
-  }
-  if (shape.absorb !== undefined && typeof shape.absorb !== "boolean") return path + ".absorb must be true or false"
-  if (shape.style !== undefined && (problem = choiceError(path + ".style", shape.style, FRAME_STYLES))) return problem
+  if (size.min && size.max && Object.keys(size.min)[0] === Object.keys(size.max)[0]
+      && size.min[Object.keys(size.min)[0]] > size.max[Object.keys(size.max)[0]])
+    return path + ".size.min must not be more than size.max"
+  return ""
+}
+
+function shapeFillError(path, fill) {
+  if (fill === undefined) return ""
+  var problem
+  if (!isPlainObject(fill)) return path + ".fill must be an object with color, opacity or frost"
+  for (var f in fill) if (["color", "opacity", "frost"].indexOf(f) === -1) return path + ".fill has an unknown key: " + f
+  if (fill.color !== undefined && (problem = choiceError(path + ".fill.color", fill.color, SHAPE_FILLS))) return problem
+  if (fill.opacity !== undefined && !inRange(fill.opacity, SHAPE_LIMITS.opacity))
+    return path + ".fill.opacity must be a number from 0 to 1"
+  if (fill.frost !== undefined && typeof fill.frost !== "boolean") return path + ".fill.frost must be true or false"
+  return ""
+}
+
+function shapeBorderError(path, border, kind) {
+  if (border === undefined) return ""
+  var problem
+  if (!isPlainObject(border)) return path + ".border must be an object with color, width or sides"
+  for (var b in border) if (["color", "width", "sides"].indexOf(b) === -1) return path + ".border has an unknown key: " + b
+  if (border.color !== undefined && (problem = choiceError(path + ".border.color", border.color, SHAPE_BORDERS))) return problem
+  if (border.width !== undefined && (problem = integerError(path + ".border.width", border.width, SHAPE_LIMITS.border))) return problem
+  if (border.sides !== undefined && (problem = choiceError(path + ".border.sides", border.sides, SHAPE_SIDES))) return problem
+  if (border.sides === "inner" && kind !== "panel") return path + ".border.sides \"inner\" is for a panel"
   return ""
 }
 
@@ -1364,6 +1409,14 @@ function sameValue(a, b) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+function nonDefaultProperties(value, defaults) {
+  var own = {}
+  for (var key in defaults) {
+    if (value[key] !== undefined && value[key] !== defaults[key]) own[key] = value[key]
+  }
+  return own
+}
+
 // One shape in canonical form: keys in SHAPE_KEY_ORDER, the kind's defaults
 // left out (inside fill and border too; an empty fill or border goes),
 // `wrap` lists in ZONES or ELEMENTS order. A valid shape stays valid.
@@ -1388,9 +1441,7 @@ function canonicalShape(shape) {
       for (var p = 0; p < parts.length; p++) if (value[parts[p]] !== undefined) size[parts[p]] = value[parts[p]]
       value = size
     } else if (key === "fill" || key === "border") {
-      var own = {}
-      var subDefaults = defaults[key]
-      for (var sub in subDefaults) if (value[sub] !== undefined && value[sub] !== subDefaults[sub]) own[sub] = value[sub]
+      var own = nonDefaultProperties(value, defaults[key])
       if (Object.keys(own).length === 0) continue
       value = own
     }
@@ -1506,9 +1557,7 @@ function sizeBound(length, span, unit, rounded) {
 // rectangles, rounded out to whole pixels; module wraps the drawn ones,
 // exactly, so a zero-padding box draws the module's own surface.
 function shapeRects(shapes, frame) {
-  var W = frame.width, H = frame.height, u = frame.uiScale
-  var rtl = !!frame.rightToLeft
-  var px = function(n) { return Math.round(n * u) }
+  var px = function(n) { return Math.round(n * frame.uiScale) }
   var elements = frame.elements || {}
   var out = []
   var list = shapes || []
@@ -1517,102 +1566,124 @@ function shapeRects(shapes, frame) {
   for (var g = 0; g < list.length; g++) if (!isFrosted(list[g])) order.push(g)
   for (var o = 0; o < order.length; o++) {
     var index = order[o]
-    var shape = list[index]
-    var kind = shape.kind
-    var defaults = SHAPE_DEFAULTS[kind]
-    var value = function(key) { return shape[key] !== undefined ? shape[key] : defaults[key] }
-    var result = { index: index, kind: kind }
-    if (kind === "frame") {
-      var frameInset = px(value("inset"))
-      var style = value("style")
-      if (style === "auto") style = frame.tint === "accent" ? "glow" : "bezel"
-      result.x = frameInset; result.y = frameInset
-      result.width = W - 2 * frameInset; result.height = H - 2 * frameInset
-      result.inset = frameInset
-      result.radius = px(value("radius"))
-      result.style = style
-      result.wraps = []
-      out.push(result)
-      continue
-    }
-    var names = wrappedNames(shape, elements, frame)
-    var modules = !!(shape.wrap && shape.wrap.modules)
-    var R = unionRect(names.map(function(name) { return modules ? elements[name].drawn : elements[name].reserved }))
-    var inset = px(value("inset"))
-    var rect = null
-    var filled = false
-    if (kind === "box") {
-      if (!R) continue
-      var padX = px(value("pad").x), padY = px(value("pad").y)
-      var down = modules ? function(n) { return n } : Math.floor
-      var up = modules ? function(n) { return n } : Math.ceil
-      if (value("stretch") === "across") {
-        var top = Math.max(inset, down(R.y - padY))
-        var bottom = Math.min(H - inset, up(R.y + R.height + padY))
-        rect = { x: inset, y: top, width: W - 2 * inset, height: bottom - top }
-      } else {
-        rect = { x: down(R.x - padX), y: down(R.y - padY), width: up(R.width + 2 * padX), height: up(R.height + 2 * padY) }
-      }
-      var radius = value("radius")
-      if (radius === "auto") {
-        var only = names.length === 1 ? elements[names[0]] : null
-        radius = only && only.radius >= 0 ? only.radius + Math.min(padX, padY) : px(defaults.radius)
-      } else radius = px(radius)
-      result.radius = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2))
-    } else {
-      var edge = shape.edge
-      var across = edge === "start" || edge === "end"
-      var span = across ? W : H
-      var onLeft = (edge === "start") !== rtl
-      var size = shape.size || {}
-      var least = sizeBound(size.min, span, u, true)
-      var most = sizeBound(size.max, span, u, true)
-      var past = sizeBound(size.fillPast, span, u, false)
-      var thick = least || 0
-      if (R) {
-        var reach = edge === "top" ? R.y + R.height : edge === "bottom" ? H - R.y : onLeft ? R.x + R.width : W - R.x
-        thick = Math.ceil(reach - inset + px(value("pad")))
-        if (least !== null) thick = Math.max(thick, least)
-      }
-      if (most !== null) thick = Math.min(thick, most)
-      var room = span - 2 * inset
-      if (past !== null && thick > past) thick = room
-      thick = Math.min(thick, room)
-      if (!(thick > 0)) continue
-      filled = thick >= room
-      if (across) rect = { x: onLeft ? inset : W - inset - thick, y: inset, width: thick, height: H - 2 * inset }
-      else rect = { x: inset, y: edge === "top" ? inset : H - inset - thick, width: W - 2 * inset, height: thick }
-      result.edge = edge
-      result.filled = filled
-      result.radius = Math.max(0, Math.min(px(value("radius")), rect.width / 2, rect.height / 2))
-    }
-    result.x = rect.x; result.y = rect.y; result.width = rect.width; result.height = rect.height
-    var fill = shape.fill || {}
-    var color = fill.color !== undefined ? fill.color : SHAPE_FILL_DEFAULTS.color
-    if (color === "auto") color = frame.tint === "none" || !frame.tint ? "black" : "glass"
-    result.fill = color
-    result.opacity = fill.opacity !== undefined ? fill.opacity : SHAPE_FILL_DEFAULTS.opacity
-    result.frost = fill.frost === true
-    // "surface": the module's own glass when it wraps exactly one, else the look's.
-    result.glass = names.length === 1 && elements[names[0]].glass !== undefined ? elements[names[0]].glass : frame.glass
-    var border = shape.border || {}
-    var width = border.width !== undefined ? border.width : SHAPE_BORDER_DEFAULTS.width
-    var sides = border.sides !== undefined ? border.sides : SHAPE_BORDER_DEFAULTS.sides
-    result.border = { color: border.color !== undefined ? border.color : SHAPE_BORDER_DEFAULTS.color,
-      width: width > 0 ? Math.max(1, Math.round(width * u)) : 0, sides: sides }
-    // The inner edge of a panel (not drawn when it fills the screen).
-    result.line = null
-    if (kind === "panel" && sides === "inner" && result.border.width > 0 && !filled) {
-      var bw = result.border.width
-      result.line = result.edge === "top" ? { x: rect.x, y: rect.y + rect.height - bw, width: rect.width, height: bw }
-        : result.edge === "bottom" ? { x: rect.x, y: rect.y, width: rect.width, height: bw }
-        : { x: onLeft ? rect.x + rect.width - bw : rect.x, y: rect.y, width: bw, height: rect.height }
-    }
-    result.wraps = names
-    result.modules = modules
-    out.push(result)
+    var rect = shapeRect(list[index], index, frame, elements, px)
+    if (rect) out.push(rect)
   }
   return out
+}
+
+function shapeRect(shape, index, frame, elements, px) {
+  var kind = shape.kind
+  var defaults = SHAPE_DEFAULTS[kind]
+  var value = function(key) { return shape[key] !== undefined ? shape[key] : defaults[key] }
+  var result = { index: index, kind: kind }
+  if (kind === "frame") {
+    var frameInset = px(value("inset"))
+    var style = value("style")
+    if (style === "auto") style = frame.tint === "accent" ? "glow" : "bezel"
+    result.x = frameInset; result.y = frameInset
+    result.width = frame.width - 2 * frameInset; result.height = frame.height - 2 * frameInset
+    result.inset = frameInset
+    result.radius = px(value("radius"))
+    result.style = style
+    result.wraps = []
+    return result
+  }
+  var names = wrappedNames(shape, elements, frame)
+  var modules = !!(shape.wrap && shape.wrap.modules)
+  var bounds = unionRect(names.map(function(name) { return modules ? elements[name].drawn : elements[name].reserved }))
+  var only = names.length === 1 ? elements[names[0]] : null
+  var rect = kind === "box" ? boxRect(frame, bounds, modules, only, value, px) : panelRect(frame, bounds, shape, value, px)
+  if (!rect) return null
+  if (kind === "panel") {
+    result.edge = rect.edge
+    result.filled = rect.filled
+  }
+  result.radius = rect.radius
+  result.x = rect.x; result.y = rect.y; result.width = rect.width; result.height = rect.height
+  applyShapeSurface(result, shape, frame, only)
+  result.wraps = names
+  result.modules = modules
+  return result
+}
+
+function boxRect(frame, bounds, modules, only, value, px) {
+  if (!bounds) return null
+  var rect
+  var padX = px(value("pad").x), padY = px(value("pad").y)
+  var down = modules ? function(n) { return n } : Math.floor
+  var up = modules ? function(n) { return n } : Math.ceil
+  if (value("stretch") === "across") {
+    var inset = px(value("inset"))
+    var top = Math.max(inset, down(bounds.y - padY))
+    var bottom = Math.min(frame.height - inset, up(bounds.y + bounds.height + padY))
+    rect = { x: inset, y: top, width: frame.width - 2 * inset, height: bottom - top }
+  } else {
+    rect = { x: down(bounds.x - padX), y: down(bounds.y - padY), width: up(bounds.width + 2 * padX), height: up(bounds.height + 2 * padY) }
+  }
+  var radius = value("radius")
+  if (radius === "auto") {
+    radius = only && only.radius >= 0 ? only.radius + Math.min(padX, padY) : px(SHAPE_DEFAULTS.box.radius)
+  } else radius = px(radius)
+  rect.radius = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2))
+  return rect
+}
+
+function panelRect(frame, bounds, shape, value, px) {
+  var W = frame.width, H = frame.height, u = frame.uiScale
+  var inset = px(value("inset"))
+  var edge = shape.edge
+  var across = edge === "start" || edge === "end"
+  var span = across ? W : H
+  var onLeft = (edge === "start") !== !!frame.rightToLeft
+  var size = shape.size || {}
+  var least = sizeBound(size.min, span, u, true)
+  var most = sizeBound(size.max, span, u, true)
+  var past = sizeBound(size.fillPast, span, u, false)
+  var thick = least || 0
+  if (bounds) {
+    var reach = edge === "top" ? bounds.y + bounds.height : edge === "bottom" ? H - bounds.y : onLeft ? bounds.x + bounds.width : W - bounds.x
+    thick = Math.ceil(reach - inset + px(value("pad")))
+    if (least !== null) thick = Math.max(thick, least)
+  }
+  if (most !== null) thick = Math.min(thick, most)
+  var room = span - 2 * inset
+  if (past !== null && thick > past) thick = room
+  thick = Math.min(thick, room)
+  if (!(thick > 0)) return null
+  var rect
+  if (across) rect = { x: onLeft ? inset : W - inset - thick, y: inset, width: thick, height: H - 2 * inset }
+  else rect = { x: inset, y: edge === "top" ? inset : H - inset - thick, width: W - 2 * inset, height: thick }
+  rect.edge = edge
+  rect.filled = thick >= room
+  rect.radius = Math.max(0, Math.min(px(value("radius")), rect.width / 2, rect.height / 2))
+  return rect
+}
+
+function applyShapeSurface(result, shape, frame, only) {
+  var fill = shape.fill || {}
+  var color = fill.color !== undefined ? fill.color : SHAPE_FILL_DEFAULTS.color
+  if (color === "auto") color = frame.tint === "none" || !frame.tint ? "black" : "glass"
+  result.fill = color
+  result.opacity = fill.opacity !== undefined ? fill.opacity : SHAPE_FILL_DEFAULTS.opacity
+  result.frost = fill.frost === true
+  // "surface": the module's own glass when it wraps exactly one, else the look's.
+  result.glass = only && only.glass !== undefined ? only.glass : frame.glass
+  var border = shape.border || {}
+  var width = border.width !== undefined ? border.width : SHAPE_BORDER_DEFAULTS.width
+  var sides = border.sides !== undefined ? border.sides : SHAPE_BORDER_DEFAULTS.sides
+  result.border = { color: border.color !== undefined ? border.color : SHAPE_BORDER_DEFAULTS.color,
+    width: width > 0 ? Math.max(1, Math.round(width * frame.uiScale)) : 0, sides: sides }
+  result.line = innerBorderLine(result, frame.rightToLeft)
+}
+
+function innerBorderLine(rect, rightToLeft) {
+  if (rect.kind !== "panel" || rect.border.sides !== "inner" || rect.border.width <= 0 || rect.filled) return null
+  var bw = rect.border.width
+  var onLeft = (rect.edge === "start") !== !!rightToLeft
+  return rect.edge === "top" ? { x: rect.x, y: rect.y + rect.height - bw, width: rect.width, height: bw }
+    : rect.edge === "bottom" ? { x: rect.x, y: rect.y, width: rect.width, height: bw }
+    : { x: onLeft ? rect.x + rect.width - bw : rect.x, y: rect.y, width: bw, height: rect.height }
 }
 
 function containsRect(outer, inner) {
@@ -1649,6 +1720,11 @@ function shapeAdvice(look, rects, geometry) {
     if (outside.length > 0) out.push({ code: "shape-outside-frame", index: i, names: outside })
     if (straddling.length > 0) out.push({ code: "shape-straddles", index: i, names: straddling })
   }
+  return out.concat(frostOverlapAdvice(geometry))
+}
+
+function frostOverlapAdvice(geometry) {
+  var out = []
   for (var a = 0; a < geometry.length; a++) {
     for (var b = a + 1; b < geometry.length; b++) {
       if (geometry[a].frost && geometry[b].frost && intersects(geometry[a], geometry[b], 0))

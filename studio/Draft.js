@@ -92,30 +92,18 @@ function elementValue(item, key) {
 // The sparse entry for an effective look (Layout.merge's shape): only what
 // differs from its preset, so a look made of defaults is { preset }.
 function entry(look) {
-  if (!look || !look.elements) return { preset: look && Layout.PRESETS[look.preset] ? look.preset : Layout.DEFAULT_PRESET }
   var name = look && Layout.PRESETS[look.preset] ? look.preset : Layout.DEFAULT_PRESET
+  var result = { preset: name }
+  if (!look || !look.elements) return result
   var base = Layout.preset(name)
   var current = Layout.canonical(look)
-  var result = { preset: name }
   var layout = {}
   for (var i = 0; i < Layout.ELEMENTS.length; i++) {
     var element = Layout.ELEMENTS[i]
     var item = current.elements[element]
     var preset = base.elements[element]
     if (!item) continue
-    var changes = {}
-    // Its own keys too (password.reveal, status.items, weather.details and
-    // location), or an edit to them would be lost. A key whose default
-    // follows the style (password.reveal) compares as given: canonical
-    // already dropped it where it is the style's default.
-    var keys = Layout.elementKeys(element)
-    for (var k = 0; k < keys.length; k++) {
-      var key = keys[k]
-      var styled = Layout.optionFollowsStyle(key)
-      var value = styled ? item[key] : elementValue(item, key)
-      if (value === undefined) continue
-      if (!same(value, styled ? preset[key] : elementValue(preset, key))) changes[key] = copy(value)
-    }
+    var changes = elementDiff(element, item, preset)
     if (Object.keys(changes).length > 0) layout[element] = changes
   }
   if (Object.keys(layout).length > 0) result.layout = layout
@@ -134,6 +122,23 @@ function entry(look) {
   var glass = shallowDiff(current.glass, base.glass)
   if (glass) result.glass = glass
   return result
+}
+
+function elementDiff(element, item, preset) {
+  var changes = {}
+  // Its own keys too (password.reveal, status.items, weather.details and
+  // location), or an edit to them would be lost. A key whose default
+  // follows the style (password.reveal) compares as given: canonical
+  // already dropped it where it is the style's default.
+  var keys = Layout.elementKeys(element)
+  for (var k = 0; k < keys.length; k++) {
+    var key = keys[k]
+    var styled = Layout.optionFollowsStyle(key)
+    var value = styled ? item[key] : elementValue(item, key)
+    if (value === undefined) continue
+    if (!same(value, styled ? preset[key] : elementValue(preset, key))) changes[key] = copy(value)
+  }
+  return changes
 }
 
 function shallowDiff(value, base) {
@@ -833,13 +838,16 @@ function problemElements(code, elements, rects, width, height) {
     }
     return []
   }
-  if (code === "element-overlap") {
-    for (var a = 0; a < names.length; a++) {
-      for (var b = a + 1; b < names.length; b++) {
-        var first = elements[names[a]], second = elements[names[b]]
-        if (first.zone === second.zone && !Layout.isOffset(first) && !Layout.isOffset(second)) continue
-        if (Layout.intersects(rects[names[a]], rects[names[b]], 1)) return [names[a], names[b]]
-      }
+  if (code === "element-overlap") return overlappingElements(names, elements, rects)
+  return []
+}
+
+function overlappingElements(names, elements, rects) {
+  for (var a = 0; a < names.length; a++) {
+    for (var b = a + 1; b < names.length; b++) {
+      var first = elements[names[a]], second = elements[names[b]]
+      if (first.zone === second.zone && !Layout.isOffset(first) && !Layout.isOffset(second)) continue
+      if (Layout.intersects(rects[names[a]], rects[names[b]], 1)) return [names[a], names[b]]
     }
   }
   return []

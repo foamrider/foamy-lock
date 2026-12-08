@@ -25,6 +25,16 @@ test('user presets are read item by item, newest first', () => {
   assert.deepEqual(Layout.parseUserPresets(null), {presets: [], invalid: 0, error: ''})
 })
 
+test('only repeated user preset IDs are treated as duplicates', () => {
+  const ids = ['constructor', '0', 'mine-2', 'p'.repeat(40)]
+  for (const id of ids) {
+    const {presets} = read({userPresets: [preset(id), preset(id, 'Duplicate'), preset('other')]})
+    assert.deepEqual(presets.presets.map(p => [p.id, p.name]), [[id, 'Mine'], ['other', 'Mine']])
+    assert.equal(presets.invalid, 1)
+    assert.equal(presets.error, `userPresets[1]: id ${id} is used twice`)
+  }
+})
+
 test('bad presets list, look still applies', () => {
   const look = {preset: 'corner', layout: {media: {hidden: true}}, timeFormat: '12h'}
   for (const userPresets of ['nope', {a: 1}, null, 7]) {

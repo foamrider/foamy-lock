@@ -459,6 +459,12 @@ animation("stars", 7, stars, starsPoints)
 
 // ---- matrix (matrix.frag) ---------------------------------------------------
 
+function drawMatrixGlyph(ctx, glyph, x0, y0, dw, dh) {
+  for (var gy = 0; gy < 7; gy++)
+    for (var gx = 0; gx < 5; gx++)
+      if (matrixDot(glyph, gx, gy)) ctx.fillRect(x0 + (gx + 0.1) * dw, y0 + (gy + 0.1) * dh, 0.8 * dw, 0.8 * dh)
+}
+
 function matrixDot(glyph, gx, gy) {
   var mirrored = hash(glyph, 0, 7) < 0.65 ? Math.min(gx, 4 - gx) : gx
   return hash(glyph, mirrored + 5 * gy, 8) < 0.46
@@ -487,9 +493,7 @@ function matrixPoints(ctx, s) {
         var glyph = Math.floor(fract(hash(c, r, salt + 5) + s.t / s.loop) * changes) + 1000 * c + 37 * r
         ctx.fillStyle = css(behind < 1 ? head : trailColor, Math.pow(1 - behind / trail, 1.6) * gain)
         var x0 = c * cw - offset + 0.14 * cw, y0 = r * ch + 0.1 * ch
-        for (var gy = 0; gy < 7; gy++)
-          for (var gx = 0; gx < 5; gx++)
-            if (matrixDot(glyph, gx, gy)) ctx.fillRect(x0 + (gx + 0.1) * dw, y0 + (gy + 0.1) * dh, 0.8 * dw, 0.8 * dh)
+        drawMatrixGlyph(ctx, glyph, x0, y0, dw, dh)
       }
     }
   }

@@ -60,39 +60,40 @@ function parseConfig(text) {
     })
     if (entries.length !== 1) throw new Error("Keep exactly one foamy.lock entry in plugins")
     entry = entries[0]
-    var settings = defaults()
-    for (var key in settings) {
-      if (entries[0][key] !== undefined) settings[key] = entries[0][key]
-    }
-    if (["24h", "12h"].indexOf(settings.timeFormat) === -1)
-      throw new Error("timeFormat must be 24h or 12h")
-    if (typeof settings.showUserInfo !== "boolean")
-      throw new Error("showUserInfo must be true or false")
-    if (typeof settings.showMedia !== "boolean")
-      throw new Error("showMedia must be true or false")
-    if (typeof settings.showBrowserMedia !== "boolean")
-      throw new Error("showBrowserMedia must be true or false")
-    if (typeof settings.showArtwork !== "boolean")
-      throw new Error("showArtwork must be true or false")
-    if (!Array.isArray(settings.artworkHosts) || settings.artworkHosts.length > 32
-        || settings.artworkHosts.some(function(host) {
-          return typeof host !== "string" || host.length > 253
-            || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host)
-        })) throw new Error("artworkHosts must contain at most 32 exact lowercase DNS hostnames")
-    if (!Array.isArray(settings.artworkFileRoots) || settings.artworkFileRoots.length > 14
-        || settings.artworkFileRoots.some(function(path) {
-          return typeof path !== "string" || path[0] !== "/" || path === "/"
-            || path.length > 4096 || path.indexOf("\u0000") !== -1 || path.split("/").indexOf("..") !== -1
-        })) throw new Error("artworkFileRoots must contain at most 14 absolute directories, without parent traversal")
-    var timeout = settings.blankAfterSec
-    // QML Timer uses signed 32-bit milliseconds; null explicitly disables it.
-    if (timeout !== null && (typeof timeout !== "number" || !isFinite(timeout)
-        || Math.floor(timeout) !== timeout || timeout < 1 || timeout > 2147483))
-      throw new Error("blankAfterSec must be null or an integer from 1 to 2147483")
+    var settings = settingsFromEntry(entry)
     return { valid: true, settings: settings, error: "", stockLockEnabled: stockLockEnabled(config), entry: entry }
   } catch (error) {
     return { valid: false, settings: null, error: String(error.message || error), stockLockEnabled: null, entry: entry }
   }
+}
+
+function settingsFromEntry(entry) {
+  var settings = defaults()
+  for (var key in settings) {
+    if (entry[key] !== undefined) settings[key] = entry[key]
+  }
+  if (["24h", "12h"].indexOf(settings.timeFormat) === -1)
+    throw new Error("timeFormat must be 24h or 12h")
+  var flags = ["showUserInfo", "showMedia", "showBrowserMedia", "showArtwork"]
+  for (var i = 0; i < flags.length; i++) {
+    if (typeof settings[flags[i]] !== "boolean") throw new Error(flags[i] + " must be true or false")
+  }
+  if (!Array.isArray(settings.artworkHosts) || settings.artworkHosts.length > 32
+      || settings.artworkHosts.some(function(host) {
+        return typeof host !== "string" || host.length > 253
+          || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host)
+      })) throw new Error("artworkHosts must contain at most 32 exact lowercase DNS hostnames")
+  if (!Array.isArray(settings.artworkFileRoots) || settings.artworkFileRoots.length > 14
+      || settings.artworkFileRoots.some(function(path) {
+        return typeof path !== "string" || path[0] !== "/" || path === "/"
+          || path.length > 4096 || path.indexOf("\u0000") !== -1 || path.split("/").indexOf("..") !== -1
+      })) throw new Error("artworkFileRoots must contain at most 14 absolute directories, without parent traversal")
+  var timeout = settings.blankAfterSec
+  // QML Timer uses signed 32-bit milliseconds; null explicitly disables it.
+  if (timeout !== null && (typeof timeout !== "number" || !isFinite(timeout)
+      || Math.floor(timeout) !== timeout || timeout < 1 || timeout > 2147483))
+    throw new Error("blankAfterSec must be null or an integer from 1 to 2147483")
+  return settings
 }
 
 function artworkKey(player) {
@@ -295,21 +296,30 @@ function parseWeather(text, nowMs) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return { state: "invalid", weather: null }
   if (value.ok === false) return { state: value.reason === "pending" ? "pending" : "unavailable", weather: null }
   if (value.ok !== true) return { state: "invalid", weather: null }
+  var weather = weatherReport(value)
+  if (!weather) return { state: "invalid", weather: null }
+  return { state: weatherFresh(weather, nowMs) ? "ok" : "stale", weather: weather }
+}
+
+function weatherReport(value) {
   var temperature = weatherDegrees(value.temperature, false)
   var high = weatherDegrees(value.high === undefined ? null : value.high, true)
   var low = weatherDegrees(value.low === undefined ? null : value.low, true)
   var code = typeof value.code === "string" && /^[a-z0-9_]{1,48}$/.test(value.code) ? value.code : ""
   var condition = weatherText(value.condition, 64, false)
   var location = weatherText(value.location === undefined ? "" : value.location, 80, false)
-  var updated = typeof value.updatedAt === "string" && value.updatedAt.length <= 40
-    && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(value.updatedAt) ? Date.parse(value.updatedAt) : NaN
+  var updated = weatherTimestamp(value.updatedAt)
   if (temperature === undefined || high === undefined || low === undefined || !code || condition === null
       || location === null || (value.unit !== "C" && value.unit !== "F")
       || (value.updatedAt !== "" && !isFinite(updated)))
-    return { state: "invalid", weather: null }
-  var weather = { temperature: temperature, unit: value.unit, code: code, group: weatherGroup(code), condition: condition,
+    return null
+  return { temperature: temperature, unit: value.unit, code: code, group: weatherGroup(code), condition: condition,
     high: high, low: low, location: location, updatedAtMs: isFinite(updated) ? updated : 0 }
-  return { state: weatherFresh(weather, nowMs) ? "ok" : "stale", weather: weather }
+}
+
+function weatherTimestamp(text) {
+  return typeof text === "string" && text.length <= 40
+    && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(text) ? Date.parse(text) : NaN
 }
 
 // A report is shown while it is under three hours old (and not from the
