@@ -1007,7 +1007,7 @@ function parseUserPresets(entry) {
   var result = { presets: [], invalid: 0, error: "" }
   if (list === undefined) return result
   if (!Array.isArray(list)) return { presets: [], invalid: 1, error: "userPresets must be a list" }
-  var seen = {}
+  var seen = new Set()
   var bytes = 2
   function drop(index, problem) {
     result.invalid++
@@ -1032,10 +1032,10 @@ function parseUserPresets(entry) {
       break
     }
     var problem = userPresetError(item)
-    if (!problem && seen[item.id]) problem = "id " + item.id + " is used twice"
+    if (!problem && seen.has(item.id)) problem = "id " + item.id + " is used twice"
     if (problem) drop(i, problem)
     else {
-      seen[item.id] = true
+      seen.add(item.id)
       result.presets.push({ id: item.id, name: item.name, look: copy(item.look), effective: parseLook(item.look).look })
     }
   }

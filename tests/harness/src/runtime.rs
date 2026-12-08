@@ -1456,7 +1456,9 @@ fn user_presets(test: &Test) -> R {
     }
     // savePreset: a new id goes first, the rest of the entry is kept; a
     // retry is the same save.
-    let save = mine("b", "Ålesund ✓", "corner").to_string();
+    let id = "constructor";
+    let item = mine(id, "Ålesund ✓", "corner");
+    let save = item.to_string();
     ensure!(test.ipc("foamy.lock", "savePreset", &[&save])? == "ok");
     let saved = parse(&test.test("savedEntry")?)?;
     ensure!(
@@ -1465,21 +1467,28 @@ fn user_presets(test: &Test) -> R {
             && at(&saved, "entry.userPresets")?
                 .as_array()
                 .is_some_and(|p| p.len() == 2
-                    && p[0]["id"] == "b"
+                    && p[0]["id"] == id
                     && p[0]["name"] == "Ålesund ✓"
                     && p[1]["id"] == "a")
             && at(&saved, "entry.id").is_err(),
         "{saved}"
     );
     ensure!(test.ipc("foamy.lock", "savePreset", &[&save])? == "unchanged");
-    // At once, before any file watch: the next operation merges over it.
+    // The catalog shows the saved preset before any file watch reports the write.
+    let catalog = parse(&test.ipc("foamy.lock", "catalog", &[])?)?;
     ensure!(
-        at(&test.status()?, "userPresets")?
+        at(&catalog, "userPresets")?
             .as_array()
-            .is_some_and(|p| p.len() == 2)
+            .is_some_and(|p| p.len() == 2
+                && p[0]["id"] == id
+                && p[0]["name"] == "Ålesund ✓"
+                && p[0]["entry"] == item["look"]
+                && p[1]["id"] == "a")
+            && num(&catalog, "userPresetsInvalid")? == 0.0,
+        "saved preset missing or invalid in the catalog: {catalog}"
     );
-    ensure!(test.ipc("foamy.lock", "renamePreset", &["b", "Bee"])? == "ok");
-    ensure!(test.ipc("foamy.lock", "previewPreset", &["user:b"])? == "ok");
+    ensure!(test.ipc("foamy.lock", "renamePreset", &[id, "Bee"])? == "ok");
+    ensure!(test.ipc("foamy.lock", "previewPreset", &[&format!("user:{id}")])? == "ok");
     ensure!(test.lock("hidePreview")? == "ok");
     let saved = parse(&test.test("savedEntry")?)?;
     ensure!(
@@ -1492,7 +1501,7 @@ fn user_presets(test: &Test) -> R {
             && *at(&saved, "entry.timeFormat")? == "12h",
         "two quick operations both stay: {saved}"
     );
-    ensure!(test.ipc("foamy.lock", "renamePreset", &["b", "Bee"])? == "unchanged");
+    ensure!(test.ipc("foamy.lock", "renamePreset", &[id, "Bee"])? == "unchanged");
     ensure!(test.ipc("foamy.lock", "renamePreset", &["zz", "Bee"])? == "unknown-preset");
     // A new name never starts with "-" (a caller's command line would read
     // it as an option); called in the process, as `quickshell ipc` would.
@@ -1504,19 +1513,19 @@ fn user_presets(test: &Test) -> R {
     // saveLook links the look to it (a fifth key), and a look saved
     // without the key drops the link; the presets stay either way.
     let linked =
-        json!({"preset": "corner", "layout": {"media": {"hidden": true}}, "userPreset": "b"})
+        json!({"preset": "corner", "layout": {"media": {"hidden": true}}, "userPreset": id})
             .to_string();
     ensure!(test.ipc("foamy.lock", "saveLook", &[&linked])? == "ok");
     let saved = parse(&test.test("savedEntry")?)?;
     ensure!(
-        text(&saved, "entry.userPreset")? == "b"
+        text(&saved, "entry.userPreset")? == id
             && text(&saved, "entry.preset")? == "corner"
             && at(&saved, "entry.userPresets")?
                 .as_array()
                 .is_some_and(|p| p.len() == 2),
         "{saved}"
     );
-    ensure!(text(&test.status()?, "userPreset")? == "b");
+    ensure!(text(&test.status()?, "userPreset")? == id);
     let unlinked = json!({"preset": "corner", "layout": {"media": {"hidden": true}}}).to_string();
     ensure!(test.ipc("foamy.lock", "saveLook", &[&unlinked])? == "ok");
     let saved = parse(&test.test("savedEntry")?)?;
@@ -1529,7 +1538,7 @@ fn user_presets(test: &Test) -> R {
     );
     ensure!(test.ipc("foamy.lock", "saveLook", &[&linked])? == "ok");
     // deletePreset: gone with its link, the look kept; a retry is unchanged.
-    ensure!(test.ipc("foamy.lock", "deletePreset", &["b"])? == "ok");
+    ensure!(test.ipc("foamy.lock", "deletePreset", &[id])? == "ok");
     let saved = parse(&test.test("savedEntry")?)?;
     ensure!(
         at(&saved, "entry.userPreset").is_err()
@@ -1539,7 +1548,7 @@ fn user_presets(test: &Test) -> R {
                 .is_some_and(|p| p.len() == 1 && p[0]["id"] == "a"),
         "{saved}"
     );
-    ensure!(test.ipc("foamy.lock", "deletePreset", &["b"])? == "unchanged");
+    ensure!(test.ipc("foamy.lock", "deletePreset", &[id])? == "unchanged");
     // Strict parsing: each function's own check (the item rules are tested
     // in tests/user-presets.test.cjs).
     for (function, args, reply) in [
