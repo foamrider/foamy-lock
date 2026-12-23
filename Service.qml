@@ -1033,6 +1033,7 @@ Item {
   // `runUpMs`: the least time before the display blanks (a resume's
   // idleBlankTimer.resumeMs); blankAfterSec when it is longer.
   function armBlankTimer(runUpMs) {
+    idleBlankTimer.waitingForIdle = false
     idleBlankTimer.armedAt = Date.now()
     idleBlankTimer.runUpMs = runUpMs || 0
     if (settings.blankAfterSec === null)
@@ -1041,7 +1042,18 @@ Item {
       idleBlankTimer.restart()
   }
 
+  function wakeSpannedSleep() {
+    var now = Date.now()
+    if (displayPowerWatch.running && FingerprintModel.spannedSleep(now - displayPowerWatch.lastSeenMs, displayPowerWatch.interval + displayPowerRead.interval))
+      return true
+    return fingerprintResumeTimer.running && FingerprintModel.spannedSleep(now - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)
+  }
+
   function runWake(runUpMs, fresh) {
+    // Input can beat both resume watches. Reset the reader's retry state
+    // before clearing the blank, but keep the normal input countdown.
+    if (fingerprintPaused && wakeSpannedSleep())
+      noteResume()
     displayBlanked = false
     requestDisplay("wake", fresh)
     if (lockRequested)
@@ -1050,21 +1062,19 @@ Item {
     nudgeFingerprint()
   }
 
-  // A wake that `lock wake` asks for: Omarchy 4.6's omarchy-system-lid-open
-  // when the lid opens (it lights the display itself unless the answer is
-  // "ok"). A full wake, as input is, but no sign of the user at the keyboard
-  // yet. Either the fingerprint resume timer or the lit screen's blank
-  // countdown can span sleep. Read them before the wake rearms the countdown.
+  // Neither lid-open nor an arriving display proves input. Preserve the
+  // resume delay even when the blank countdown is the only clock left.
+  function passiveWakeRunUp() {
+    if (wakeSpannedSleep())
+      return idleBlankTimer.resumeMs
+    if (!idleBlankTimer.running)
+      return 0
+    return idleBlankTimer.spannedSleep() ? idleBlankTimer.resumeMs : idleBlankTimer.runUpMs
+  }
+
   function runRequestedWake() {
-    var now = Date.now()
-    var displaySlept = displayPowerWatch.running && FingerprintModel.spannedSleep(now - displayPowerWatch.lastSeenMs, displayPowerWatch.interval + displayPowerRead.interval)
-    if (displaySlept || (fingerprintResumeTimer.running && FingerprintModel.spannedSleep(now - fingerprintResumeTimer.lastTickMs, fingerprintResumeTimer.interval)))
-      noteResume()
-    var runUp = displaySlept ? idleBlankTimer.resumeMs : 0
-    if (!displaySlept && idleBlankTimer.running)
-      runUp = idleBlankTimer.spannedSleep() ? idleBlankTimer.resumeMs : idleBlankTimer.runUpMs
     logEvent("wake: requested")
-    runWake(runUp)
+    runWake(passiveWakeRunUp())
   }
 
   // A keypress, touch, or cursor move is the user saying the reader is worth
@@ -2342,25 +2352,32 @@ Item {
     // lock gives it, even with a shorter blankAfterSec.
     readonly property int resumeMs: 15000
     property int runUpMs: 0
-    interval: Math.max(root.settings.blankAfterSec === null ? 30000 : root.settings.blankAfterSec * 1000, runUpMs)
+    interval: waitingForIdle ? 1000 : Math.max(root.settings.blankAfterSec === null ? 30000 : root.settings.blankAfterSec * 1000, runUpMs)
     repeat: false
     property double armedAt: 0
+    property bool waitingForIdle: false
     function spannedSleep() {
       return FingerprintModel.spannedSleep(Date.now() - armedAt, interval)
     }
-    onTriggered: {
-      // A countdown frozen by suspend fires right after resume, which would
-      // blank the freshly woken unlock screen under the user. Wall-clock time
-      // exposes the gap: take a fresh run-up instead of blanking.
+    onTriggered: checkDeadline()
+    function checkDeadline() {
+      stop()
+      if (!root.lockRequested || root.authenticatingPassword || root.settings.blankAfterSec === null)
+        return
       if (spannedSleep()) {
         root.armBlankTimer(resumeMs)
         return
       }
-      // Only a password check in flight should hold the display up. The
-      // fingerprint PAM stays armed for the whole lock, so gating on
-      // `authenticating` here would keep the panel lit until unlock.
-      if (root.lockRequested && !root.authenticatingPassword)
-        root.runBlank()
+      // A bound key may never reach the lock surface. Wait for the idle
+      // edge so the next key wakes the reader. Keep sampling the clock
+      // while waiting to distinguish a held key from a suspend.
+      waitingForIdle = !lockInputMonitor.isIdle
+      if (waitingForIdle) {
+        armedAt = Date.now()
+        restart()
+        return
+      }
+      root.runBlank()
     }
   }
 
@@ -2379,8 +2396,13 @@ Item {
     timeout: 1
     respectInhibitors: false
     onIsIdleChanged: {
-      if (isIdle || !root.lockRequested)
+      if (!root.lockRequested)
         return
+      if (isIdle) {
+        if (idleBlankTimer.running && idleBlankTimer.waitingForIdle)
+          idleBlankTimer.checkDeadline()
+        return
+      }
       if (root.displayBlanked)
         root.logEvent("wake: input while blanked")
       else if (displayCommands.wakeResult === "failed")
@@ -2477,10 +2499,14 @@ Item {
     function onScreensChanged() {
       var screens = root.realScreenCount()
       // Only an arriving display wakes the reader; unplugging one must not.
-      if (screens > root.knownScreenCount) {
-        root.resumeFingerprint()
-        if (root.lockRequested)
-          root.armBlankTimer()
+      if (root.lockRequested && screens > root.knownScreenCount) {
+        // A reconnect can beat both resume watches. Check before unpausing.
+        if (root.fingerprintPaused && root.wakeSpannedSleep()) {
+          root.noteResume()
+        } else {
+          root.armBlankTimer(root.passiveWakeRunUp())
+          root.resumeFingerprint()
+        }
       }
       root.knownScreenCount = screens
       root.requestSessionLock()

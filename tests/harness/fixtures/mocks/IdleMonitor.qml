@@ -8,6 +8,6 @@ QtObject {
   property real timeout: 0
   property bool respectInhibitors: true
   property bool isIdle: false
-  onEnabledChanged: if (!enabled)
-    isIdle = false
+  // Assume a quiet compositor unless a scenario sends input.
+  onEnabledChanged: isIdle = enabled
 }
