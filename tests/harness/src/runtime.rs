@@ -3546,12 +3546,33 @@ fn blank_after_resume(test: &Test) -> R {
     ensure!(num(&display()?, "blankInterval")? == 2000.0);
     test.wait_for(|_| Ok(displays() == blanks + 1))?;
 
+    // A display can return before either resume watch has ticked.
+    test.display_settled()?;
+    let woken = wakes();
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
+    let reader = parse(&test.test_args("displayArrival", &["true"])?)?;
+    let state = display()?;
+    ensure!(
+        !on(&reader, "resumeWatching")?
+            && on(&reader, "resumeGrace")?
+            && on(&state, "blankArmed")?
+            && num(&state, "blankInterval")? == 15000.0
+            && wakes() == woken,
+        "display arrival missed fingerprint recovery or the resume delay: {reader} {state}"
+    );
+    test.test("wake")?;
+    test.wait_for(|_| Ok(displays() == blanks + 2 && on(&display()?, "blanked")?))?;
+
     // A resume the fingerprint's watch sees (the lock asked for again
     // while blanked, before a suspend): the same run-up.
     ensure!(test.lock("lock")? == "ok");
     test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
     test.test("sleepGap")?;
     test.wait_for(|_| Ok(num(&display()?, "blankInterval")? == 15000.0))?;
+    // A later screen arrival must preserve the delay the timer already armed.
+    test.test_args("displayArrival", &["false"])?;
+    ensure!(num(&display()?, "blankInterval")? == 15000.0);
     // The resumed display is reported lit, and no input comes: the lock
     // wakes and keeps the run-up, so nothing blanks after blankAfterSec.
     test.display_settled()?;

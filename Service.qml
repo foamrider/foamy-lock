@@ -1062,17 +1062,19 @@ Item {
     nudgeFingerprint()
   }
 
-  // A wake that `lock wake` asks for: Omarchy 4.6's omarchy-system-lid-open
-  // when the lid opens (it lights the display itself unless the answer is
-  // "ok"). A full wake, as input is, but no sign of the user at the keyboard
-  // yet. Either the fingerprint resume timer or the lit screen's blank
-  // countdown can span sleep. Read them before the wake rearms the countdown.
+  // Neither lid-open nor an arriving display proves input. Preserve the
+  // resume delay even when the blank countdown is the only clock left.
+  function passiveWakeRunUp() {
+    if (wakeSpannedSleep())
+      return idleBlankTimer.resumeMs
+    if (!idleBlankTimer.running)
+      return 0
+    return idleBlankTimer.spannedSleep() ? idleBlankTimer.resumeMs : idleBlankTimer.runUpMs
+  }
+
   function runRequestedWake() {
-    var runUp = wakeSpannedSleep() ? idleBlankTimer.resumeMs : 0
-    if (!runUp && idleBlankTimer.running)
-      runUp = idleBlankTimer.spannedSleep() ? idleBlankTimer.resumeMs : idleBlankTimer.runUpMs
     logEvent("wake: requested")
-    runWake(runUp)
+    runWake(passiveWakeRunUp())
   }
 
   // A keypress, touch, or cursor move is the user saying the reader is worth
@@ -2497,10 +2499,14 @@ Item {
     function onScreensChanged() {
       var screens = root.realScreenCount()
       // Only an arriving display wakes the reader; unplugging one must not.
-      if (screens > root.knownScreenCount) {
-        root.resumeFingerprint()
-        if (root.lockRequested)
-          root.armBlankTimer()
+      if (root.lockRequested && screens > root.knownScreenCount) {
+        // A reconnect can beat both resume watches. Check before unpausing.
+        if (root.fingerprintPaused && root.wakeSpannedSleep()) {
+          root.noteResume()
+        } else {
+          root.armBlankTimer(root.passiveWakeRunUp())
+          root.resumeFingerprint()
+        }
       }
       root.knownScreenCount = screens
       root.requestSessionLock()
