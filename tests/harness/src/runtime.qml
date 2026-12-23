@@ -217,6 +217,13 @@ ShellRoot {
       service.testInputIdle.isIdle = true
       return displayCommands()
     }
+    function displayArrival(afterSleep: bool): string {
+      if (afterSleep)
+        sleepGap()
+      service.knownScreenCount = 0
+      Quickshell.screensChanged()
+      return fingerprintState()
+    }
     function inputAfterSleep(): string {
       service.testResume.lastTickMs -= 10000
       service.testInputIdle.isIdle = false
