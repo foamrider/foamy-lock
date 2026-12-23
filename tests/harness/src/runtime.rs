@@ -3827,17 +3827,43 @@ fn blank_after_outside_wake(test: &Test) -> R {
         "no wake while the display is lit: {state}"
     );
 
-    // The countdown blanks the display, and the user is idle.
-    input_idle(true)?;
+    for lid_first in ["false", "true"] {
+        let state = parse(&test.test_args("sleepDuringInput", &[lid_first])?)?;
+        ensure!(
+            !on(&state, "blanked")?
+                && on(&state, "blankArmed")?
+                && num(&state, "blankInterval")? == 15000.0,
+            "lost resume delay while waiting for quiet (lid first {lid_first}): {state}"
+        );
+        test.display_settled()?;
+        test.test("wake")?;
+        test.display_settled()?;
+        input_idle(false)?;
+    }
+
+    // A bound key can arrive just before expiry and never reach the lock surface.
     let blanks = displays();
+    test.wait_for(|_| on(&display()?, "waitingForIdle"))?;
+    ensure!(
+        !on(&display()?, "blanked")? && displays() == blanks,
+        "blanked during compositor input before the quiet second"
+    );
+    input_idle(true)?;
     test.wait_for(|_| {
         let state = display()?;
         Ok(displays() == blanks + 1 && on(&state, "blanked")? && !on(&state, "blank")?)
     })?;
 
-    // Input outside the lock surface: the lock wakes and counts down again.
+    // Input beats the first resume tick after a sleep while blanked.
+    ensure!(test.lock("lock")? == "ok");
+    test.wait_for(|_| on(&test.fingerprint()?, "resumeWatching"))?;
     let before = wakes();
-    input_idle(false)?;
+    let state = test.test_json("inputAfterSleep")?;
+    ensure!(
+        !on(&state, "resumeWatching")? && on(&state, "resumeGrace")?,
+        "input missed the sleep gap before the first resume tick: {state}"
+    );
+    ensure!(num(&display()?, "blankInterval")? == 2000.0);
     test.wait_for(|_| {
         let state = display()?;
         Ok(wakes() == before + 1 && !on(&state, "blanked")? && on(&state, "blankArmed")?)

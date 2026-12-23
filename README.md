@@ -108,9 +108,10 @@ the stock lock's stranded-lock recovery takes over. Nothing in this path unlocks
 the session.
 
 The automatic **lock** timeout remains Omarchy's `idle.lock` setting. This plugin's
-`blankAfterSec` only controls blanking after a lock has been requested. The normal
-password check and wake handling are preserved; a running password check pauses
-the blanking timer. Fingerprint waiting does not prevent blanking.
+`blankAfterSec` controls blanking after a lock request. A password check pauses
+the timer. Waiting for a fingerprint leaves it running. If the timer expires
+while a key such as volume is in use, the display stays lit until the
+compositor reports one second without input.
 
 Any input while the display is blanked starts the timer again, also input the lock
 screen itself never receives, such as a key press that Omarchy or Hyprland only
@@ -128,11 +129,10 @@ the shell, with no command. When a display that a read has seen off is on again,
 the lock logs `wake: display lit while blanked`, wakes as it does on input (the
 fingerprint reader listens again), and blanks the display when the timer runs
 out. After a resume, a display lit this way still gets at least 15 seconds
-before it blanks; input starts the normal timer. The lock sees a resume from the
-wall clock, at whichever comes first after it: a late tick of its resume timer,
-or the end of a display read. So this holds also for a read that was waiting for
-its answer during the sleep, and for a sleep asked for while the lock screen was
-still lit. A read that Hyprland does not answer within 2 seconds
+before it blanks. Input starts the normal timer. The lock checks for a sleep
+gap on wake, on the resume timer and when a display read ends. This covers
+reads that span sleep and sleep requests while the lock screen is still lit.
+A read that Hyprland does not answer within 2 seconds
 (`display-watch: no-answer`, also each read while Quickshell's list has no
 monitor), or an answer without a DPMS state, such as one that empties the list
 (`display-watch: unreadable`), changes nothing; each lock logs only its first
