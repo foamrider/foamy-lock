@@ -131,6 +131,7 @@ ShellRoot {
         backoff: service.fingerprintRetryBackoffMs,
         due: service.fingerprintRetryDueMs,
         resumeWatching: service.testResume.running,
+        resumeGrace: service.fingerprintResumedAtMs > 0,
         probeRunning: service.testFingerprintCheck.running
       })
     }
@@ -167,6 +168,7 @@ ShellRoot {
         checkingWake: service.testDisplayCommands.checkingWake,
         blankInterval: service.testIdleBlank.interval,
         blankArmed: service.testIdleBlank.running,
+        waitingForIdle: service.testIdleBlank.waitingForIdle,
         inputWatched: service.testInputIdle.enabled,
         inputRespectsInhibitors: service.testInputIdle.respectInhibitors,
         displayWatched: service.testDisplayWatch.running,
@@ -205,6 +207,20 @@ ShellRoot {
     function watchTick(): string {
       service.testDisplayWatch.triggered()
       return "ok"
+    }
+    function sleepDuringInput(lidFirst: bool): string {
+      service.testIdleBlank.stop()
+      service.testIdleBlank.triggered()
+      blankGap()
+      if (lidFirst)
+        service.testLockIpc.wake()
+      service.testInputIdle.isIdle = true
+      return displayCommands()
+    }
+    function inputAfterSleep(): string {
+      service.testResume.lastTickMs -= 10000
+      service.testInputIdle.isIdle = false
+      return fingerprintState()
     }
     // The compositor's input idle state, as the lock's IdleMonitor hears
     // it, and the display commands right after (a wake it starts shows).
